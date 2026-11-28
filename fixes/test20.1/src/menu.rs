@@ -2287,7 +2287,7 @@ impl Menu {
                     && i < self.setup_players
                     && let Some(row) = self.setup_rows.get_mut(i)
                 {
-                    row.race = (row.race as i16 + d).rem_euclid(i16::from(crate::world::SLAVS) + 1)
+                    row.race = (row.race as i16 + d).rem_euclid(i16::from(crate::world::max_selectable_civilization()) + 1)
                         as usize;
                 }
                 Effect::None
@@ -2457,7 +2457,7 @@ impl Menu {
             }
             Action::SetupRace(i, d) if i < self.random_players => {
                 self.random_rows[i].race = (self.random_rows[i].race as i16 + d)
-                    .rem_euclid(i16::from(crate::world::SLAVS) + 1)
+                    .rem_euclid(i16::from(crate::world::max_selectable_civilization()) + 1)
                     as usize
             }
             Action::SetupOption(key, d) => {

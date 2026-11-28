@@ -5,6 +5,9 @@ on:
     paths:
       - 'launcher/stone/**'
       - '.github/workflows/stone-launcher.yml'
+  workflow_run:
+    workflows: ['OpenTzar TEST20.1 candidate Windows x64']
+    types: [completed]
   workflow_dispatch:
     inputs:
       test_tag:
@@ -26,6 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2022
     env:
       GH_TOKEN: ${{ github.token }}
@@ -43,6 +47,14 @@ jobs:
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+      - name: Select successful candidate from game build
+        if: github.event_name == 'workflow_run'
+        shell: pwsh
+        run: |
+          $n='${{ github.event.workflow_run.run_number }}'
+          $a='${{ github.event.workflow_run.run_attempt }}'
+          "TEST_TAG=test20-1-candidate-$n-$a" >> $env:GITHUB_ENV
+          "TEST_VERSION=TEST20.1-r$n.$a" >> $env:GITHUB_ENV
       - name: Retrieve compiled game and generate separate channel manifests
         shell: pwsh
         run: |

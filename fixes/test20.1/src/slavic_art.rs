@@ -142,7 +142,7 @@ impl BuildingArt {
 /// basic wooden fortifications continue to load the installation's resources.
 pub fn fortification(civ: u8, class: usize, section: &str, construction: bool) -> Option<&'static str> {
     use crate::world::{SLAVS, class as c};
-    if civ != SLAVS { return None; }
+    if civ != SLAVS || !crate::world::slavic_fortifications_enabled() { return None; }
     match class {
         c::TOWER_STONE if !construction => Some("stolp"),
         c::WALL_STONE => match section {

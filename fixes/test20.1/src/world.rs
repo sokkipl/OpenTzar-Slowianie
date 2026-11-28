@@ -708,6 +708,14 @@ fn kingdom_lists(data: &[u8]) -> Result<[Vec<String>; 8]> {
 }
 /// Distinct kingdom and object ID; the first playable version borrows European assets and rules.
 pub const SLAVS: u8 = 4;
+/// Launcher flags affect new game selection and the optional Slavic fortification artwork.
+/// Existing saved games retain their original kingdoms.
+pub fn max_selectable_civilization() -> u8 {
+    if matches!(std::env::var("OPENTZAR_MOD_SLAVS").as_deref(), Ok("0")) { 3 } else { SLAVS }
+}
+pub fn slavic_fortifications_enabled() -> bool {
+    !matches!(std::env::var("OPENTZAR_MOD_FORTIFICATIONS").as_deref(), Ok("0"))
+}
 pub fn legacy_civilization(code: u8) -> u8 {
     if code == SLAVS { 1 } else { code }
 }
@@ -948,7 +956,7 @@ impl MissionWorld {
                 k.name = name.clone();
                 k.leader.clear();
             }
-            if let Some(civ) = c.civilization.filter(|v| (1..=SLAVS).contains(v)) {
+            if let Some(civ) = c.civilization.filter(|v| (1..=max_selectable_civilization()).contains(v)) {
                 k.civilization = civ;
                 for o in self.objects.iter_mut().filter(|o| {
                     o.owner as usize == c.record + 1 && (crate::selection::unit(o) || o.building())
@@ -1767,7 +1775,7 @@ impl ObjectLibrary {
     }
     /// The class name alone, even for heroes with their own name.
     pub fn class_label(&self, o: &MapObject) -> String {
-        if o.civilization == SLAVS && crate::lang::current() == crate::lang::Language::Polish {
+        if o.civilization == SLAVS && slavic_fortifications_enabled() && crate::lang::current() == crate::lang::Language::Polish {
             match o.class {
                 class::TOWER_STONE => return "Stołp".into(),
                 class::WALL_STONE => return "Palisada".into(),

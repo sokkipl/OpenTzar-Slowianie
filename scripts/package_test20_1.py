@@ -40,4 +40,5 @@ exit /b 1
 """
 (dest/'START_SLOWIANIE.cmd').write_bytes(cmd.replace('\n','\r\n').encode('ascii'))
 (dest/'CZYTAJ.txt').write_text('OpenTzar TEST20.1 candidate — Windows x64\nRozpakuj cały ZIP do osobnego folderu i uruchom START_SLOWIANIE.cmd.\nPrzy pierwszym starcie wskaż główny folder oryginalnego Tzara z GOG, np. C:\\Program Files\\GOG Galaxy\\Games\\Tzar.\nGra czyta zasoby oraz czcionki bezpośrednio z Twojej instalacji.\n', encoding='utf-8-sig')
+(dest/'opentzar-mod-switches.json').write_text('{"schema":1,"slavs_new_games":true,"fortifications_art":true}', encoding='utf-8')
 print(f'{len(paths)} resources')

@@ -392,6 +392,7 @@ impl HudSkin {
         let castle=crate::sprite::SpriteSheet::decode(crate::runtime_art::bytes("art/slavs/castle_retro.rle"))?;
         slavic_buildings.insert("castle".into(), building_portrait(&castle.frame(0,0)?)?);
         for (class, art) in [("tower_stone","stolp"), ("wall_stone","wall_horz"), ("gate_stone","gate0_anim")] {
+            if !crate::world::slavic_fortifications_enabled() { continue; }
             let frame = crate::slavic_art::fortification_picture(art, a, None)?.frame(0,0)?;
             slavic_buildings.insert(class.to_owned(), building_portrait(&frame)?);
         }

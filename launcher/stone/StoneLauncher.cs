@@ -13,15 +13,16 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 class ReleaseInfo {
- public string version {get;set;} public string channel {get;set;}
+ public string version {get;set;} public string channel {get;set;} public bool mod_switches {get;set;}
  public string full_url {get;set;} public string full_sha256 {get;set;}
  public string delta_from {get;set;} public string delta_url {get;set;} public string delta_sha256 {get;set;}
  public string notes {get;set;} public Dictionary<string,string> files {get;set;}
 }
 class Preferences {
  public string path {get;set;} public string channel {get;set;} public bool automatic {get;set;}
+ public bool slavs {get;set;} public bool fortifications {get;set;}
  public bool fullscreen {get;set;} public int resolution {get;set;} public int language {get;set;} public int volume {get;set;}
- public Preferences(){path=@"C:\Program Files\GOG Galaxy\Games\Tzar";channel="PUBLICZNY";automatic=true;resolution=2;language=5;volume=80;}
+ public Preferences(){path=@"C:\Program Files\GOG Galaxy\Games\Tzar";channel="PUBLICZNY";automatic=true;slavs=true;fortifications=true;resolution=2;language=5;volume=80;}
 }
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
@@ -43,12 +44,15 @@ class StoneLauncher : Form {
  class Hit {public RectangleF r;public Action action;public string name;public Hit(RectangleF r,Action a,string n){this.r=r;action=a;name=n;}}
  Preferences prefs; ReleaseInfo local,remote; int tab=0,focus=-1; bool busy,dragVolume,dirty; string status=""; TextBox pathBox; ToolTip tip=new ToolTip();
  static string ActualVersion(ReleaseInfo m){return m==null?"brak":m.version;}
- static string Display(ReleaseInfo m){if(m==null)return "brak";return m.version=="TEST20"?"TEST20":m.version;}
+ static string Display(ReleaseInfo m){if(m==null)return "brak";return m.version=="TEST20"?"0.1":m.version;}
  static ReleaseInfo ReadState(string dir){try{return Parse(File.ReadAllText(Path.Combine(dir,State)));}catch{return null;}}
  static bool ExistsGame(){return File.Exists(Path.Combine(Game,"OpenTzar.exe"));}
  static bool Original(string p){try{return !String.IsNullOrWhiteSpace(p)&&File.Exists(Path.Combine(p,"Tzar.exe"));}catch{return false;}}
  static bool IsRunning(){return Process.GetProcessesByName("OpenTzar").Length>0;}
  static void EnsureClosed(){if(IsRunning())throw new IOException("Najpierw zamknij grę.");}
+ bool SupportsMods(){return local!=null&&local.mod_switches&&File.Exists(Path.Combine(Game,"opentzar-mod-switches.json"));}
+ bool ModOn(int i){if(!ExistsGame()||i>1)return false;if(!SupportsMods())return true;return i==0?prefs.slavs:prefs.slavs&&prefs.fortifications;}
+ void SwitchMod(int i){if(i>1){Dialog("Ten mod nie ma jeszcze opublikowanej paczki.",false);return;}if(!SupportsMods()){Dialog("Ta wersja gry zawiera zintegrowane moduły. Zainstaluj najnowszy TESTOWY, aby je przełączać.",false);return;}if(IsRunning()){Dialog("Najpierw zamknij grę.",false);return;}if(i==1&&!prefs.slavs){Dialog("Fortyfikacje wymagają włączonych Słowian.",false);return;}if(i==0){if(prefs.slavs&&!Dialog("Wyłączyć Słowian w nowych rozgrywkach? Istniejące zapisy zachowają swoje nacje.",true))return;prefs.slavs=!prefs.slavs;}else prefs.fortifications=!prefs.fortifications;AtomicWrite(PrefFile,Json.Serialize(prefs));Invalidate();}
  static string ChannelTag(string channel){return channel=="TESTOWY"?"launcher-test-channel":"launcher-public-channel";}
  static Preferences LoadPrefs(){try{var p=Json.Deserialize<Preferences>(File.ReadAllText(PrefFile));if(p!=null){p.channel=p.channel=="TESTOWY"?"TESTOWY":"PUBLICZNY";p.resolution=Math.Max(0,Math.Min(4,p.resolution));p.language=Math.Max(0,Math.Min(7,p.language));p.volume=Math.Max(0,Math.Min(100,p.volume));return p;}}catch{}return new Preferences();}
  static void AtomicWrite(string p,string s){Directory.CreateDirectory(Path.GetDirectoryName(p));var tmp=p+".tmp";File.WriteAllText(tmp,s,new System.Text.UTF8Encoding(false));if(File.Exists(p))File.Replace(tmp,p,null);else File.Move(tmp,p);}
@@ -65,6 +69,7 @@ class StoneLauncher : Form {
  static void Recover(){Directory.CreateDirectory(Root);if(!Directory.Exists(Game)){if(Directory.Exists(Retired))Directory.Move(Retired,Game);else if(Directory.Exists(Backup))CopyDir(Backup,Game);}if(Directory.Exists(Game)&&Directory.Exists(Retired))Remove(Retired);Remove(Stage);}
  static void BackupCurrent(){if(!ExistsGame())return;var m=ReadState(Game);Verify(Game,m);string next=Backup+".new",old=Backup+".old";Remove(next);CopyDir(Game,next);Verify(next,m);Remove(old);if(Directory.Exists(Backup))Directory.Move(Backup,old);try{Directory.Move(next,Backup);}catch{if(!Directory.Exists(Backup)&&Directory.Exists(old))Directory.Move(old,Backup);throw;}Remove(old);}
  static void SwapStage(){Remove(Retired);if(Directory.Exists(Game))Directory.Move(Game,Retired);try{Directory.Move(Stage,Game);}catch{if(!Directory.Exists(Game)&&Directory.Exists(Retired))Directory.Move(Retired,Game);throw;}Remove(Retired);}
+ static void MigrateUserData(){Directory.CreateDirectory(UserData);string marker=Path.Combine(UserData,".launcher-migrated");if(File.Exists(marker)||!Directory.Exists(Game))return;foreach(var n in new[]{"saves","Screenshots"}){var src=Path.Combine(Game,n);var dst=Path.Combine(UserData,n);if(Directory.Exists(src)&&!Directory.Exists(dst))CopyDir(src,dst);}foreach(var n in new[]{"settings.json","setup-options.json","random-options.json","campaign-progress.rtzp","campaign-progress.json"}){var src=Path.Combine(Game,n);var dst=Path.Combine(UserData,n);if(File.Exists(src)&&!File.Exists(dst))File.Copy(src,dst);}File.WriteAllText(marker,"1");}
  static WebClient Client(){var c=new WebClient();c.Encoding=System.Text.Encoding.UTF8;c.Headers["User-Agent"]="OpenTzar-StoneLauncher/0.1";return c;}
  void Say(string s){if(IsDisposed)return;if(InvokeRequired){Invoke(new Action<string>(Say),s);return;}status=s;Invalidate();}
  async Task Job(Action action){if(busy)return;busy=true;Invalidate();try{await Task.Run(action);}catch(Exception e){Say(e.Message);}finally{busy=false;local=ReadState(Game);Invalidate();}}
@@ -88,13 +93,13 @@ class StoneLauncher : Form {
  void Restore(){EnsureClosed();var b=ReadState(Backup);Verify(Backup,b);Remove(Stage);CopyDir(Backup,Stage);Verify(Stage,b);SwapStage();Say("Przywrócono wersję "+b.version+".");}
  void VerifyAssets(){if(!ExistsGame())throw new IOException("Najpierw zainstaluj grę.");Verify(Game,ReadState(Game));using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--ot-check-assets"){WorkingDirectory=Game,UseShellExecute=false,CreateNoWindow=true})){p.WaitForExit();if(p.ExitCode!=0)throw new IOException("Kontrola zasobów nie powiodła się.");}Say("Zasoby gry sprawne.");}
  void SaveGameSettings(){Directory.CreateDirectory(UserData);var p=Path.Combine(UserData,"settings.json");var old=Path.Combine(Game,"settings.json");if(!File.Exists(p)&&File.Exists(old))File.Copy(old,p);Dictionary<string,object> d;try{d=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(p));}catch{d=new Dictionary<string,object>();}if(d==null)d=new Dictionary<string,object>();d.Remove("resolution");d["window"]=new int[]{Res[prefs.resolution,0],Res[prefs.resolution,1]};d["fullscreen"]=prefs.fullscreen;d["language"]=prefs.language;d["sound"]=prefs.volume;d["music"]=prefs.volume;d["opentzar_language_migrated"]=true;d["original_folder"]=prefs.path;AtomicWrite(p,Json.Serialize(d));}
- void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};Process.Start(p);Say("Uruchomiono grę.");}
+ void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};if(SupportsMods()){p.EnvironmentVariables["OPENTZAR_MOD_SLAVS"]=prefs.slavs?"1":"0";p.EnvironmentVariables["OPENTZAR_MOD_FORTIFICATIONS"]=prefs.slavs&&prefs.fortifications?"1":"0";}Process.Start(p);Say("Uruchomiono grę.");}
  void Editor(bool campaign){string exe=Path.Combine(prefs.path,campaign?"TzarCampaign.exe":"TzarEdit.exe");if(!File.Exists(exe)){Dialog("Nie znaleziono edytora w folderze gry. Sprawdź ścieżkę w Ustawieniach.",false);return;}try{Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});}catch(Exception e){Dialog("Nie udało się uruchomić edytora: "+e.Message,false);}}
  void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
  void ChoosePath(){using(var d=new FolderBrowserDialog()){d.Description="Wskaż folder oryginalnego Tzara";if(Directory.Exists(prefs.path))d.SelectedPath=prefs.path;if(d.ShowDialog(this)==DialogResult.OK){prefs.path=d.SelectedPath;pathBox.Text=prefs.path;dirty=true;Invalidate();}}}
- bool Dialog(string message,bool confirm){using(var f=new Form()){f.Text="OpenTzar";f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.ClientSize=new Size(520,175);f.BackColor=Stone;f.ForeColor=Gold;f.Font=new Font("Georgia",11);f.MaximizeBox=false;f.MinimizeBox=false;var l=new Label{Text=message,AutoSize=false,Bounds=new Rectangle(16,12,488,100),ForeColor=Gold};f.Controls.Add(l);var ok=new Button{Text=confirm?"POTWIERDŹ":"OK",DialogResult=DialogResult.OK,Bounds=new Rectangle(130,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};f.Controls.Add(ok);f.AcceptButton=ok;if(confirm){var no=new Button{Text="ANULUJ",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(265,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};f.Controls.Add(no);f.CancelButton=no;}return f.ShowDialog(this)==DialogResult.OK;}}
+ bool Dialog(string message,bool confirm){using(var f=new Form()){f.Text="OpenTzar";f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.ClientSize=new Size(520,175);f.BackColor=Stone;f.ForeColor=Gold;f.Font=new Font("Georgia",11);f.MaximizeBox=false;f.MinimizeBox=false;var l=new Label{Text=message,AutoSize=false,Bounds=new Rectangle(16,12,488,100),ForeColor=Gold};f.Controls.Add(l);var ok=new Button{Text=confirm?"POTWIERDŹ":"OK",DialogResult=DialogResult.OK,Bounds=new Rectangle(130,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};ok.FlatAppearance.BorderColor=Rim;ok.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);ok.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(ok);f.AcceptButton=ok;if(confirm){var no=new Button{Text="ANULUJ",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(265,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};no.FlatAppearance.BorderColor=Rim;no.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);no.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(no);f.CancelButton=no;}return f.ShowDialog(this)==DialogResult.OK;}}
  public StoneLauncher(){
-  Recover();prefs=LoadPrefs();local=ReadState(Game);
+  Recover();MigrateUserData();prefs=LoadPrefs();local=ReadState(Game);
   for(int i=0;i<5;i++){string p=Path.Combine(AppDir,"skin",SkinNames[i]);if(!File.Exists(p))throw new IOException("Brak zaakceptowanej grafiki: "+p);using(var b=new Bitmap(p))skins[i]=new Bitmap(b);}
   Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
   var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/928),h);
@@ -127,7 +132,7 @@ class StoneLauncher : Form {
   for(int i=0;i<5;i++){int j=i;Add(R(640,170+i*50,368,43),()=>Page(j),Tabs[i]);}
   using(var p=new Pen(Rim,2))g.DrawRectangle(p,643,171+tab*50,362,38);
   if(tab==0){
-   P(g,434,550,230,60,ExistsGame()?"Słowianie\nFortyfikacje":"Brak instalacji",21);
+   P(g,434,550,230,60,ExistsGame()?String.Join("\n",ModNames.Where((n,i)=>ModOn(i)).DefaultIfEmpty("Brak aktywnych modów")):"Brak instalacji",21);
    P(g,706,553,280,52,Original(prefs.path)?"Oryginalny Tzar wykryty":"Nie znaleziono Tzar.exe",21,true);
    P(g,1019,548,210,61,ExistsGame()&&Original(prefs.path)?"Gra gotowa do\nuruchomienia":"Wymaga instalacji\nlub ścieżki",20,true);
    B(542,635,567,64,RunPlay,"Uruchom grę");
@@ -142,7 +147,7 @@ class StoneLauncher : Form {
    B(470,700,713,70,StartInstall,"Pobierz aktualizację");if(remote==null)P(g,570,716,515,42,"SPRAWDŹ AKTUALIZACJĘ",26,true);else if(local!=null&&local.full_sha256==remote.full_sha256){P(g,570,716,515,42,"MASZ AKTUALNĄ WERSJĘ",26,true);hits.RemoveAt(hits.Count-1);B(470,700,713,70,StartCheck,"Sprawdź ponownie");}
    B(522,786,610,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
   }else if(tab==2){
-   for(int i=0;i<6;i++){int j=i;float y=490+i*51.5f;bool integrated=i<2&&ExistsGame();Toggle(g,948,y,265,36,integrated?"●  WŁĄCZONY":"●  WYŁĄCZONY",integrated);B(942,y,275,38,()=>Dialog(j<2?"Ten moduł jest częścią aktualnego silnika. Niezależne przełączanie wymaga oddzielenia go od gry.":"Ten mod nie ma jeszcze opublikowanej paczki.",false),ModNames[i]);}
+   for(int i=0;i<6;i++){int j=i;float y=490+i*51.5f;bool integrated=ModOn(i);Toggle(g,948,y,265,36,integrated?"●  WŁĄCZONY":"●  WYŁĄCZONY",integrated);B(942,y,275,38,()=>SwitchMod(j),ModNames[i]);}
    // All six entries fit in the viewport. The scrollbar is stationary until new entries exist.
   }else if(tab==3){
    Toggle(g,870,449,337,29,prefs.fullscreen?"WŁĄCZONY":"WYŁĄCZONY",prefs.fullscreen);B(870,445,337,38,()=>{prefs.fullscreen=!prefs.fullscreen;dirty=true;Invalidate();},"Pełny ekran");

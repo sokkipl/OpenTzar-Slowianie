@@ -14,7 +14,7 @@ with zipfile.ZipFile(a.zip) as z:
  assert 'OpenTzar.exe' in names and '.ot-launcher-manifest.json' not in names
  files={n:digest(z.read(n)) for n in sorted(names)}
  notes=('Kandydat TEST20.1: łowienie ryb, podnoszenie przedmiotów, złoża, zwiadowca, HUD, nazwy AI, przywołanie Leszego i fortyfikacje. Wymaga testów rozgrywki.' if a.version=='TEST20.1' else 'OpenTzar '+a.version+' — wymaga oryginalnej instalacji Tzara.')
- m=dict(version=a.version,channel=a.channel,full_url=base+a.tag+'/'+pathlib.Path(a.zip).name,full_sha256=digest(pathlib.Path(a.zip).read_bytes()),files=files,notes=notes)
+ m=dict(version=a.version,channel=a.channel,mod_switches='opentzar-mod-switches.json' in names,full_url=base+a.tag+'/'+pathlib.Path(a.zip).name,full_sha256=digest(pathlib.Path(a.zip).read_bytes()),files=files,notes=notes)
  if a.previous and pathlib.Path(a.previous).is_file():
   old=json.loads(pathlib.Path(a.previous).read_text(encoding='utf-8-sig'))
   if old.get('channel')==a.channel and old['version']!=a.version:
