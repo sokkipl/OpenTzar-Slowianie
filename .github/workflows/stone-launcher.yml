@@ -55,6 +55,21 @@ jobs:
           $a='${{ github.event.workflow_run.run_attempt }}'
           "TEST_TAG=test20-1-candidate-$n-$a" >> $env:GITHUB_ENV
           "TEST_VERSION=TEST20.1-r$n.$a" >> $env:GITHUB_ENV
+      - name: Preserve already published channel on launcher-only push
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          foreach ($kind in @('test','public')) {
+            $tmp=Join-Path $PWD "$kind-current.json"
+            gh release download "launcher-$kind-channel" --pattern update.json --output $tmp 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $m=Get-Content $tmp -Raw | ConvertFrom-Json
+              $tag=($m.full_url -split '/')[-2]
+              $prefix=$kind.ToUpper()
+              "$($prefix)_TAG=$tag" >> $env:GITHUB_ENV
+              "$($prefix)_VERSION=$($m.version)" >> $env:GITHUB_ENV
+            }
+          }
       - name: Retrieve compiled game and generate separate channel manifests
         shell: pwsh
         run: |
@@ -102,8 +117,31 @@ jobs:
       - name: Include approved skin if checked into repository
         shell: pwsh
         run: |
-          if (Test-Path launcher/stone/skin) { Copy-Item launcher/stone/skin output/skin -Recurse }
+          $ErrorActionPreference='Stop'
+          if (Test-Path launcher/stone/skin) {
+            $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
+            foreach($entry in $hashes.PSObject.Properties) {
+              $path=Join-Path 'launcher/stone/skin' $entry.Name
+              if (!(Test-Path $path) -or (Get-FileHash $path -Algorithm SHA256).Hash.ToLower() -ne $entry.Value) { throw "Approved art mismatch: $path" }
+            }
+            Copy-Item launcher/stone/skin output/skin -Recurse
+          }
           Copy-Item launcher/stone/README.txt output/
+      - name: Publish complete preview launcher only with verified skin
+        if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if (!(Test-Path output/skin)) { Write-Host 'Skin not committed; complete build cannot be released'; exit 0 }
+          Compress-Archive -Path output/OpenTzarLauncher.exe,output/skin,output/README.txt -DestinationPath OpenTzar_Stone_Launcher.zip
+          $tag='launcher-stone-preview'
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target $env:GITHUB_SHA --prerelease --title 'OpenTzar Stone Launcher preview' --notes 'Wersja do testów. Domyślnie kanał publiczny; TEST20.1 dostępny w kanale testowym.'
+            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          }
+          gh release upload $tag OpenTzar_Stone_Launcher.zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: OpenTzar_Stone_Launcher_TEST20_1
