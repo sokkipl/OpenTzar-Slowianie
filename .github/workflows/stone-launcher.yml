@@ -1,4 +1,4 @@
-name: OpenTzar stone launcher preview
+name: OpenTzar stone launcher
 on:
   push:
     branches: [main]
@@ -18,10 +18,10 @@ on:
         default: TEST20.1
       public_tag:
         description: Approved public release
-        default: test20-windows-1-1
+        default: test20-1-candidate-2-1
       public_version:
         description: Public version
-        default: '0.1'
+        default: 'TEST20.1'
 permissions:
   contents: write
 concurrency:
@@ -35,8 +35,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TEST_TAG: ${{ inputs.test_tag || 'test20-1-candidate-2-1' }}
       TEST_VERSION: ${{ inputs.test_version || 'TEST20.1' }}
-      PUBLIC_TAG: ${{ inputs.public_tag || 'test20-windows-1-1' }}
-      PUBLIC_VERSION: ${{ inputs.public_version || '0.1' }}
+      PUBLIC_TAG: ${{ inputs.public_tag || 'test20-1-candidate-2-1' }}
+      PUBLIC_VERSION: ${{ inputs.public_version || 'TEST20.1' }}
     steps:
       - uses: actions/checkout@v4
       - name: Compile launcher
@@ -59,7 +59,7 @@ jobs:
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          foreach ($kind in @('test','public')) {
+          foreach ($kind in @('test')) {
             $tmp=Join-Path $PWD "$kind-current.json"
             gh release download "launcher-$kind-channel" --pattern update.json --output $tmp 2>$null
             if ($LASTEXITCODE -eq 0) {
@@ -96,7 +96,23 @@ jobs:
           }
           $check=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--verify-seed',(Resolve-Path output/seed).Path -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Seed validation failed: $($check.ExitCode)" }
-      - name: Publish channel manifests, not untested launcher
+      - name: Assemble player download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Force output/skin | Out-Null
+          foreach ($name in 'play.png','update.png','settings.png','about.png') {
+            $art=Join-Path 'launcher/stone/skin' $name
+            if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes.$name) { throw "Artwork mismatch: $name" }
+            Copy-Item $art output/skin/
+          }
+          Copy-Item launcher/stone/README.txt output/
+          $check=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--verify-public',(Resolve-Path output/seed).Path -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "Public game verification failed" }
+          Remove-Item output/seed/test.zip
+          Compress-Archive -Path output/* -DestinationPath OpenTzar_Launcher_TEST20.1_Windows_x64.zip
+      - name: Publish verified channel manifests
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -114,37 +130,18 @@ jobs:
             gh release upload $tag "channels/$kind/update.json" --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Manifest upload failed' }
           }
-      - name: Include approved skin if checked into repository
+      - name: Publish player ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          if (Test-Path launcher/stone/approved-skin.zip) {
-            python -c "import zipfile,pathlib; p=pathlib.Path('launcher/stone'); z=zipfile.ZipFile(p/'approved-skin.zip'); names={'play.png','update.png','mods.png','settings.png','about.png'}; assert set(z.namelist()) == names and len(z.namelist()) == 5; (p/'skin').mkdir(exist_ok=True); [(p/'skin'/n).write_bytes(z.read(n)) for n in names]"
-            if ($LASTEXITCODE -ne 0) { throw 'Invalid approved skin archive' }
-          }
-          if (Test-Path launcher/stone/skin) {
-            $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
-            foreach($entry in $hashes.PSObject.Properties) {
-              $path=Join-Path 'launcher/stone/skin' $entry.Name
-              if (!(Test-Path $path) -or (Get-FileHash $path -Algorithm SHA256).Hash.ToLower() -ne $entry.Value) { throw "Approved art mismatch: $path" }
-            }
-            Copy-Item launcher/stone/skin output/skin -Recurse
-          }
-          Copy-Item launcher/stone/README.txt output/
-      - name: Publish complete preview launcher only with verified skin
-        if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          if (!(Test-Path output/skin)) { Write-Host 'Skin not committed; complete build cannot be released'; exit 0 }
-          Compress-Archive -Path output/OpenTzarLauncher.exe,output/skin,output/README.txt -DestinationPath OpenTzar_Stone_Launcher.zip
-          $tag='launcher-stone-preview'
+          $tag='launcher-test20.1'
+          $zip='OpenTzar_Launcher_TEST20.1_Windows_x64.zip'
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target $env:GITHUB_SHA --prerelease --title 'OpenTzar Stone Launcher preview' --notes 'Wersja do testów. Domyślnie kanał publiczny; TEST20.1 dostępny w kanale testowym.'
-            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+            gh release create $tag $zip --target $env:GITHUB_SHA --latest --title 'OpenTzar TEST20.1 z launcherem' --notes 'Windows x64. Rozpakuj cały ZIP, uruchom OpenTzarLauncher.exe i wybierz Zainstaluj grę. Wymagana oryginalna instalacja Tzara.'
+          } else {
+            gh release upload $tag $zip --clobber
           }
-          gh release upload $tag OpenTzar_Stone_Launcher.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
       - uses: actions/upload-artifact@v4
         with:

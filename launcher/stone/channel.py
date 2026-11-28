@@ -7,7 +7,7 @@ base='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/'
 def digest(b):return hashlib.sha256(b).hexdigest()
 def valid(n):return not(n.startswith('/') or '\\' in n or ':' in n or any(v in ('','.','..') or v.endswith(('.',' ')) for v in n.split('/')))
 assert a.channel in ('TESTOWY','PUBLICZNY')
-assert (a.version.startswith('TEST')) == (a.channel=='TESTOWY')
+assert a.channel!='TESTOWY' or a.version.startswith('TEST')
 with zipfile.ZipFile(a.zip) as z:
  names=[i.filename for i in z.infolist() if not i.is_dir()]
  assert all(valid(n) for n in names) and len({n.lower() for n in names})==len(names)
