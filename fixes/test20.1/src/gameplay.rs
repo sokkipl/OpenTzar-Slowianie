@@ -1638,12 +1638,9 @@ fn alive(o: &MapObject) -> bool {
     o.flags & (FLAG_INACTIVE | FLAG_DEAD) == 0
         && (o.health > 0 || (!world::class::is_unit(o.class) && !o.building()))
 }
-/// 0x4affab: the mine gave its last load. It stays on the map as the pit
-/// (its last row), dead: its items fall around it (0x504890), it leaves
-/// the selection, lies on the ground (priority 1), frees its cells
-/// (vt+0x74 = 0x41df30, which passes the rect to the islands and the
-/// regions) and is heard collapsing (`sound_die`, category 23). The AI
-/// sees it leave (0x402c50) with the next step's exits.
+/// The mine gave its last load. OpenTzar hides the exhausted deposit
+/// completely, rather than leaving the native pit graphic. Drop its items,
+/// free its cells, and let the next simulation step report its removal.
 fn exhaust(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &ObjectLibrary, j: usize) {
     if m.objects[j].flags & FLAG_DEAD != 0 {
         return;
@@ -1653,7 +1650,7 @@ fn exhaust(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Object
             release_item(sim, m, g, lib, j, k);
         }
     }
-    m.objects[j].flags |= FLAG_DEAD;
+    m.objects[j].flags |= FLAG_DEAD | FLAG_INACTIVE;
     sound_here(sim, j, "sound_die", crate::audio::category::COLLAPSE);
 }
 fn mobile(o: &MapObject) -> bool {
@@ -2422,8 +2419,19 @@ fn sync(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary) {
             sim.gameplay.flag = Some(k);
         }
     }
+    // Older saves can contain depleted mines still flagged as visible.
+    for o in &mut m.objects {
+        if matches!(o.class, class::RES_GOLD | class::RES_STONE) && o.flags & FLAG_DEAD != 0 {
+            o.flags |= FLAG_INACTIVE;
+        }
+    }
     // Saves older than the footprints in them: measured again.
     for (o, state) in m.objects.iter().zip(sim.objects.iter_mut()) {
+        // Cows use mana for their 50-unit milk reservoir. Recover missing
+        // capacity in old maps/saves without refilling an already empty cow.
+        if o.class == class::COW && state.max_mana == 0 {
+            state.max_mana = 50;
+        }
         if state.size.is_none() || (o.class == class::LUMBER && o.civilization == world::SLAVS && state.size != Some([4,4])) {
             state.size = Some(crate::simulation::footprint(o, lib));
         }
@@ -3168,10 +3176,10 @@ pub fn right_click(
     // 0x4e449e: an object with the item flag (0x400), resource items
     // included, is picked up (program 6); a peasant gathers resource items
     // instead (0x4adc20).
-    if t.item() || (t.class == class::RESITEM && o.class != class::PEON) {
-        "pick_item"
-    } else if o.class == class::FISHING_BOAT && t.class == class::FISHPATCH {
+    if o.class == class::FISHING_BOAT && t.class == class::FISHPATCH {
         "harvest"
+    } else if t.item() || (t.class == class::RESITEM && o.class != class::PEON) {
+        "pick_item"
     } else if o.class == 2 && matches!(t.class, class::MARKET | class::HARBOR | class::CASTLE) {
         // 0x4ed4e0: the trader unloads at a market, harbor or castle of
         // anyone (Unload Resource, program 0x21).
@@ -3468,10 +3476,22 @@ fn issue_as(
             failure = Some(e);
             continue;
         }
+        // A fish jump occupies only part of its patch sprite. Resolve a
+        // visible patch by its map footprint when the click missed the sprite.
+        let clicked_target = req.target.or_else(|| {
+            if o.class != class::FISHING_BOAT || !(contextual || matches!(action, "harvest" | "fishing")) {
+                return None;
+            }
+            let p = req.cell?;
+            m.objects.iter().enumerate()
+                .filter(|(_, t)| t.class == class::FISHPATCH && alive(t) && sim.visible(t))
+                .filter(|(_, t)| distance_to_area(p, [t.x, t.y], [2, 2]) == 0)
+                .map(|(j, _)| j).next()
+        });
         let actual = if contextual && o.building() && !(39..=43).contains(&o.class) {
             "move"
         } else if contextual {
-            right_click(sim, m, g, lib, c, i, req.target, req.cell)
+            right_click(sim, m, g, lib, c, i, clicked_target, req.cell)
         } else {
             action
         };
@@ -3917,7 +3937,8 @@ fn issue_as(
                             return Ok(());
                         }
                     }
-                    let j = target(req, m)?;
+                    let j = clicked_target.filter(|&j| m.objects.get(j).is_some_and(alive))
+                        .ok_or("Seleziona un bersaglio valido")?;
                     if !matches!(o.class, class::PEON | class::FISHING_BOAT) {
                         return Err("Richiede un lavoratore".into());
                     }
@@ -10197,9 +10218,8 @@ fn work(
             }
             let milking = t.class == class::COW;
             let field = t.class == class::FIELD;
-            if milking {
-                // Milk a cow (0x4abf60): another load is dropped on the
-                // ground first (0x4aea70).
+            if milking && sim.gameplay.actors[i].depositing.is_none() {
+                // Do not discard cargo on the way to a store.
                 let a = &sim.gameplay.actors[i];
                 if carry_type(a) != Some(4) && a.cargo.iter().any(|&n| n > 0) {
                     drop_cargo(sim, m, g, lib, i);
@@ -10217,6 +10237,7 @@ fn work(
             // taken.
             let deliver_first = if milking {
                 milked_out || !alive(&t)
+                    || sim.gameplay.actors[i].work_target != Some(j)
             } else if fishing {
                 full
             } else if mine {
@@ -10225,6 +10246,10 @@ fn work(
                 true
             };
             if sim.gameplay.actors[i].depositing.is_some() || (carrying && deliver_first) {
+                if milking || fishing {
+                    sim.gameplay.actors[i].work_target = None;
+                    sim.gameplay.actors[i].work_cooldown = 0;
+                }
                 deposit(sim, m, g, lib, i);
                 if field
                     && sim.gameplay.actors[i].dig_again
@@ -10259,6 +10284,15 @@ fn work(
                 finish(sim, i);
                 return;
             }
+            // Never reserve an empty cow: that would suppress milk
+            // regeneration forever while the peasant waits.
+            if milking && milked_out {
+                let a = &mut sim.gameplay.actors[i];
+                a.work_target = None;
+                a.work_cooldown = 0;
+                a.action_image.clear();
+                sim.objects[i].order = OrderState::Idle;
+            }
             if milking
                 && sim.gameplay.actors[i].work_target != Some(j)
                 && sim.objects[j].mana < sim.objects[j].max_mana
@@ -10283,13 +10317,14 @@ fn work(
                         x.class == class::COW
                             && alive(x)
                             && !enemy(m, o.owner, x.owner)
+                            && sim.objects[k].mana > 0
                             && sim.objects[k].mana >= sim.objects[k].max_mana
-                            && !sim
-                                .gameplay
-                                .actors
-                                .iter()
-                                .enumerate()
-                                .any(|(w, a)| w != i && a.intent == Some(Intent::Harvest(k)))
+                            && !sim.gameplay.actors.iter().enumerate().any(|(w, a)| {
+                                w != i && a.intent == Some(Intent::Harvest(k))
+                                    && a.work_target == Some(k)
+                                    && a.depositing.is_none()
+                                    && sim.objects[w].order == OrderState::Working
+                            })
                     })
                     .min_by_key(|(_, x)| distance(lib, &o, x))
                     .map(|(k, _)| k);
@@ -10303,9 +10338,9 @@ fn work(
                 }
                 return;
             }
-            // A fish patch is reached around its picture of one cell
-            // (vt+0x134), not its 2×2.
-            let size = if fishing { [1, 1] } else { footprint(lib, &t) };
+            // Use the same footprint for arrival and pathfinding. The
+            // patch's blocked 2x2 area must not trap a boat one cell too far.
+            let size = footprint(lib, &t);
             if field {
                 // Op 0x15 (0x4acff7) fails on a field another peasant
                 // works, or off any field: op 0x25 looks for another.
@@ -10330,6 +10365,10 @@ fn work(
                     }
                 }
             } else if distance_to_area([o.x, o.y], [t.x, t.y], size) > 1 {
+                if milking || fishing {
+                    sim.gameplay.actors[i].work_target = None;
+                    sim.gameplay.actors[i].work_cooldown = 0;
+                }
                 if !approach_object(sim, m, g, lib, i, j, 0) && unreachable(sim, i) {
                     finish(sim, i);
                 }
@@ -10418,12 +10457,18 @@ fn work(
                 return;
             }
             if milking {
-                // Native 0x4ac048 transfers at most three mana per milk cycle,
-                // until the cow is empty; there is no load limit.
+                // Transfer up to three milk per cycle, and immediately
+                // release the cow when empty so its reservoir can refill.
                 let quantity = sim.objects[j].mana.min(3);
                 sim.objects[j].mana -= quantity;
-                sim.gameplay.actors[i].cargo[2] += quantity as u32;
-                sim.gameplay.actors[i].cargo_source = class::COW;
+                let empty = sim.objects[j].mana == 0;
+                let a = &mut sim.gameplay.actors[i];
+                a.cargo[2] += quantity as u32;
+                a.cargo_source = class::COW;
+                if empty {
+                    a.work_target = None;
+                    a.work_cooldown = 0;
+                }
                 return;
             }
             if field {
@@ -13845,7 +13890,11 @@ fn milked(sim: &Simulation, cow: usize) -> bool {
     sim.gameplay
         .actors
         .iter()
-        .any(|a| a.intent == Some(Intent::Harvest(cow)) && a.work_target == Some(cow))
+        .enumerate()
+        .any(|(i, a)| a.intent == Some(Intent::Harvest(cow))
+            && a.work_target == Some(cow)
+            && a.depositing.is_none()
+            && sim.objects.get(i).is_some_and(|s| s.order == OrderState::Working))
 }
 /// Cow Poaching (timer 0x4207, every 2 s from the cow's birth, 0x4ec944,
 /// 0x4ecff8): the peasants on the cells around a cow take it to their
@@ -15512,7 +15561,7 @@ mod tests {
         let patch = new_unit(&mut sim, &mut m, &lib, class::FISHPATCH, 0, 0, [20, 40]).unwrap();
         m.objects[patch].data.resize(0x40, 0);
         m.objects[patch].data[0x38..0x3c].copy_from_slice(&10u32.to_le_bytes());
-        let boat = new_unit(&mut sim, &mut m, &lib, class::FISHING_BOAT, 1, 1, [21, 40]).unwrap();
+        let boat = new_unit(&mut sim, &mut m, &lib, class::FISHING_BOAT, 1, 1, [22, 40]).unwrap();
         issue(
             &mut sim,
             &mut m,
@@ -17274,6 +17323,7 @@ mod tests {
         step(&mut sim, &mut m, &mut g, &lib, &c, 160);
         assert_eq!(m.kingdoms[0].resources[0], before + 30);
         assert_eq!(m.objects[4].dword(58), 0);
+        assert_ne!(m.objects[4].flags & FLAG_INACTIVE, 0);
         // A real tree (image 4) with its last load left: loads are whole
         // (0x476e10 counts ten of them).
         g.cells[20 * 64 + 20] = 0x90 | 4 << 11;

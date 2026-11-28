@@ -4,7 +4,6 @@ on:
     branches: [main]
     paths:
       - 'launcher/stone/**'
-      - '.github/workflows/stone-launcher.yml'
   workflow_run:
     workflows: ['OpenTzar TEST20.1 candidate Windows x64']
     types: [completed]
@@ -59,7 +58,7 @@ jobs:
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          foreach ($kind in @('test')) {
+          foreach ($kind in @('test','public')) {
             $tmp=Join-Path $PWD "$kind-current.json"
             gh release download "launcher-$kind-channel" --pattern update.json --output $tmp 2>$null
             if ($LASTEXITCODE -eq 0) {
