@@ -118,6 +118,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          if (Test-Path launcher/stone/approved-skin.zip) {
+            python -c "import zipfile,pathlib; p=pathlib.Path('launcher/stone'); z=zipfile.ZipFile(p/'approved-skin.zip'); names={'play.png','update.png','mods.png','settings.png','about.png'}; assert set(z.namelist()) == names and len(z.namelist()) == 5; (p/'skin').mkdir(exist_ok=True); [(p/'skin'/n).write_bytes(z.read(n)) for n in names]"
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid approved skin archive' }
+          }
           if (Test-Path launcher/stone/skin) {
             $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
             foreach($entry in $hashes.PSObject.Properties) {
