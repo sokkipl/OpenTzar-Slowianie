@@ -2467,6 +2467,7 @@ impl ObjectLibrary {
         if (o.civilization == SLAVS || matches!(o.class,class::WOLF|class::BOAR|class::LESZY|class::RAVEN)) && let Some(section)=crate::chram_motion::section(o.class_name(),key) {return Some(section);}
         if o.civilization==SLAVS {
             match (key,o.class_name()){
+                ("menu","lumber")=>return Some("sl_lumber"),
                 ("menu","castle")=>return Some("sl_castle"),
                 ("menu","barrack")=>return Some("sl_barracks"),
                 ("menu","blacksmith")=>return Some("sl_forge"),
@@ -2862,7 +2863,8 @@ impl Builder<'_> {
                         p[0] = ramp[at+2]; p[1] = ramp[at+1]; p[2] = ramp[at];
                     }
                 }
-                crate::slavic_art::paint_mask(&mut picture, &cloth, [0, 0]);
+                // The cloth canvas starts 20 pixels east of the cloth baked into castle_retro.
+                crate::slavic_art::paint_mask(&mut picture, &cloth, [-20, 0]);
                 // Size the visible masonry and flags, independent of the sheet's padding.
                 let mut bounds = [picture.width, picture.height, 0, 0];
                 for (i, pixel) in picture.rgba.chunks_exact(4).enumerate() {
@@ -3018,6 +3020,10 @@ impl Builder<'_> {
         let rows = self.sheets[&key].rows;
         let mut visual = self.lib.place(index, o, &section, o.location());
         visual.image = self.frame(&key, 0, 0);
+        // The original fish animations have no selection rectangle in IMAGES.INI.
+        let frame = &self.out.images[visual.image];
+        visual.bounds = [visual.top_left[0], visual.top_left[1] - frame.height as f32,
+            frame.width as f32, frame.height as f32];
         visual.ground = true;
         if rows > 1 {
             visual.phase_ms = (object_noise(o.id, 3) as usize % rows) as u64 * 100;

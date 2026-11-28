@@ -10369,7 +10369,13 @@ fn work(
                     sim.gameplay.actors[i].work_target = None;
                     sim.gameplay.actors[i].work_cooldown = 0;
                 }
-                if !approach_object(sim, m, g, lib, i, j, 0) && unreachable(sim, i) {
+                let moving = if milking || fishing {
+                    let [l, t, r, b] = movement::footprint_rect(lib, &t);
+                    movement::walk(sim, m, g, lib, i, [l - 1, t - 1, r + 1, b + 1], 0, None) == Some(true)
+                } else {
+                    approach_object(sim, m, g, lib, i, j, 0)
+                };
+                if !moving && unreachable(sim, i) {
                     finish(sim, i);
                 }
                 return;
@@ -15548,6 +15554,70 @@ mod tests {
         // Then back to the cows, waiting for one to refill.
         ticks(&mut sim, &mut m, &mut g, &lib, &c, 2);
         assert_eq!(sim.gameplay.actors[peon].intent, Some(Intent::Harvest(cow)));
+    }
+    #[test]
+    #[ignore = "Requires the installed original game archives"]
+    fn slavic_worker_returns_two_loads_of_milk() {
+        let (c, lib, mut m, mut g, mut sim) = setup(world::SLAVS);
+        let cow = new_unit(&mut sim, &mut m, &lib, class::COW, 1, world::SLAVS, [24, 12]).unwrap();
+        let peon = 1;
+        let start = m.kingdoms[0].resources[2];
+        issue(&mut sim, &mut m, &g, &lib, &c,
+            &request("context", vec![peon], [24, 12], Some(cow))).unwrap();
+        for _ in 0..6000 {
+            ticks(&mut sim, &mut m, &mut g, &lib, &c, 1);
+            if m.kingdoms[0].resources[2] >= start + 100 { break; }
+        }
+        assert_eq!(m.kingdoms[0].resources[2], start + 100);
+    }
+    #[test]
+    #[ignore = "Requires the installed original game archives"]
+    fn slavic_boat_reaches_clicked_school_from_a_distance() {
+        let (c, lib, mut m, mut g, mut sim) = setup(world::SLAVS);
+        g.cells[30 * 64..].fill(0);
+        let patch = new_unit(&mut sim, &mut m, &lib, class::FISHPATCH, 0, 0, [20, 40]).unwrap();
+        m.objects[patch].data.resize(64, 0);
+        m.objects[patch].data[56..60].copy_from_slice(&40u32.to_le_bytes());
+        let boat = new_unit(&mut sim, &mut m, &lib, class::FISHING_BOAT, 1, world::SLAVS, [30, 45]).unwrap();
+        issue(&mut sim, &mut m, &g, &lib, &c,
+            &request("context", vec![boat], [21, 41], Some(patch))).unwrap();
+        for _ in 0..1500 {
+            ticks(&mut sim, &mut m, &mut g, &lib, &c, 1);
+            if !alive(&m.objects[patch]) { break; }
+        }
+        assert_eq!(sim.gameplay.actors[boat].cargo[2], 40);
+        assert!(!alive(&m.objects[patch]));
+    }
+    #[test]
+    #[ignore = "Requires the installed original game archives"]
+    fn exhausted_mines_use_the_original_last_frame_and_shadow() {
+        let (_, lib, mut m, g, mut sim) = setup(world::SLAVS);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let assets = GameAssets::open(root).unwrap();
+        for (class, name) in [(class::RES_GOLD, "RES GOLD"), (class::RES_STONE, "RES STONE")] {
+            let j = new_unit(&mut sim, &mut m, &lib, class, 0, 0, [18, 22]).unwrap();
+            exhaust(&mut sim, &mut m, &g, &lib, j);
+            assert!(!m.objects[j].selectable());
+            let scene = lib.build_indices(&assets, &m, 64, Some(&BTreeSet::from([j]))).unwrap();
+            for (layer, suffix) in [(world::Layer::Body, ""), (world::Layer::Shadow, "_S")] {
+                let art = assets.get(&format!("IMAGES/SCENERY/{name}{suffix}.RLE")).unwrap();
+                let frame = crate::sprite::SpriteSheet::decode(&art).unwrap().frame(0, 3).unwrap();
+                let visual = scene.visuals.iter().find(|v| v.layer == layer).unwrap();
+                assert_eq!(scene.images[visual.image].rgba, frame.rgba);
+            }
+        }
+    }
+    #[test]
+    #[ignore = "Requires the installed original game archives"]
+    fn slavic_lumber_only_removes_longbow() {
+        let (c, lib, mut m, _, mut sim) = setup(world::SLAVS);
+        for civ in [1, world::SLAVS] {
+            let j = new_unit(&mut sim, &mut m, &lib, class::LUMBER, 1, civ, [25, 20]).unwrap();
+            let mill = &m.objects[j];
+            assert_eq!(c.permitted("te_longbow", mill, &lib), civ == 1);
+            assert!(c.permitted("te_woodplus", mill, &lib));
+            assert!(c.permitted("te_crossbow", mill, &lib));
+        }
     }
     #[test]
     #[ignore = "Requires the installed original game archives"]

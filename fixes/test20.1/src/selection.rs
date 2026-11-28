@@ -200,7 +200,10 @@ pub fn pointed(
     let [ux, uy] = [cx as usize, cy as usize];
     drawn.keys().rev().copied().find(|&i| {
         let o = &mission.objects[i];
-        if o.class == class::FISHPATCH { return (o.x as usize, o.y as usize) == (ux, uy); }
+        if o.class == class::FISHPATCH {
+            return (o.x as usize..o.x as usize + 2).contains(&ux)
+                && (o.y as usize..o.y as usize + 2).contains(&uy);
+        }
         if unit(o) {
             return (o.x as usize, o.y as usize) == (ux, uy);
         }
