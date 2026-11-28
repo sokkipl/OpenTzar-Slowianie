@@ -1,150 +1,75 @@
-name: OpenTzar stone launcher
+name: OpenTzar launcher standalone Windows x64
 on:
   push:
     branches: [main]
     paths:
-      - 'launcher/stone/**'
-  workflow_run:
-    workflows: ['OpenTzar TEST20.1 candidate Windows x64']
-    types: [completed]
+      - 'launcher/stone/StoneLauncher.cs'
+      - 'launcher/stone/README.txt'
+      - 'launcher/stone/skin/**'
+      - '.github/workflows/stone-launcher.yml'
   workflow_dispatch:
-    inputs:
-      test_tag:
-        description: Existing compiled TEST release
-        default: test20-1-candidate-2-1
-      test_version:
-        description: TEST display version
-        default: TEST20.1
-      public_tag:
-        description: Approved public release
-        default: test20-1-candidate-2-1
-      public_version:
-        description: Public version
-        default: 'TEST20.1'
 permissions:
   contents: write
 concurrency:
-  group: opentzar-stone-preview
+  group: opentzar-launcher-self
   cancel-in-progress: false
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2022
     env:
       GH_TOKEN: ${{ github.token }}
-      TEST_TAG: ${{ inputs.test_tag || 'test20-1-candidate-2-1' }}
-      TEST_VERSION: ${{ inputs.test_version || 'TEST20.1' }}
-      PUBLIC_TAG: ${{ inputs.public_tag || 'test20-1-candidate-2-1' }}
-      PUBLIC_VERSION: ${{ inputs.public_version || 'TEST20.1' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compile launcher
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force output, output/seed, downloads/test, downloads/public | Out-Null
-          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
-          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
-      - name: Select successful candidate from game build
-        if: github.event_name == 'workflow_run'
-        shell: pwsh
-        run: |
-          $n='${{ github.event.workflow_run.run_number }}'
-          $a='${{ github.event.workflow_run.run_attempt }}'
-          "TEST_TAG=test20-1-candidate-$n-$a" >> $env:GITHUB_ENV
-          "TEST_VERSION=TEST20.1-r$n.$a" >> $env:GITHUB_ENV
-      - name: Preserve already published channel on launcher-only push
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          foreach ($kind in @('test','public')) {
-            $tmp=Join-Path $PWD "$kind-current.json"
-            gh release download "launcher-$kind-channel" --pattern update.json --output $tmp 2>$null
-            if ($LASTEXITCODE -eq 0) {
-              $m=Get-Content $tmp -Raw | ConvertFrom-Json
-              $tag=($m.full_url -split '/')[-2]
-              $prefix=$kind.ToUpper()
-              "$($prefix)_TAG=$tag" >> $env:GITHUB_ENV
-              "$($prefix)_VERSION=$($m.version)" >> $env:GITHUB_ENV
-            }
-          }
-      - name: Retrieve compiled game and generate separate channel manifests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          gh release download $env:TEST_TAG --pattern '*Windows_x64.zip' --dir downloads/test
-          if ($LASTEXITCODE -ne 0) { throw 'Test package missing' }
-          gh release download $env:PUBLIC_TAG --pattern '*Windows_x64.zip' --dir downloads/public
-          if ($LASTEXITCODE -ne 0) { throw 'Public package missing' }
-          foreach ($kind in @('test','public')) {
-            $tag = if ($kind -eq 'test') { $env:TEST_TAG } else { $env:PUBLIC_TAG }
-            $ver = if ($kind -eq 'test') { $env:TEST_VERSION } else { $env:PUBLIC_VERSION }
-            $channel = if ($kind -eq 'test') { 'TESTOWY' } else { 'PUBLICZNY' }
-            $channelTag = "launcher-$kind-channel"
-            $file = @(Get-ChildItem "downloads/$kind" -Filter '*.zip')
-            if ($file.Count -ne 1) { throw 'Expected one compiled ZIP' }
-            New-Item -ItemType Directory -Force "channels/$kind" | Out-Null
-            $old = Join-Path $PWD "downloads/$kind/old.json"
-            gh release download $channelTag --pattern update.json --output $old 2>$null
-            if ($LASTEXITCODE -ne 0 -and (Test-Path $old)) { Remove-Item $old }
-            python launcher/stone/channel.py --zip $file[0].FullName --tag $tag --version $ver --channel $channel --channel-tag $channelTag --previous $old --out "channels/$kind"
-            if ($LASTEXITCODE -ne 0) { throw 'Manifest generation failed' }
-            Copy-Item "channels/$kind/update.json" "output/seed/$kind.json"
-            Copy-Item $file[0].FullName "output/seed/$kind.zip"
-          }
-          $check=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--verify-seed',(Resolve-Path output/seed).Path -Wait -PassThru
-          if ($check.ExitCode -ne 0) { throw "Seed validation failed: $($check.ExitCode)" }
-      - name: Assemble player download
+      - name: Compile and package standalone launcher
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
+          $source=Get-Content launcher/stone/StoneLauncher.cs -Raw
+          if ($source -notmatch 'const string LauncherVersion="([0-9.]+)"') { throw 'Launcher version missing' }
+          $version=$Matches[1]
+          "LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
           New-Item -ItemType Directory -Force output/skin | Out-Null
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+          $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
           foreach ($name in 'play.png','update.png','settings.png','about.png') {
             $art=Join-Path 'launcher/stone/skin' $name
             if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes.$name) { throw "Artwork mismatch: $name" }
             Copy-Item $art output/skin/
           }
-          Copy-Item launcher/stone/README.txt output/
-          $check=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--verify-public',(Resolve-Path output/seed).Path -Wait -PassThru
-          if ($check.ExitCode -ne 0) { throw "Public game verification failed" }
-          Remove-Item output/seed/test.zip
-          Compress-Archive -Path output/* -DestinationPath OpenTzar_Launcher_TEST20.1_Windows_x64.zip
-      - name: Publish verified channel manifests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($kind in @('test','public')) {
-            $tag="launcher-$kind-channel"
-            gh release view $tag *> $null
-            if ($LASTEXITCODE -ne 0) {
-              gh release create $tag --target $env:GITHUB_SHA --prerelease --title "OpenTzar $kind channel" --notes "Manifest aktualizacji. Kanał publiczny zawiera wyłącznie zatwierdzone wydanie."
-              if ($LASTEXITCODE -ne 0) { throw 'Channel creation failed' }
-            }
-            foreach ($delta in Get-ChildItem "channels/$kind" -Filter 'delta-*.zip') {
-              gh release upload $tag $delta.FullName --clobber
-              if ($LASTEXITCODE -ne 0) { throw 'Delta upload failed' }
-            }
-            gh release upload $tag "channels/$kind/update.json" --clobber
-            if ($LASTEXITCODE -ne 0) { throw 'Manifest upload failed' }
+          $zip="OpenTzar_Launcher_$version.zip"
+          Compress-Archive -Path output/* -DestinationPath $zip -CompressionLevel Optimal
+          $files=[ordered]@{}
+          foreach ($name in 'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png') {
+            $files[$name]=(Get-FileHash "output/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           }
-      - name: Publish player ZIP
+          $manifest=[ordered]@{version=$version;url="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v$version/$zip";sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant();files=$files}
+          [IO.File]::WriteAllText((Join-Path $PWD 'launcher.json'),($manifest | ConvertTo-Json -Depth 5),(New-Object System.Text.UTF8Encoding($false)))
+      - name: Preserve launcher artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar-launcher
+          path: OpenTzar_Launcher_*.zip
+          if-no-files-found: error
+      - name: Publish launcher and independent update manifest
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $tag='launcher-test20.1'
-          $zip='OpenTzar_Launcher_TEST20.1_Windows_x64.zip'
+          $v=$env:LAUNCHER_VERSION
+          $tag="launcher-v$v"
+          $zip="OpenTzar_Launcher_$v.zip"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zip --target $env:GITHUB_SHA --latest --title 'OpenTzar TEST20.1 z launcherem' --notes 'Windows x64. Rozpakuj cały ZIP, uruchom OpenTzarLauncher.exe i wybierz Zainstaluj grę. Wymagana oryginalna instalacja Tzara.'
-          } else {
-            gh release upload $tag $zip --clobber
+            gh release create $tag --target $env:GITHUB_SHA --latest --title "OpenTzar Launcher $v" --notes "Samodzielny launcher. Rozpakuj ZIP, uruchom EXE. Gra, zapisy i ustawienia pozostają bez zmian."
+            if ($LASTEXITCODE -ne 0) { throw 'Launcher release creation failed' }
           }
-          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OpenTzar_Stone_Launcher_TEST20_1
-          path: output/*
-          compression-level: 0
-          if-no-files-found: error
+          gh release upload $tag $zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher upload failed' }
+          gh release view launcher-self-channel *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create launcher-self-channel --target $env:GITHUB_SHA --prerelease --title "OpenTzar launcher updates" --notes "Manifest samoaktualizacji launchera."
+            if ($LASTEXITCODE -ne 0) { throw 'Launcher channel creation failed' }
+          }
+          gh release upload launcher-self-channel launcher.json --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher manifest upload failed' }

@@ -18,6 +18,10 @@ class ReleaseInfo {
  public string delta_from {get;set;} public string delta_url {get;set;} public string delta_sha256 {get;set;}
  public string notes {get;set;} public Dictionary<string,string> files {get;set;}
 }
+class LauncherRelease {
+ public string version {get;set;} public string url {get;set;} public string sha256 {get;set;}
+ public Dictionary<string,string> files {get;set;}
+}
 class Preferences {
  public string path {get;set;} public string channel {get;set;} public bool automatic {get;set;}
 
@@ -27,7 +31,9 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.1";
+ const string LauncherVersion="0.2";
+ const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
+ static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
  static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenTzar","Player");
  static readonly string Game=Path.Combine(Root,"Game"), Backup=Path.Combine(Root,"backup"), Stage=Path.Combine(Root,"Game.staging"), Retired=Path.Combine(Root,"Game.retired"), UserData=Path.Combine(Root,"UserData");
  static readonly string PrefFile=Path.Combine(Root,"launcher-settings.json"), AppDir=AppDomain.CurrentDomain.BaseDirectory;
@@ -41,7 +47,77 @@ class StoneLauncher : Form {
  readonly Bitmap[] skins=new Bitmap[4];
  readonly List<Hit> hits=new List<Hit>();
  class Hit {public RectangleF r;public Action action;public string name;public Hit(RectangleF r,Action a,string n){this.r=r;action=a;name=n;}}
+ LauncherRelease launcherRemote;
+ string pendingLauncher;
  Preferences prefs; ReleaseInfo local,remote; int tab=0,focus=-1; bool busy,dragVolume,dirty; string status=""; TextBox pathBox; ToolTip tip=new ToolTip();
+ static string LauncherRoot {get{return Path.Combine(Root,"Launcher");}}
+ static string LauncherFolder(string version){return Path.Combine(LauncherRoot,version);}
+ static string LauncherExe(string version){return Path.Combine(LauncherFolder(version),"OpenTzarLauncher.exe");}
+ static void Shortcut(string exe){
+  string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+  if(String.IsNullOrEmpty(desktop))throw new IOException("Nie znaleziono pulpitu Windows.");
+  Directory.CreateDirectory(desktop);
+  var type=Type.GetTypeFromProgID("WScript.Shell");
+  if(type==null)throw new IOException("Nie można utworzyć skrótu Windows.");
+  object shell=Activator.CreateInstance(type), link=null;
+  var flags=System.Reflection.BindingFlags.InvokeMethod;
+  var set=System.Reflection.BindingFlags.SetProperty;
+  try {
+   link=type.InvokeMember("CreateShortcut",flags,null,shell,new object[]{Path.Combine(desktop,"OpenTzar.lnk")});
+   var t=link.GetType();
+   t.InvokeMember("TargetPath",set,null,link,new object[]{exe});
+   t.InvokeMember("WorkingDirectory",set,null,link,new object[]{Path.GetDirectoryName(exe)});
+   t.InvokeMember("IconLocation",set,null,link,new object[]{exe+",0"});
+   t.InvokeMember("Description",set,null,link,new object[]{"OpenTzar — launcher"});
+   t.InvokeMember("Save",flags,null,link,new object[0]);
+  } finally {if(link!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link);System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);}
+ }
+ static bool CompleteLauncher(string dir){return LauncherFiles.All(n=>File.Exists(Safe(dir,n)));}
+ static string LocalizeLauncher(){
+  string dir=LauncherFolder(LauncherVersion);
+  if(!CompleteLauncher(dir)){
+   string stage=dir+".install-"+Guid.NewGuid().ToString("N");Directory.CreateDirectory(stage);
+   try{foreach(string n in LauncherFiles){string dst=Safe(stage,n);Directory.CreateDirectory(Path.GetDirectoryName(dst));File.Copy(Safe(AppDir,n),dst);}
+    if(Directory.Exists(dir))Remove(dir);Directory.Move(stage,dir);
+   }finally{Remove(stage);}
+  }
+  // An old downloaded copy must not replace the shortcut to a newer installed version.
+  Version best=new Version(LauncherVersion);
+  foreach(string d in Directory.GetDirectories(LauncherRoot)){Version v;if(Version.TryParse(Path.GetFileName(d),out v)&&v>best&&CompleteLauncher(d)){best=v;dir=d;}}
+  return Path.Combine(dir,"OpenTzarLauncher.exe");
+ }
+ static LauncherRelease ParseLauncher(string json){
+  var m=Json.Deserialize<LauncherRelease>(json);Version v;
+  if(m==null||!Version.TryParse(m.version,out v)||v.ToString()!=m.version||!HashOK(m.sha256)||m.files==null||m.files.Count!=LauncherFiles.Length||!LauncherFiles.All(n=>m.files.ContainsKey(n)&&HashOK(m.files[n])))throw new IOException("Nieprawidłowy manifest launchera.");
+  CheckUrl(m.url);return m;
+ }
+ void CheckLauncher(){
+  using(var client=Client()){launcherRemote=ParseLauncher(client.DownloadString(LauncherManifest));}
+ }
+ bool NewLauncher(){return launcherRemote!=null&&new Version(launcherRemote.version)>new Version(LauncherVersion);}
+ void DownloadLauncher(){
+  CheckLauncher();if(!NewLauncher()){Say("Launcher jest aktualny ("+LauncherVersion+").");return;}
+  var m=launcherRemote;string dest=LauncherFolder(m.version),stage=dest+".stage-"+Guid.NewGuid().ToString("N"),zip=stage+".zip";
+  Directory.CreateDirectory(stage);
+  try{
+   Say("Pobieranie launchera "+m.version+"...");
+   using(var client=Client())client.DownloadFile(m.url,zip);
+   if(!Match(zip,m.sha256))throw new IOException("Nieprawidłowa suma paczki launchera.");
+   using(var a=ZipFile.OpenRead(zip)){
+    var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach(var e in a.Entries){if(String.IsNullOrEmpty(e.Name))continue;string n=e.FullName.Replace('\\','/');if(!m.files.ContainsKey(n)||!seen.Add(n))throw new IOException("Nieoczekiwany plik launchera: "+n);string dst=Safe(stage,n);Directory.CreateDirectory(Path.GetDirectoryName(dst));e.ExtractToFile(dst);}
+   }
+   foreach(var kv in m.files)if(!Match(Safe(stage,kv.Key),kv.Value))throw new IOException("Nieprawidłowy plik launchera: "+kv.Key);
+   if(Directory.Exists(dest)){foreach(var kv in m.files)if(!Match(Safe(dest,kv.Key),kv.Value))throw new IOException("Istniejąca kopia nowego launchera jest uszkodzona. Usuń jej folder i ponów.");}
+   else Directory.Move(stage,dest);
+   pendingLauncher=LauncherExe(m.version);Say("Launcher pobrany. Ponowne uruchomienie...");
+  }finally{if(File.Exists(zip))File.Delete(zip);Remove(stage);}
+ }
+ async void RunLauncherUpdate(){
+  if(dirty){Dialog("Najpierw zapisz ustawienia.",false);return;}
+  pendingLauncher=null;await Job(DownloadLauncher);
+  if(pendingLauncher!=null){Process.Start(new ProcessStartInfo(pendingLauncher,"--after-update "+Process.GetCurrentProcess().Id){WorkingDirectory=Path.GetDirectoryName(pendingLauncher),UseShellExecute=false});Close();}
+ }
  static string ActualVersion(ReleaseInfo m){return m==null?"brak":m.version;}
  static string Display(ReleaseInfo m){if(m==null)return "brak";return m.version=="TEST20"?"0.1":m.version;}
  static ReleaseInfo ReadState(string dir){try{return Parse(File.ReadAllText(Path.Combine(dir,State)));}catch{return null;}}
@@ -66,7 +142,7 @@ class StoneLauncher : Form {
  static void BackupCurrent(){if(!ExistsGame())return;var m=ReadState(Game);Verify(Game,m);string next=Backup+".new",old=Backup+".old";Remove(next);CopyDir(Game,next);Verify(next,m);Remove(old);if(Directory.Exists(Backup))Directory.Move(Backup,old);try{Directory.Move(next,Backup);}catch{if(!Directory.Exists(Backup)&&Directory.Exists(old))Directory.Move(old,Backup);throw;}Remove(old);}
  static void SwapStage(){Remove(Retired);if(Directory.Exists(Game))Directory.Move(Game,Retired);try{Directory.Move(Stage,Game);}catch{if(!Directory.Exists(Game)&&Directory.Exists(Retired))Directory.Move(Retired,Game);throw;}Remove(Retired);}
  static void MigrateUserData(){Directory.CreateDirectory(UserData);string marker=Path.Combine(UserData,".launcher-migrated");if(File.Exists(marker)||!Directory.Exists(Game))return;foreach(var n in new[]{"saves","Screenshots"}){var src=Path.Combine(Game,n);var dst=Path.Combine(UserData,n);if(Directory.Exists(src)&&!Directory.Exists(dst))CopyDir(src,dst);}foreach(var n in new[]{"settings.json","setup-options.json","random-options.json","campaign-progress.rtzp","campaign-progress.json"}){var src=Path.Combine(Game,n);var dst=Path.Combine(UserData,n);if(File.Exists(src)&&!File.Exists(dst))File.Copy(src,dst);}File.WriteAllText(marker,"1");}
- static WebClient Client(){var c=new WebClient();c.Encoding=System.Text.Encoding.UTF8;c.Headers["User-Agent"]="OpenTzar-StoneLauncher/0.1";return c;}
+ static WebClient Client(){var c=new WebClient();c.Encoding=System.Text.Encoding.UTF8;c.Headers["User-Agent"]="OpenTzar-StoneLauncher/"+LauncherVersion;return c;}
  void Say(string s){if(IsDisposed)return;if(InvokeRequired){Invoke(new Action<string>(Say),s);return;}status=s;Invalidate();}
  async Task Job(Action action){if(busy)return;busy=true;Invalidate();try{await Task.Run(action);}catch(Exception e){Say(e.Message);}finally{busy=false;local=ReadState(Game);Invalidate();}}
  void Check(){Say("Sprawdzanie kanału "+prefs.channel+"...");try{using(var c=Client()){var m=Parse(c.DownloadString(Prefix+ChannelTag(prefs.channel)+"/update.json"));if(m.channel!=prefs.channel)throw new IOException("Manifest z innego kanału.");remote=m;}Say("Sprawdzono aktualizacje.");}catch(Exception){string seed=Path.Combine(AppDir,"seed",prefs.channel=="TESTOWY"?"test.json":"public.json");if(!File.Exists(seed)){remote=null;throw new IOException("Nie można połączyć się z kanałem. Gra może działać offline.");}var m=Parse(File.ReadAllText(seed));if(m.channel!=prefs.channel)throw;remote=m;Say("Tryb offline: dostępna wersja z paczki.");}}
@@ -100,7 +176,7 @@ class StoneLauncher : Form {
   Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
   var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/928),h);
   pathBox=new TextBox{Visible=false,BackColor=Stone,ForeColor=Gold,BorderStyle=BorderStyle.FixedSingle,Font=new Font("Georgia",10),Text=prefs.path};pathBox.TextChanged+=(s,e)=>{prefs.path=pathBox.Text;dirty=true;Invalidate();};Controls.Add(pathBox);
-  Shown+=async(s,e)=>{if(prefs.automatic)await Job(Check);};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
+  Shown+=async(s,e)=>{try{Shortcut(Application.ExecutablePath);}catch(Exception ex){Say("Skrót: "+ex.Message);}if(prefs.automatic)await Job(()=>{Check();try{CheckLauncher();}catch{};});};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
  }
  float Sx{get{return ClientSize.Width/1088f;}}float Sy{get{return ClientSize.Height/928f;}}
  RectangleF R(float x,float y,float w,float h){return new RectangleF(x,y,w,h);}
@@ -149,7 +225,10 @@ class StoneLauncher : Form {
    var bak=ReadState(Backup);P(g,500,645,330,33,"Kopia: "+(bak==null?"brak kopii":bak.version+" — gotowa"),19);
    P(g,885,544,340,131,remote==null?"Sprawdź dostępność aktualizacji.":remote.notes,19);
    B(470,700,713,70,StartInstall,"Pobierz aktualizację");if(remote==null)P(g,570,716,515,42,"SPRAWDŹ AKTUALIZACJĘ",26,true);else if(local!=null&&local.full_sha256==remote.full_sha256){P(g,570,716,515,42,"MASZ AKTUALNĄ WERSJĘ",26,true);hits.RemoveAt(hits.Count-1);B(470,700,713,70,StartCheck,"Sprawdź ponownie");}
-   B(522,786,610,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
+   P(g,522,786,300,56,"LISTA ZMIAN GRY",20,true);
+   B(522,786,300,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
+   P(g,830,786,302,56,NewLauncher()?"LAUNCHER "+launcherRemote.version:"AKTUALIZUJ LAUNCHER",19,true);
+   B(830,786,302,56,RunLauncherUpdate,"Sprawdź i aktualizuj launcher");
   }else if(tab==2){
    Toggle(g,870,449,337,29,prefs.fullscreen?"WŁĄCZONY":"WYŁĄCZONY",prefs.fullscreen);B(870,445,337,38,()=>{prefs.fullscreen=!prefs.fullscreen;dirty=true;Invalidate();},"Pełny ekran");
    P(g,898,490,270,30,Res[prefs.resolution,0]+"x"+Res[prefs.resolution,1],21,true);B(854,490,42,30,()=>{prefs.resolution=(prefs.resolution+4)%5;dirty=true;Invalidate();},"Rozdzielczość wstecz");B(1170,490,40,30,()=>{prefs.resolution=(prefs.resolution+1)%5;dirty=true;Invalidate();},"Rozdzielczość dalej");
@@ -177,5 +256,14 @@ class StoneLauncher : Form {
  protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();tip.Dispose();}base.Dispose(disposing);}
  [STAThread] public static void Main(string[] args){ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==2&&(args[0]=="--verify-seed"||args[0]=="--verify-public")){try{var dir=args[1];var kind=args[0]=="--verify-public"?"public":"test";var m=Parse(File.ReadAllText(Path.Combine(dir,kind+".json")));if(!Match(Path.Combine(dir,kind+".zip"),m.full_sha256))Environment.Exit(3);var tmp=Path.Combine(Path.GetTempPath(),"ot-verify-"+Guid.NewGuid());try{Directory.CreateDirectory(tmp);Extract(Path.Combine(dir,kind+".zip"),tmp,m);Verify(tmp,m);}finally{Remove(tmp);}return;}catch{Environment.Exit(4);}}
+  try{
+   if(args.Length==2&&args[0]=="--after-update"){
+    int pid;if(Int32.TryParse(args[1],out pid)){try{using(var previous=Process.GetProcessById(pid)){if(!previous.WaitForExit(30000))throw new IOException("Poprzedni launcher nadal działa.");}}catch(ArgumentException){}}
+   }
+   string exe=LocalizeLauncher();
+   if(!String.Equals(Path.GetFullPath(exe),Path.GetFullPath(Application.ExecutablePath),StringComparison.OrdinalIgnoreCase)){
+    Process.Start(new ProcessStartInfo(exe){WorkingDirectory=Path.GetDirectoryName(exe),UseShellExecute=false});return;
+   }
+  }catch(Exception e){MessageBox.Show(e.Message,"OpenTzar");return;}
   bool created;using(var mutex=new System.Threading.Mutex(true,"Local\\OpenTzarLauncherPlayer",out created)){if(!created){MessageBox.Show("Launcher jest już uruchomiony.");return;}Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);try{Application.Run(new StoneLauncher());}catch(Exception e){MessageBox.Show(e.Message,"OpenTzar");}}}
 }

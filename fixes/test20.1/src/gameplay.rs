@@ -1638,9 +1638,8 @@ fn alive(o: &MapObject) -> bool {
     o.flags & (FLAG_INACTIVE | FLAG_DEAD) == 0
         && (o.health > 0 || (!world::class::is_unit(o.class) && !o.building()))
 }
-/// The mine gave its last load. OpenTzar hides the exhausted deposit
-/// completely, rather than leaving the native pit graphic. Drop its items,
-/// free its cells, and let the next simulation step report its removal.
+/// The mine gave its last load. Keep the native exhausted-pit picture,
+/// but mark it dead so it cannot be worked or block cells.
 fn exhaust(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &ObjectLibrary, j: usize) {
     if m.objects[j].flags & FLAG_DEAD != 0 {
         return;
@@ -1650,7 +1649,7 @@ fn exhaust(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Object
             release_item(sim, m, g, lib, j, k);
         }
     }
-    m.objects[j].flags |= FLAG_DEAD | FLAG_INACTIVE;
+    m.objects[j].flags |= FLAG_DEAD;
     sound_here(sim, j, "sound_die", crate::audio::category::COLLAPSE);
 }
 fn mobile(o: &MapObject) -> bool {
@@ -2419,10 +2418,11 @@ fn sync(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary) {
             sim.gameplay.flag = Some(k);
         }
     }
-    // Older saves can contain depleted mines still flagged as visible.
+    // TEST20.2 hid depleted mines. Restore their native exhausted picture
+    // in existing saves without restoring any resources or collision.
     for o in &mut m.objects {
         if matches!(o.class, class::RES_GOLD | class::RES_STONE) && o.flags & FLAG_DEAD != 0 {
-            o.flags |= FLAG_INACTIVE;
+            o.flags &= !FLAG_INACTIVE;
         }
     }
     // Saves older than the footprints in them: measured again.
@@ -17323,7 +17323,8 @@ mod tests {
         step(&mut sim, &mut m, &mut g, &lib, &c, 160);
         assert_eq!(m.kingdoms[0].resources[0], before + 30);
         assert_eq!(m.objects[4].dword(58), 0);
-        assert_ne!(m.objects[4].flags & FLAG_INACTIVE, 0);
+        assert_ne!(m.objects[4].flags & FLAG_DEAD, 0);
+        assert_eq!(m.objects[4].flags & FLAG_INACTIVE, 0);
         // A real tree (image 4) with its last load left: loads are whole
         // (0x476e10 counts ten of them).
         g.cells[20 * 64 + 20] = 0x90 | 4 << 11;

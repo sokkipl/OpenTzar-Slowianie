@@ -2120,7 +2120,7 @@ impl ObjectLibrary {
             {
                 continue;
             }
-            if matches!(o.class, class::RES_GOLD | class::RES_STONE | class::FISHPATCH) && o.flags & FLAG_DEAD != 0 { continue; }
+            if o.class == class::FISHPATCH && o.flags & FLAG_DEAD != 0 { continue; }
             let slot = mission.color_slot(o.owner);
             match o.class {
                 class::FISHPATCH => {
@@ -2404,7 +2404,7 @@ impl ObjectLibrary {
             // Rubble shows the frame its timer reached (0x444bd0).
             class::DEBRIS => (o.variant as usize).min(rows - 1),
             class::RES_GOLD | class::RES_STONE if rows > 1 => {
-                if o.dword(0x3a) == 0 && o.byte(0x3f) == 0 {
+                if o.flags & FLAG_DEAD != 0 || (o.dword(0x3a) == 0 && o.byte(0x3f) == 0) {
                     rows - 1
                 } else {
                     o.variant as usize % (rows - 1).min(3)
@@ -2839,6 +2839,57 @@ impl Builder<'_> {
                 ..body
             });
         }
+        // The Kasztel mask has one full body-sized canvas per frame. Keep its
+        // flags in the same sprite as the stonework through redraws and fog.
+        if !site && o.class == class::CASTLE && o.civilization == SLAVS {
+            let cells = lib.cell_footprint(o);
+            let (gw, gh) = ((cells[0]*32) as f32, (cells[1]*32) as f32);
+            let cache = ((format!("slavs:castle:{}x{}", cells[0], cells[1]), slot), body.image, 0);
+            let id = if let Some(&id) = self.frames.get(&cache) { id } else {
+                let mut picture = SpriteSheet::decode(crate::runtime_art::bytes("art/slavs/castle_retro.rle"))?.frame(0, 0)?;
+                // Use the bundled Kasztel cloth, not the European castle
+                // overlay, which can be missing or uncoloured on some GOG editions.
+                let mut cloth = Bitmap::decode_for(crate::runtime_art::bytes("art/slavs/castle_flags.bmp"), true, None)?
+                    .crop(0, 0, picture.width, picture.height)?;
+                if let Some(slot) = slot {
+                    let palette = self.assets.get("IMAGES/PALETTE.BMP")?;
+                    let start = 14 + crate::u32_at(&palette, 14)? as usize + 4 * (112 + 16 * slot.min(7));
+                    let ramp = palette.get(start..start + 64).ok_or("Invalid kingdom palette")?;
+                    for p in cloth.rgba.chunks_exact_mut(4) {
+                        if p[3] == 0 { continue; }
+                        let light = (p[0] as usize + 2*p[1] as usize + p[2] as usize)/4;
+                        let at = 4 * (3 + light/10).min(15);
+                        p[0] = ramp[at+2]; p[1] = ramp[at+1]; p[2] = ramp[at];
+                    }
+                }
+                crate::slavic_art::paint_mask(&mut picture, &cloth, [0, 0]);
+                // Size the visible masonry and flags, independent of the sheet's padding.
+                let mut bounds = [picture.width, picture.height, 0, 0];
+                for (i, pixel) in picture.rgba.chunks_exact(4).enumerate() {
+                    if pixel[3] == 0 { continue; }
+                    let (x,y) = (i as u32 % picture.width, i as u32 / picture.width);
+                    bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x+1), bounds[3].max(y+1)];
+                }
+                let [l,t,r,b] = bounds;
+                let picture = picture.crop(l,t,r-l,b-t)?;
+                let id = self.out.images.len();
+                self.out.images.push(picture.nearest(gw as u32,gh as u32));
+                self.frames.insert(cache,id);
+                id
+            };
+            let (w,h) = (self.out.images[id].width, self.out.images[id].height);
+            let at = o.location();
+            let x = at[0] + (gw - w as f32)/2.;
+            let bottom = at[1] - gh;
+            let visual = self.out.visuals.last_mut().expect("castle body");
+            visual.image = id;
+            visual.animation = None;
+            visual.start_row = 0;
+            visual.top_left = [x,bottom+h as f32];
+            visual.bounds = [x,bottom,w as f32,h as f32];
+            visual.footprint = [at[0],at[1]-gh,gw,gh];
+            return Ok(());
+        }
         // Kingdom overlay (`image_c`): banners and flags in the owner's
         // colour, placed by its `object` offset from the body's corner.
         // Walls carry it on their towers only (wall mask below 16).
@@ -2871,52 +2922,6 @@ impl Builder<'_> {
         let offset = lib.images.numbers(&overlay, "object");
         let dx = offset.first().copied().unwrap_or(0) as f32;
         let dy = offset.get(1).copied().unwrap_or(0) as f32;
-        // The Kasztel mask has one full body-sized canvas per frame. Keep its
-        // flags in the same sprite as the stonework through redraws and fog.
-        if !site && o.class == class::CASTLE && o.civilization == SLAVS {
-            let cells = lib.cell_footprint(o);
-            let (gw, gh) = ((cells[0]*32) as f32, (cells[1]*32) as f32);
-            let cache = ((format!("slavs:castle:{}x{}", cells[0], cells[1]), slot), body.image, image);
-            let id = if let Some(&id) = self.frames.get(&cache) { id } else {
-                let base = &self.out.images[body.image];
-                let mask = &self.out.images[image];
-                let mut picture = SpriteSheet::decode(crate::runtime_art::bytes("art/slavs/castle_retro.rle"))?.frame(0, 0)?;
-                if (base.width, base.height) == (picture.width, picture.height)
-                    && (mask.width, mask.height) == (picture.width, picture.height) {
-                    let offset = crate::slavic_art::flag_offset(base, mask, [0, 0]);
-                    crate::slavic_art::paint_mask(&mut picture, mask, offset);
-                } else {
-                    // A clean GOG installation has the smaller European flag sheet.
-                    // Use the TEST17 Kasztel cloth on its original full-sized canvas.
-                    let cloth = Bitmap::decode_for(crate::runtime_art::bytes("art/slavs/castle_flags.bmp"), true, slot)?
-                        .crop(0, 0, picture.width, picture.height)?;
-                    crate::slavic_art::paint_mask(&mut picture, &cloth, [0, 0]);
-                }
-                // Size the visible masonry and flags, independent of the sheet's padding.
-                let mut bounds = [picture.width, picture.height, 0, 0];
-                for (i, pixel) in picture.rgba.chunks_exact(4).enumerate() {
-                    if pixel[3] == 0 { continue; }
-                    let (x,y) = (i as u32 % picture.width, i as u32 / picture.width);
-                    bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x+1), bounds[3].max(y+1)];
-                }
-                let [l,t,r,b] = bounds;
-                let picture = picture.crop(l,t,r-l,b-t)?;
-                let id = self.out.images.len();
-                self.out.images.push(picture.nearest(gw as u32,gh as u32));
-                self.frames.insert(cache,id);
-                id
-            };
-            let (w,h) = (self.out.images[id].width, self.out.images[id].height);
-            let at = o.location();
-            let x = at[0] + (gw - w as f32)/2.;
-            let bottom = at[1] - gh;
-            let visual = self.out.visuals.last_mut().expect("castle body");
-            visual.image = id;
-            visual.top_left = [x,bottom+h as f32];
-            visual.bounds = [x,bottom,w as f32,h as f32];
-            visual.footprint = [at[0],at[1]-gh,gw,gh];
-            return Ok(());
-        }
         let animation = (!house || o_columns > 1).then(|| crate::animation::Timeline::stepped(&lib.images, &overlay, o_rows, 10)).flatten()
             .map(|t| self.animation(&key, col, t, false));
         self.out.visuals.push(ObjectVisual {
