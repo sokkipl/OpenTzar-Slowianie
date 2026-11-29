@@ -5,6 +5,7 @@ on:
     paths:
       - 'launcher/stone/StoneLauncher.cs'
       - 'launcher/stone/README.txt'
+      - 'launcher/stone/neutral-stone.jpg'
       - 'launcher/stone/skin/**'
       - 'launcher/stone/Prepare-SignedRelease.ps1'
       - '.github/workflows/stone-launcher.yml'
@@ -17,9 +18,12 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
+    outputs:
+      version: ${{ steps.compile.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Compile and test launcher candidate
+        id: compile
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -27,15 +31,18 @@ jobs:
           if ($source -notmatch 'const string LauncherVersion="([0-9.]+)"') { throw 'Launcher version missing' }
           $version=$Matches[1]
           "LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
           New-Item -ItemType Directory -Force output/skin | Out-Null
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           Add-Type -AssemblyName System.Drawing
           $bmp=New-Object System.Drawing.Bitmap 256,256
           $g=[System.Drawing.Graphics]::FromImage($bmp)
           $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-          $skin=[System.Drawing.Bitmap]::FromFile((Resolve-Path launcher/stone/skin/play.png).Path)
-          $src=[System.Drawing.Rectangle]::new([int]($skin.Width*1040/1648),[int]($skin.Height*365/928),[int]($skin.Width*76/1648),[int]($skin.Height*42/928))
-          $g.DrawImage($skin,[System.Drawing.Rectangle]::new(0,0,256,256),$src,[System.Drawing.GraphicsUnit]::Pixel)
+          $texture='launcher/stone/neutral-stone.jpg'
+          if ((Get-FileHash $texture -Algorithm SHA256).Hash.ToLowerInvariant() -ne '436da71e10d93f65380d16a2f08df282dc688c5c045b4375e2f885cb421ee54c') { throw 'Neutral stone texture mismatch' }
+          $skin=[System.Drawing.Bitmap]::FromFile((Resolve-Path $texture).Path)
+          $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.DrawImage($skin,0,0,256,256)
           $skin.Dispose()
           $frame=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(101,77,43)),5
           $g.DrawRectangle($frame,5,5,246,246);$frame.Dispose()
@@ -75,7 +82,7 @@ jobs:
           }
           foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
           $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:launcher/stone/skin/$_,skin.$_" })
-          & $csc /win32icon:launcher.ico @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
+          & $csc /win32icon:launcher.ico /resource:launcher/stone/neutral-stone.jpg,neutral.stone @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
           $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
@@ -128,3 +135,57 @@ jobs:
           if-no-files-found: error
       - name: Publication remains blocked
         run: echo "No release uploaded yet. Review the exact ZIP and EXE before publishing."
+
+  publish-07:
+    needs: build
+    if: needs.build.outputs.version == '0.7' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenTzar-launcher-release-review
+          path: review
+      - name: Verify exact ZIP and publish public test update
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          root=Path('review')
+          m=json.loads((root/'launcher.json').read_text())
+          p=root/'OpenTzar_Launcher_0.7.zip'
+          assert m['version']=='0.7'
+          assert m['url']=='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.7/OpenTzar_Launcher_0.7.zip'
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m['sha256']
+          expected={'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png'}
+          assert set(m['files'])==expected
+          with zipfile.ZipFile(p) as z:
+              entries=[i.filename for i in z.infolist() if not i.is_dir()]
+              assert len(entries)==len(expected) and set(entries)==expected
+              for n,h in m['files'].items(): assert hashlib.sha256(z.read(n)).hexdigest()==h
+          (root/'SHA256.txt').write_text(m['sha256']+'  '+p.name+'\n')
+          PY
+          if gh release view launcher-v0.7 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite immutable ZIP"
+            exit 1
+          fi
+          gh release create launcher-v0.7 review/OpenTzar_Launcher_0.7.zip review/SHA256.txt --draft --latest=false --target "$GITHUB_SHA" --title "OpenTzar Launcher 0.7 — publiczna wersja testowa" --notes "Neutralna faktura kamienia z planszy referencyjnej w całym interfejsie, polu ścieżki i ikonie. Gra bez zmian. Wydanie testowe bez podpisu cyfrowego; skan Defendera może być niedostępny na runnerze. Zachowano kontrolę SHA-256 i zabezpieczenia Windows. Nie wyłączaj zabezpieczeń." -R "$GITHUB_REPOSITORY"
+          gh release edit launcher-v0.7 --draft=false --latest=false -R "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/launcher-v0.7" > published.json
+          python - <<'PY'
+          import json
+          r=json.load(open('published.json'));m=json.load(open('review/launcher.json'))
+          assert not r['draft'] and not r['prerelease']
+          assets=[a for a in r['assets'] if a['name']=='OpenTzar_Launcher_0.7.zip']
+          assert len(assets)==1
+          a=assets[0]
+          assert a['state']=='uploaded' and a['digest']=='sha256:'+m['sha256'] and a['browser_download_url']==m['url']
+          PY
+          gh release upload launcher-self-channel review/launcher.json --clobber -R "$GITHUB_REPOSITORY"
+          gh release download launcher-self-channel -p launcher.json -D verify-channel -R "$GITHUB_REPOSITORY"
+          cmp review/launcher.json verify-channel/launcher.json
