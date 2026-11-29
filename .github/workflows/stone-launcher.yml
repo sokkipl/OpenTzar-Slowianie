@@ -136,9 +136,9 @@ jobs:
       - name: Publication remains blocked
         run: echo "No release uploaded yet. Review the exact ZIP and EXE before publishing."
 
-  publish-07:
+  publish-08:
     needs: build
-    if: needs.build.outputs.version == '0.7' && github.ref == 'refs/heads/main'
+    if: needs.build.outputs.version == '0.8' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -158,9 +158,9 @@ jobs:
           from pathlib import Path
           root=Path('review')
           m=json.loads((root/'launcher.json').read_text())
-          p=root/'OpenTzar_Launcher_0.7.zip'
-          assert m['version']=='0.7'
-          assert m['url']=='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.7/OpenTzar_Launcher_0.7.zip'
+          p=root/'OpenTzar_Launcher_0.8.zip'
+          assert m['version']=='0.8'
+          assert m['url']=='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.8/OpenTzar_Launcher_0.8.zip'
           assert hashlib.sha256(p.read_bytes()).hexdigest()==m['sha256']
           expected={'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png'}
           assert set(m['files'])==expected
@@ -170,18 +170,18 @@ jobs:
               for n,h in m['files'].items(): assert hashlib.sha256(z.read(n)).hexdigest()==h
           (root/'SHA256.txt').write_text(m['sha256']+'  '+p.name+'\n')
           PY
-          if gh release view launcher-v0.7 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view launcher-v0.8 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite immutable ZIP"
             exit 1
           fi
-          gh release create launcher-v0.7 review/OpenTzar_Launcher_0.7.zip review/SHA256.txt --draft --latest=false --target "$GITHUB_SHA" --title "OpenTzar Launcher 0.7 — publiczna wersja testowa" --notes "Neutralna faktura kamienia z planszy referencyjnej w całym interfejsie, polu ścieżki i ikonie. Gra bez zmian. Wydanie testowe bez podpisu cyfrowego; skan Defendera może być niedostępny na runnerze. Zachowano kontrolę SHA-256 i zabezpieczenia Windows. Nie wyłączaj zabezpieczeń." -R "$GITHUB_REPOSITORY"
-          gh release edit launcher-v0.7 --draft=false --latest=false -R "$GITHUB_REPOSITORY"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/launcher-v0.7" > published.json
+          gh release create launcher-v0.8 review/OpenTzar_Launcher_0.8.zip review/SHA256.txt --draft --latest=false --target "$GITHUB_SHA" --title "OpenTzar Launcher 0.8 — publiczna wersja testowa" --notes "Naprawa wywołań Windows Attachment Services na wątku STA i pełny komunikat błędu aktualizatora. Zachowana neutralna faktura kamienia. Gra bez zmian. Wydanie testowe bez podpisu cyfrowego; skan Defendera może być niedostępny na runnerze. Zachowano kontrolę SHA-256 i zabezpieczenia Windows. Nie wyłączaj zabezpieczeń." -R "$GITHUB_REPOSITORY"
+          gh release edit launcher-v0.8 --draft=false --latest=false -R "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/launcher-v0.8" > published.json
           python - <<'PY'
           import json
           r=json.load(open('published.json'));m=json.load(open('review/launcher.json'))
           assert not r['draft'] and not r['prerelease']
-          assets=[a for a in r['assets'] if a['name']=='OpenTzar_Launcher_0.7.zip']
+          assets=[a for a in r['assets'] if a['name']=='OpenTzar_Launcher_0.8.zip']
           assert len(assets)==1
           a=assets[0]
           assert a['state']=='uploaded' and a['digest']=='sha256:'+m['sha256'] and a['browser_download_url']==m['url']

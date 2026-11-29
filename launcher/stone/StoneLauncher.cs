@@ -40,7 +40,7 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.7";
+ const string LauncherVersion="0.8";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -134,8 +134,16 @@ class StoneLauncher : Form {
   void Prompt(IntPtr parent,int prompt,out int action);
   void Save();
  }
- static void CheckDownloaded(string path,string source){
-  var attachment=(IAttachmentExecute)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("4125DD96-E03A-4103-8F70-E0597D803B9C")));
+ IAttachmentExecute CreateAttachmentService(){
+  if(System.Threading.Thread.CurrentThread.GetApartmentState()!=System.Threading.ApartmentState.STA)throw new IOException("Usługa załączników wymaga wątku STA.");
+  return (IAttachmentExecute)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("4125DD96-E03A-4103-8F70-E0597D803B9C"),true));
+ }
+ void CheckDownloaded(string path,string source){
+  // Attachment Services is a Windows Shell COM object. Create and release it on the STA UI thread.
+  if(InvokeRequired){Invoke(new Action<string,string>(CheckDownloaded),path,source);return;}
+  IAttachmentExecute attachment=null;
+  try{attachment=CreateAttachmentService();}
+  catch(Exception e){throw new IOException("Nie udało się uruchomić usługi zabezpieczeń Windows (COM, 0x"+e.HResult.ToString("X8")+"). Aktualizacja nie została zainstalowana. "+e.Message,e);}
   try{
    var id=new Guid("ac3d078b-f1c4-4d81-a660-05ed27ae049b");
    attachment.SetClientGuid(ref id);
@@ -143,13 +151,13 @@ class StoneLauncher : Form {
    attachment.SetLocalPath(path);
    attachment.SetSource(source);
    int policy=attachment.CheckPolicy();
-   if(policy==1){int action;attachment.Prompt(IntPtr.Zero,1,out action);if(action!=1)throw new IOException("Windows lub użytkownik anulował zapis aktualizacji.");}
+   if(policy==1){int action;attachment.Prompt(Handle,1,out action);if(action!=1)throw new IOException("Windows lub użytkownik anulował zapis aktualizacji.");}
    else if(policy!=0)throw new IOException("Polityka zabezpieczeń Windows blokuje aktualizację.");
    attachment.Save();
    if(!File.Exists(path))throw new IOException("Plik został zablokowany przez zabezpieczenia Windows.");
   }finally{Marshal.FinalReleaseComObject(attachment);}
  }
- static void ExtractLauncher(string zip,string dir,LauncherRelease m){
+ void ExtractLauncher(string zip,string dir,LauncherRelease m){
   using(var a=ZipFile.OpenRead(zip)){
    var seen=new HashSet<string>(StringComparer.Ordinal);long total=0;
    foreach(var e in a.Entries){
@@ -199,8 +207,9 @@ class StoneLauncher : Form {
   string wanted=launcherRemote.version;
   if(!Dialog("Zainstalować launcher "+wanted+"? Wydanie bez podpisu cyfrowego. Sprawdzimy sumę SHA-256 i zabezpieczenia Windows. Gra i zapisy pozostaną bez zmian.",true))return;
   pendingLauncher=null;
-  await Job(()=>DownloadLauncher(wanted));
-  if(pendingLauncher==null)return;
+  string updateError=null;
+  await Job(()=>{try{DownloadLauncher(wanted);}catch(Exception e){updateError=e.Message;throw;}});
+  if(pendingLauncher==null){if(updateError!=null)MessageBox.Show(this,updateError,"Aktualizacja launchera nie powiodła się",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}
   try{
    if(!prefs.desktopShortcut.HasValue){prefs.desktopShortcut=true;AtomicWrite(PrefFile,Json.Serialize(prefs));}
    if(prefs.desktopShortcut!=false)Shortcut(pendingLauncher);
