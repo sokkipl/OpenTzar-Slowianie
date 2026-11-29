@@ -8,8 +8,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Security.Cryptography;
-using System.Security.Cryptography.Pkcs;
-using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -24,6 +22,14 @@ class ReleaseInfo {
 class LauncherRelease {
  public string version {get;set;} public string url {get;set;} public string sha256 {get;set;}
  public Dictionary<string,string> files {get;set;}
+}
+class GitHubRelease {
+ public string tag_name {get;set;} public bool draft {get;set;} public bool prerelease {get;set;}
+ public GitHubAsset[] assets {get;set;}
+}
+class GitHubAsset {
+ public string name {get;set;} public string state {get;set;} public string digest {get;set;}
+ public string browser_download_url {get;set;} public long size {get;set;}
 }
 class Preferences {
  public string path {get;set;} public string channel {get;set;} public bool automatic {get;set;}
@@ -91,50 +97,23 @@ class StoneLauncher : Form {
  }
  bool NewLauncher(){return launcherRemote!=null&&new Version(launcherRemote.version)>new Version(LauncherVersion);}
 
- // Authenticode: validate the PE signature and Windows trust, including revocation.
- // The installed, trusted launcher defines the publisher for subsequent updates.
- [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
- struct TrustFile {
-  public uint cbStruct;
-  [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
-  public IntPtr hFile,pgKnownSubject;
+ // Trust the official repository's published release metadata over HTTPS.
+ // SHA-256 integrity is not an Authenticode publisher signature.
+ static void VerifyPublishedRelease(LauncherRelease m,GitHubRelease release){
+  if(release==null||release.draft||release.prerelease||release.tag_name!="launcher-v"+m.version||release.assets==null)throw new IOException("Nie znaleziono zatwierdzonego publicznego wydania.");
+  string name="OpenTzar_Launcher_"+m.version+".zip";
+  var assets=release.assets.Where(a=>a!=null&&a.name==name).ToArray();
+  if(assets.Length!=1)throw new IOException("Nieprawidłowa lista plików wydania.");
+  var asset=assets[0];
+  if(asset.state!="uploaded"||asset.browser_download_url!=m.url||asset.size<=0||asset.size>LauncherMaxBytes||!String.Equals(asset.digest,"sha256:"+m.sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("GitHub nie potwierdził sumy SHA-256 wydania.");
  }
- [StructLayout(LayoutKind.Sequential)]
- struct TrustData {
-  public uint cbStruct;
-  public IntPtr pPolicyCallbackData,pSIPClientData;
-  public uint dwUIChoice,fdwRevocationChecks,dwUnionChoice;
-  public IntPtr pFile;
-  public uint dwStateAction;
-  public IntPtr hWVTStateData,pwszURLReference;
-  public uint dwProvFlags,dwUIContext;
-  public IntPtr pSignatureSettings;
- }
- [DllImport("wintrust.dll",ExactSpelling=true,PreserveSig=true)]
- static extern int WinVerifyTrust(IntPtr hwnd,ref Guid action,ref TrustData data);
- static string TrustedPublisher(string path){
-  var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
-  var file=new TrustFile{cbStruct=(uint)Marshal.SizeOf(typeof(TrustFile)),pcwszFilePath=Path.GetFullPath(path)};
-  IntPtr ptr=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TrustFile)));
-  bool marshaled=false;
-  try{
-   Marshal.StructureToPtr(file,ptr,false);marshaled=true;
-   var d=new TrustData{cbStruct=(uint)Marshal.SizeOf(typeof(TrustData)),dwUIChoice=2,fdwRevocationChecks=1,dwUnionChoice=1,pFile=ptr,dwStateAction=1,dwProvFlags=0x80};
-   int result;
-   try{result=WinVerifyTrust(new IntPtr(-1),ref action,ref d);}
-   finally{d.dwStateAction=2;WinVerifyTrust(new IntPtr(-1),ref action,ref d);}
-   if(result!=0)throw new IOException("Windows nie potwierdził zaufanego podpisu launchera (0x"+unchecked((uint)result).ToString("X8")+"). Instalacja przerwana.");
-   using(var cert=new X509Certificate2(X509Certificate.CreateFromSignedFile(path))){return CertificateId(cert);}
-  }finally{if(marshaled)Marshal.DestroyStructure(ptr,typeof(TrustFile));Marshal.FreeHGlobal(ptr);}
- }
- static string CertificateId(X509Certificate2 cert){
-  using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(cert.RawData)).Replace("-","").ToLowerInvariant();
- }
- static void VerifyManifestSignature(byte[] raw,byte[] sig,string publisher){
-  if(raw.Length>65536||sig.Length>131072)throw new IOException("Nieprawidłowy rozmiar podpisanego manifestu.");
-  var cms=new SignedCms(new ContentInfo(raw),true);cms.Decode(sig);cms.CheckSignature(true);
-  if(cms.SignerInfos.Count!=1||cms.SignerInfos[0].Certificate==null||!String.Equals(CertificateId(cms.SignerInfos[0].Certificate),publisher,StringComparison.Ordinal))throw new IOException("Manifest podpisał inny wydawca. Instalacja przerwana.");
-  if(cms.SignerInfos[0].DigestAlgorithm.Value!="2.16.840.1.101.3.4.2.1")throw new IOException("Manifest nie ma wymaganego podpisu SHA-256.");
+ static void ConfirmPublishedRelease(LauncherRelease m){
+  using(var client=Client()){
+   client.Headers["Accept"]="application/vnd.github+json";
+   var raw=client.DownloadData("https://api.github.com/repos/sokkipl/OpenTzar-Slowianie/releases/tags/launcher-v"+m.version);
+   if(raw.Length>1024*1024)throw new IOException("Zbyt duża odpowiedź GitHub.");
+   VerifyPublishedRelease(m,Json.Deserialize<GitHubRelease>(System.Text.Encoding.UTF8.GetString(raw)));
+  }
  }
  static void VerifyLauncherFiles(string dir,LauncherRelease m){
   foreach(var name in LauncherFiles)if(!Match(Safe(dir,name),m.files[name]))throw new IOException("Niezgodny plik launchera: "+name);
@@ -184,37 +163,31 @@ class StoneLauncher : Form {
  }
  void DownloadLauncher(string expectedVersion){
   EnsureClosed();
-  string publisher=TrustedPublisher(Application.ExecutablePath);
-  LauncherRelease m;
-  using(var client=Client()){
-   byte[] raw=client.DownloadData(LauncherManifest),sig=client.DownloadData(LauncherManifest+".p7s");
-   VerifyManifestSignature(raw,sig,publisher);
-   m=ParseLauncher(System.Text.Encoding.UTF8.GetString(raw));
-  }
+  CheckLauncher();
+  var m=launcherRemote;
+  if(m==null)throw new IOException("Brak dostępnego wydania.");
+  ConfirmPublishedRelease(m);
   if(m.version!=expectedVersion||new Version(m.version)<=new Version(LauncherVersion))throw new IOException("Wydanie zmieniło się. Sprawdź aktualizacje ponownie.");
   string root=Path.Combine(Root,"Launcher"),dest=Path.Combine(root,m.version);
   Directory.CreateDirectory(root);
   string stage=Path.Combine(root,"reviewed-"+Guid.NewGuid().ToString("N")),zip=stage+".zip";
   Directory.CreateDirectory(stage);
   try{
-   Say("Pobieranie podpisanej aktualizacji "+m.version+"...");
+   Say("Pobieranie aktualizacji "+m.version+"...");
    using(var client=Client())client.DownloadFile(m.url,zip);
    CheckDownloaded(zip,m.url);
    if(new FileInfo(zip).Length>LauncherMaxBytes||!Match(zip,m.sha256))throw new IOException("Niezgodna suma paczki launchera.");
-   Say("Sprawdzanie plików i podpisu wydawcy...");
+   Say("Sprawdzanie SHA-256 i zabezpieczeń Windows...");
    ExtractLauncher(zip,stage,m);
-   string exe=Safe(stage,"OpenTzarLauncher.exe");
-   if(TrustedPublisher(exe)!=publisher)throw new IOException("Nowy launcher ma innego wydawcę.");
    if(Directory.Exists(dest)){
     // Never overwrite an unknown existing installation.
     VerifyLauncherFiles(dest,m);
-    if(TrustedPublisher(Safe(dest,"OpenTzarLauncher.exe"))!=publisher)throw new IOException("Istniejąca kopia nie ma właściwego podpisu.");
     foreach(string name in LauncherFiles)CheckDownloaded(Safe(dest,name),m.url);
    }else Directory.Move(stage,dest);
    VerifyLauncherFiles(dest,m);
   }finally{if(File.Exists(zip))File.Delete(zip);Remove(stage);}
   pendingLauncher=Safe(dest,"OpenTzarLauncher.exe");
-  Say("Aktualizacja zweryfikowana. Ponowne uruchomienie...");
+  Say("Aktualizacja zainstalowana. Uruchom ponownie launcher.");
  }
  async void RunLauncherUpdate(){
   if(!NewLauncher()){
@@ -222,17 +195,19 @@ class StoneLauncher : Form {
   }
   if(dirty){Dialog("Najpierw zapisz ustawienia.",false);return;}
   string wanted=launcherRemote.version;
-  if(!Dialog("Zainstalować launcher "+wanted+"? Zostaną sprawdzone podpis i pliki, a launcher uruchomi się ponownie. Gra i zapisy pozostaną bez zmian.",true))return;
+  if(!Dialog("Zainstalować launcher "+wanted+"? Wydanie bez podpisu cyfrowego. Sprawdzimy sumę SHA-256 i zabezpieczenia Windows. Gra i zapisy pozostaną bez zmian.",true))return;
   pendingLauncher=null;
   await Job(()=>DownloadLauncher(wanted));
   if(pendingLauncher==null)return;
   try{
-   EnsureClosed();
-   // Use Windows' standard shell and security checks; never silently bypass prompts.
-   var p=Process.Start(new ProcessStartInfo(pendingLauncher,"--restart-after-update"){WorkingDirectory=Path.GetDirectoryName(pendingLauncher),UseShellExecute=true});
-   if(p==null)throw new IOException("Windows nie uruchomił aktualizacji.");
-   p.Dispose();Close();
-  }catch(Exception e){pendingLauncher=null;Say("Nie uruchomiono nowej wersji. Stary launcher pozostaje dostępny. "+e.Message);}
+   Shortcut(pendingLauncher);
+   if(Dialog("Launcher "+wanted+" zainstalowany. Uruchomić ponownie teraz? Możesz też zamknąć program i użyć skrótu OpenTzar na pulpicie.",true)){
+    EnsureClosed();
+    var p=Process.Start(new ProcessStartInfo(pendingLauncher,"--restart-after-update"){WorkingDirectory=Path.GetDirectoryName(pendingLauncher),UseShellExecute=true});
+    if(p==null)throw new IOException("Windows nie uruchomił aktualizacji.");
+    p.Dispose();Close();
+   }else{Say("Nowa wersja gotowa. Zamknij launcher i uruchom skrót OpenTzar.");}
+  }catch(Exception e){Say("Nowa wersja zainstalowana; restart nie powiódł się. "+e.Message);}
  }
  static void RequireRejected(Action action){
   try{action();}catch{return;}throw new IOException("Test bezpieczeństwa nie odrzucił błędnych danych.");
@@ -243,7 +218,12 @@ class StoneLauncher : Form {
   string valid=m.url;m.url=Prefix+"launcher-v99.2/other.zip";RequireRejected(()=>ParseLauncher(Json.Serialize(m)));m.url=valid;
   m.files["../other.exe"]=new string('a',64);RequireRejected(()=>ParseLauncher(Json.Serialize(m)));m.files.Remove("../other.exe");
   m.sha256="bad";RequireRejected(()=>ParseLauncher(Json.Serialize(m)));m.sha256=new string('a',64);
-  RequireRejected(()=>VerifyManifestSignature(new byte[]{1,2,3},new byte[]{4,5,6},new string('a',64)));
+  var asset=new GitHubAsset{name="OpenTzar_Launcher_99.1.zip",state="uploaded",digest="sha256:"+m.sha256,browser_download_url=m.url,size=100};
+  var release=new GitHubRelease{tag_name="launcher-v99.1",assets=new[]{asset}};
+  VerifyPublishedRelease(m,release);
+  release.draft=true;RequireRejected(()=>VerifyPublishedRelease(m,release));release.draft=false;
+  asset.digest="sha256:"+new string('c',64);RequireRejected(()=>VerifyPublishedRelease(m,release));
+
  }
  static string ActualVersion(ReleaseInfo m){return m==null?"brak":m.version;}
  static string Display(ReleaseInfo m){if(m==null)return "brak";return m.version=="TEST20"?"0.1":m.version;}
@@ -356,7 +336,7 @@ class StoneLauncher : Form {
    B(522,786,300,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
    P(g,500,679,720,21,"Launcher "+LauncherVersion+" | "+(launcherRemote==null?"nie sprawdzono":("Dostępna wersja: "+launcherRemote.version)),16,true);
    P(g,830,786,302,56,NewLauncher()?"AKTUALIZUJ LAUNCHER":"SPRAWDŹ LAUNCHER",17,true);
-   B(830,786,302,56,RunLauncherUpdate,NewLauncher()?"Zainstaluj podpisaną aktualizację launchera":"Sprawdź wersję launchera");
+   B(830,786,302,56,RunLauncherUpdate,NewLauncher()?"Zainstaluj aktualizację launchera":"Sprawdź wersję launchera");
   }else if(tab==2){
    Toggle(g,870,449,337,29,prefs.fullscreen?"WŁĄCZONY":"WYŁĄCZONY",prefs.fullscreen);B(870,445,337,38,()=>{prefs.fullscreen=!prefs.fullscreen;dirty=true;Invalidate();},"Pełny ekran");
    P(g,898,490,270,30,Res[prefs.resolution,0]+"x"+Res[prefs.resolution,1],21,true);B(854,490,42,30,()=>{prefs.resolution=(prefs.resolution+4)%5;dirty=true;Invalidate();},"Rozdzielczość wstecz");B(1170,490,40,30,()=>{prefs.resolution=(prefs.resolution+1)%5;dirty=true;Invalidate();},"Rozdzielczość dalej");
