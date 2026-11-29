@@ -1,0 +1,31 @@
+﻿OpenTzar TEST20.4 – edytor map z obsługą modów (Windows x64)
+
+1. Rozpakuj cały ZIP i uruchom START_EDYTOR.cmd. Użyj „Nowy projekt z WMP”.
+   Aby zacząć pustą mapę, najpierw utwórz ją i zapisz w oryginalnym TzarEdit.
+2. „Uruchom TzarEdit” otworzy oryginalny edytor z instalacji gry. Jeżeli
+   pojawi się pusta mapa, naciśnij Ctrl+O, Ctrl+V i Enter. Ścieżka kopii
+   roboczej trafia do schowka. Teren, wyzwalacze i obiekty edytujesz w TzarEdit.
+3. Dla przyszłego gracza słowiańskiego użyj Europejczyków i ich jednostek.
+   Zapisz mapę (Ctrl+S). W panelu kliknij „Wczytaj zapis edytora”, wybierz
+   gracza, „Słowianie” i „Ustaw nację gracza”. Budynki, kapłan i mag mają
+   klasy oryginału i dostają nację gracza. Przypisania wojsk widać na liście.
+   Każdy gracz ma własne ustawienie nacji.
+4. Aby postawić np. Leszego lub kurę, umieść jednostkę zastępczą w TzarEdit.
+   W panelu odszukaj ją po ID i pozycji, wybierz docelowy typ i kliknij
+   „Przypisz do obiektu”. Po przesunięciu obiektu odśwież mapę i przypisz jednostkę ponownie. Zmiana nacji gracza
+   usuwa jego indywidualne przypisania.
+5. „Eksportuj WMP do gry” tworzy nowy plik. Załaduj go w OpenTzar TEST20.4
+   z włączonymi Słowianami i ustawieniami graczy z mapy. Oryginalny edytor
+   pokazuje obiekty zastępcze. Kolejne zmiany wprowadzaj przez „Otwórz projekt”.
+   Pliki robocze są w %LOCALAPPDATA%\OpenTzar\Edytor. Przenosząc projekt,
+   skopiuj zarówno roboczy WMP, jak i sąsiedni plik .otedit.json.
+
+Dla autorów modów
+Skopiuj folder Mods\Slowianie pod nową nazwą i zmień mod.json. Id jest stałym
+numerem nacji obsługiwanej przez docelową wersję gry (4 = Słowianie).
+Map łączy numer klasy oryginalnej i klasę docelową; Extra wiąże nazwy w menu
+z numerami klas jednostek. Numery oryginału są indeksami od zera w Klasy.json.
+Klasy docelowe muszą być zarejestrowane w silniku, mieć zgodny układ danych
+jednostki i korzystać z własnego numeru klasy w polu stored_base. Nowe grafiki,
+AI, badania i mechaniki dostarcza mod gry. Po dodaniu manifestu otwórz
+projekt ponownie. TzarEdit.exe i TzarEdit.dll pochodzą z twojej instalacji.

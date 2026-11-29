@@ -1,0 +1,84 @@
+name: Publish TEST20.4 with mod editor
+on:
+  push:
+    branches: [release/test20-4-editor]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare source
+        shell: pwsh
+        run: |
+          if ((Get-FileHash OpenTzar_TEST19_CMD_ZRODLA.zip).Hash -ne '69B01CB5D79AD50BF8C9A3CEF0C2CC578FF696963E7E4796EA1D260C0136AF97') { throw 'Unexpected base archive' }
+          Expand-Archive OpenTzar_TEST19_CMD_ZRODLA.zip build19
+          Expand-Archive fixes/test20-update.zip build19 -Force
+          Copy-Item fixes/test20.1/src/* build19/src/src/ -Recurse -Force
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build19/src/target
+          key: test20-1-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock','fixes/test20-update.zip','fixes/test20.1/**') }}
+          restore-keys: |
+            test20-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock') }}-
+            test19-windows-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock') }}-
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.23.12
+          cache: false
+      - name: Compile game
+        working-directory: build19/src
+        run: cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+      - name: Verify player package on Windows
+        shell: pwsh
+        run: |
+          python scripts/package_test20_1.py build19/src build19/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          $test = Start-Process -FilePath (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -PassThru -Wait
+          if ($test.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) { throw "Asset check failed: $($test.ExitCode)" }
+          Remove-Item player/runtime-art-v1.ok
+          Copy-Item editor-release/CZYTAJ.txt player/CZYTAJ.txt -Force
+          $expected=Get-Content editor-release/files.json -Raw | ConvertFrom-Json -AsHashtable
+          foreach ($n in $expected.Keys) { if ((Get-FileHash -LiteralPath "player/$n").Hash -ne $expected[$n]) { throw "Unexpected game file $n" } }
+          Copy-Item editor-release/Edytor player/Edytor -Recurse
+          Copy-Item editor-release/START_EDYTOR.cmd player/
+          go build -ldflags="-s -w" -o player/Edytor/Wmp.exe player/Edytor/source/wmp.go
+          if ($LASTEXITCODE) { throw 'Editor build failed' }
+          Compress-Archive -Path player/* -DestinationPath OpenTzar_TEST20_4_Edytor_Modow_Windows_x64.zip -CompressionLevel Optimal
+      - name: Publish game and both launcher channels
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=test20-4-edytor
+          zip=OpenTzar_TEST20_4_Edytor_Modow_Windows_x64.zip
+          for kind in public test; do
+            channel=TESTOWY
+            if [ "$kind" = public ]; then channel=PUBLICZNY; fi
+            gh release download launcher-$kind-channel -p update.json -O "$kind-old.json"
+            python launcher/stone/channel.py --zip "$zip" --tag "$tag" --version TEST20.4-Edytor --channel "$channel" --channel-tag "launcher-$kind-channel" --previous "$kind-old.json" --out "channels/$kind"
+            python -c "import json,pathlib; p=pathlib.Path('channels/$kind/update.json'); m=json.loads(p.read_text(encoding='utf8')); m['notes']='Edytor map ze Słowianami i obsługą modów oraz pięć poprawek TEST20.4. Uruchom START_EDYTOR.cmd z folderu gry.'; p.write_text(json.dumps(m,ensure_ascii=False,indent=2),encoding='utf8')"
+          done
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title 'OpenTzar TEST20.4 z edytorem modów' --latest=false --notes 'Aktualizacja gry przez OT Launcher. Edytor uruchom przez START_EDYTOR.cmd z folderu gry.'
+          fi
+          gh release upload "$tag" "$zip" --clobber
+          for kind in public test; do
+            for delta in channels/$kind/delta-*.zip; do
+              if [ -f "$delta" ]; then gh release upload launcher-$kind-channel "$delta" --clobber; fi
+            done
+            gh release upload launcher-$kind-channel channels/$kind/update.json --clobber
+          done

@@ -1,0 +1,4 @@
+﻿OpenTzar TEST20.4 — wersja do testów — Windows x64
+Rozpakuj cały ZIP do osobnego folderu i uruchom START_SLOWIANIE.cmd.
+Przy pierwszym starcie wskaż główny folder oryginalnego Tzara z GOG, np. C:\Program Files\GOG Galaxy\Games\Tzar.
+Gra czyta zasoby oraz czcionki bezpośrednio z Twojej instalacji.
