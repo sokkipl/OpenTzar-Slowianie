@@ -6,26 +6,20 @@ on:
       - 'launcher/stone/StoneLauncher.cs'
       - 'launcher/stone/README.txt'
       - 'launcher/stone/skin/**'
+      - 'launcher/stone/Prepare-SignedRelease.ps1'
       - '.github/workflows/stone-launcher.yml'
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish after security review and Microsoft validation'
-        type: boolean
-        default: false
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: opentzar-launcher-self
   cancel-in-progress: false
 jobs:
   build:
     runs-on: windows-2022
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and package standalone launcher
+      - name: Compile and test launcher candidate
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -35,8 +29,10 @@ jobs:
           "LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
           New-Item -ItemType Directory -Force output/skin | Out-Null
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
           $hashes=Get-Content launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
           foreach ($name in 'play.png','update.png','settings.png','about.png') {
             $art=Join-Path 'launcher/stone/skin' $name
@@ -45,55 +41,36 @@ jobs:
           }
           $zip="OpenTzar_Launcher_$version.zip"
           Compress-Archive -Path output/* -DestinationPath $zip -CompressionLevel Optimal
-          $files=[ordered]@{}
-          foreach ($name in 'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png') {
-            $files[$name]=(Get-FileHash "output/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
-          $manifest=[ordered]@{version=$version;url="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v$version/$zip";sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant();files=$files}
-          [IO.File]::WriteAllText((Join-Path $PWD 'launcher.json'),($manifest | ConvertTo-Json -Depth 5),(New-Object System.Text.UTF8Encoding($false)))
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "UNVERIFIED candidate. NOT FOR DISTRIBUTION. SHA256: $hash" | Set-Content CANDIDATE-SECURITY-REVIEW.txt
       - name: Security review gate - Microsoft Defender
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $status=Get-MpComputerStatus
-          if (-not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) { throw 'Defender unavailable or disabled; do not publish' }
+          if (-not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
+            Write-Host '::warning::Defender unavailable. Candidate is not approved or published.'
+            exit 0
+          }
           Update-MpSignature
           $started=Get-Date
           $zip="OpenTzar_Launcher_$env:LAUNCHER_VERSION.zip"
-          $targets=@((Resolve-Path output).Path,(Resolve-Path $zip).Path)
-          foreach ($target in $targets) {
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash
+          foreach ($target in @((Resolve-Path output).Path,(Resolve-Path $zip).Path)) {
             Start-MpScan -ScanType CustomScan -ScanPath $target
           }
           $detections=@(Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $started -and (($_.Resources -join ' ') -match 'OpenTzar_Launcher_|OpenTzarLauncher\.exe|\\output\\') })
           if ($detections.Count -gt 0) { throw 'Defender detected a threat in the candidate; stop distribution' }
           if (-not (Test-Path output/OpenTzarLauncher.exe) -or -not (Test-Path $zip)) { throw 'Build files removed during security scan' }
-          $manifest=Get-Content launcher.json -Raw | ConvertFrom-Json
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.sha256) { throw 'Archive changed during scan' }
-      - name: Preserve launcher artifact
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $hash) { throw 'Archive changed during scan' }
+          Write-Host 'Candidate scan completed; signed final package still requires separate review.'
+      - name: Preserve unsigned candidate for security review only
         uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar-launcher
-          path: OpenTzar_Launcher_*.zip
+          name: OpenTzar-launcher-UNVERIFIED-for-security-review
+          path: |
+            OpenTzar_Launcher_*.zip
+            CANDIDATE-SECURITY-REVIEW.txt
           if-no-files-found: error
-      - name: Publish launcher and independent update manifest
-        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $v=$env:LAUNCHER_VERSION
-          $tag="launcher-v$v"
-          $zip="OpenTzar_Launcher_$v.zip"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target $env:GITHUB_SHA --latest --title "OpenTzar Launcher $v" --notes "Samodzielny launcher. Rozpakuj ZIP, uruchom EXE. Gra, zapisy i ustawienia pozostają bez zmian."
-            if ($LASTEXITCODE -ne 0) { throw 'Launcher release creation failed' }
-          }
-          gh release upload $tag $zip --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Launcher upload failed' }
-          gh release view launcher-self-channel *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create launcher-self-channel --target $env:GITHUB_SHA --prerelease --title "OpenTzar launcher updates" --notes "Manifest sprawdzania dostępności aktualizacji launchera."
-            if ($LASTEXITCODE -ne 0) { throw 'Launcher channel creation failed' }
-          }
-          gh release upload launcher-self-channel launcher.json --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Launcher manifest upload failed' }
+      - name: Publication remains blocked
+        run: echo "No release is uploaded. Prepare and independently review the signed package before publishing."

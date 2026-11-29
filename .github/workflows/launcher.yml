@@ -3,8 +3,9 @@ on:
   push:
     branches: [main]
     paths:
-      - 'launcher/**'
-      - '.github/workflows/launcher.yml'
+      - 'launcher/Launcher.cs'
+      - 'launcher/README.txt'
+      - 'launcher/make_manifest.py'
   workflow_dispatch:
     inputs:
       game_tag:
