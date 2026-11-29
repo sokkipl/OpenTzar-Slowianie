@@ -6,6 +6,7 @@ on:
       - 'launcher/stone/StoneLauncher.cs'
       - 'launcher/stone/README.txt'
       - 'launcher/stone/neutral-stone.jpg'
+      - 'launcher/stone/launcher09-art.jpg'
       - 'launcher/stone/skin/**'
       - 'launcher/stone/Prepare-SignedRelease.ps1'
       - '.github/workflows/stone-launcher.yml'
@@ -35,37 +36,17 @@ jobs:
           New-Item -ItemType Directory -Force output/skin | Out-Null
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           Add-Type -AssemblyName System.Drawing
-          $bmp=New-Object System.Drawing.Bitmap 256,256
-          $g=[System.Drawing.Graphics]::FromImage($bmp)
-          $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
           $texture='launcher/stone/neutral-stone.jpg'
           if ((Get-FileHash $texture -Algorithm SHA256).Hash.ToLowerInvariant() -ne '436da71e10d93f65380d16a2f08df282dc688c5c045b4375e2f885cb421ee54c') { throw 'Neutral stone texture mismatch' }
-          $skin=[System.Drawing.Bitmap]::FromFile((Resolve-Path $texture).Path)
+          $art='launcher/stone/launcher09-art.jpg'
+          if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4e0886b3adcadee6b8aabec44bf34c0b1e5f176ed9cd3fcfd07699b3fb414994') { throw 'Launcher artwork mismatch' }
+          $atlas=[System.Drawing.Bitmap]::FromFile((Resolve-Path $art).Path)
+          if ($atlas.Width -ne 400 -or $atlas.Height -ne 160) { throw 'Artwork atlas size mismatch' }
+          $bmp=New-Object System.Drawing.Bitmap 256,256
+          $g=[System.Drawing.Graphics]::FromImage($bmp)
           $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-          $g.DrawImage($skin,0,0,256,256)
-          $skin.Dispose()
-          $frame=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(101,77,43)),5
-          $g.DrawRectangle($frame,5,5,246,246);$frame.Dispose()
-          $pts=[System.Drawing.Point[]]@([System.Drawing.Point]::new(32,66),[System.Drawing.Point]::new(83,108),[System.Drawing.Point]::new(128,39),[System.Drawing.Point]::new(173,108),[System.Drawing.Point]::new(224,66),[System.Drawing.Point]::new(198,180),[System.Drawing.Point]::new(58,180))
-          $shadow=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(180,0,0,0))
-          $g.TranslateTransform(5,9);$g.FillPolygon($shadow,$pts);$g.ResetTransform();$shadow.Dispose()
-          $rect=[System.Drawing.Rectangle]::new(30,38,196,150)
-          $gold=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,([System.Drawing.Color]::FromArgb(255,230,151)),([System.Drawing.Color]::FromArgb(105,50,8)),([System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-          $blend=New-Object System.Drawing.Drawing2D.ColorBlend
-          $blend.Colors=[System.Drawing.Color[]]@([System.Drawing.Color]::FromArgb(255,239,178),[System.Drawing.Color]::FromArgb(175,99,19),[System.Drawing.Color]::FromArgb(244,182,64),[System.Drawing.Color]::FromArgb(103,46,8))
-          $blend.Positions=[single[]]@(0,0.35,0.65,1);$gold.InterpolationColors=$blend
-          $edge=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(94,48,9)),5
-          $g.FillPolygon($gold,$pts);$g.DrawPolygon($edge,$pts)
-          $light=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250,211,113)),3
-          $g.DrawLines($light,[System.Drawing.Point[]]($pts[0..4]))
-          $band=[System.Drawing.Rectangle]::new(55,179,146,26)
-          $br=New-Object System.Drawing.Drawing2D.LinearGradientBrush $band,([System.Drawing.Color]::FromArgb(250,204,105)),([System.Drawing.Color]::FromArgb(108,51,10)),([System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-          $g.FillRectangle($br,$band);$g.DrawRectangle($edge,$band);$g.DrawLine($light,60,182,196,182)
-          foreach($x in @(76,128,180)){
-            $gem=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(110,25,17))
-            $g.FillEllipse($gem,($x-9),148,18,23);$g.DrawEllipse($light,($x-9),148,18,23);$gem.Dispose()
-          }
-          $g.Dispose();$gold.Dispose();$edge.Dispose();$light.Dispose();$br.Dispose()
+          $g.DrawImage($atlas,[System.Drawing.Rectangle]::new(0,0,256,256),[System.Drawing.Rectangle]::new(0,0,128,128),[System.Drawing.GraphicsUnit]::Pixel)
+          $g.Dispose();$atlas.Dispose()
           $images=@()
           foreach($sz in @(16,32,48,64,128,256)){
             $small=New-Object System.Drawing.Bitmap $sz,$sz
@@ -82,7 +63,7 @@ jobs:
           }
           foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
           $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:launcher/stone/skin/$_,skin.$_" })
-          & $csc /win32icon:launcher.ico /resource:launcher/stone/neutral-stone.jpg,neutral.stone @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
+          & $csc /win32icon:launcher.ico /resource:launcher/stone/neutral-stone.jpg,neutral.stone /resource:launcher/stone/launcher09-art.jpg,launcher.footer @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
           $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
@@ -136,9 +117,9 @@ jobs:
       - name: Publication remains blocked
         run: echo "No release uploaded yet. Review the exact ZIP and EXE before publishing."
 
-  publish-08:
+  publish-09:
     needs: build
-    if: needs.build.outputs.version == '0.8' && github.ref == 'refs/heads/main'
+    if: needs.build.outputs.version == '0.9' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -158,9 +139,9 @@ jobs:
           from pathlib import Path
           root=Path('review')
           m=json.loads((root/'launcher.json').read_text())
-          p=root/'OpenTzar_Launcher_0.8.zip'
-          assert m['version']=='0.8'
-          assert m['url']=='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.8/OpenTzar_Launcher_0.8.zip'
+          p=root/'OpenTzar_Launcher_0.9.zip'
+          assert m['version']=='0.9'
+          assert m['url']=='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.9/OpenTzar_Launcher_0.9.zip'
           assert hashlib.sha256(p.read_bytes()).hexdigest()==m['sha256']
           expected={'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png'}
           assert set(m['files'])==expected
@@ -170,18 +151,18 @@ jobs:
               for n,h in m['files'].items(): assert hashlib.sha256(z.read(n)).hexdigest()==h
           (root/'SHA256.txt').write_text(m['sha256']+'  '+p.name+'\n')
           PY
-          if gh release view launcher-v0.8 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view launcher-v0.9 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite immutable ZIP"
             exit 1
           fi
-          gh release create launcher-v0.8 review/OpenTzar_Launcher_0.8.zip review/SHA256.txt --draft --latest=false --target "$GITHUB_SHA" --title "OpenTzar Launcher 0.8 — publiczna wersja testowa" --notes "Naprawa wywołań Windows Attachment Services na wątku STA i pełny komunikat błędu aktualizatora. Zachowana neutralna faktura kamienia. Gra bez zmian. Wydanie testowe bez podpisu cyfrowego; skan Defendera może być niedostępny na runnerze. Zachowano kontrolę SHA-256 i zabezpieczenia Windows. Nie wyłączaj zabezpieczeń." -R "$GITHUB_REPOSITORY"
-          gh release edit launcher-v0.8 --draft=false --latest=false -R "$GITHUB_REPOSITORY"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/launcher-v0.8" > published.json
+          gh release create launcher-v0.9 review/OpenTzar_Launcher_0.9.zip review/SHA256.txt --draft --latest=false --target "$GITHUB_SHA" --title "OpenTzar Launcher 0.9 — publiczna wersja testowa" --notes "Nowa graficzna ikona z koroną, osobny ozdobny pasek statusu i działający przycisk WYJŚCIE. Zachowano poprawkę aktualizatora 0.8 i wszystkie zasoby gry. Wydanie testowe bez podpisu cyfrowego; skan Defendera może być niedostępny na runnerze. Zachowano kontrolę SHA-256 i zabezpieczenia Windows. Nie wyłączaj zabezpieczeń." -R "$GITHUB_REPOSITORY"
+          gh release edit launcher-v0.9 --draft=false --latest=false -R "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/launcher-v0.9" > published.json
           python - <<'PY'
           import json
           r=json.load(open('published.json'));m=json.load(open('review/launcher.json'))
           assert not r['draft'] and not r['prerelease']
-          assets=[a for a in r['assets'] if a['name']=='OpenTzar_Launcher_0.8.zip']
+          assets=[a for a in r['assets'] if a['name']=='OpenTzar_Launcher_0.9.zip']
           assert len(assets)==1
           a=assets[0]
           assert a['state']=='uploaded' and a['digest']=='sha256:'+m['sha256'] and a['browser_download_url']==m['url']

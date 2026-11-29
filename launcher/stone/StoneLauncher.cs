@@ -40,7 +40,7 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.8";
+ const string LauncherVersion="0.9";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -56,6 +56,11 @@ class StoneLauncher : Form {
  static readonly Color Gold=Color.FromArgb(174,151,105), Pale=Color.FromArgb(153,144,122), Stone=Color.FromArgb(29,28,25), Rim=Color.FromArgb(88,78,59);
  readonly Bitmap[] skins=new Bitmap[4];
  readonly Bitmap neutralStone=LoadNeutralStone();
+ const int CanvasHeight=996;
+ static readonly Rectangle StatusArtRect=new Rectangle(0,132,400,28), ExitArtRect=new Rectangle(136,0,168,39);
+ static readonly RectangleF StatusBounds=new RectangleF(300,934,800,56), ExitBounds=new RectangleF(1110,934,240,56);
+ readonly Bitmap footerArt=LoadFooterArt();
+ static Bitmap LoadFooterArt(){using(var stream=typeof(StoneLauncher).Assembly.GetManifestResourceStream("launcher.footer")){if(stream==null)throw new IOException("Brak grafiki stopki launchera.");using(var image=new Bitmap(stream)){if(image.Width!=400||image.Height!=160)throw new IOException("Nieprawidłowy atlas grafiki stopki.");return new Bitmap(image);}}}
  static Bitmap LoadNeutralStone(){using(var stream=typeof(StoneLauncher).Assembly.GetManifestResourceStream("neutral.stone")){if(stream==null)throw new IOException("Brak neutralnej faktury kamienia.");using(var image=new Bitmap(stream))return new Bitmap(image);}}
  readonly List<Hit> hits=new List<Hit>();
  class Hit {public RectangleF r;public Action action;public string name;public Hit(RectangleF r,Action a,string n){this.r=r;action=a;name=n;}}
@@ -225,6 +230,9 @@ class StoneLauncher : Form {
   try{action();}catch{return;}throw new IOException("Test bezpieczeństwa nie odrzucił błędnych danych.");
  }
  static void SelfTestLauncher(){
+  using(var art=LoadFooterArt()){
+   if(!new Rectangle(0,0,art.Width,art.Height).Contains(StatusArtRect)||!new Rectangle(0,0,art.Width,art.Height).Contains(ExitArtRect)||StatusBounds.IntersectsWith(ExitBounds)||StatusBounds.Bottom>CanvasHeight||ExitBounds.Bottom>CanvasHeight||ExitBounds.Right>1368)throw new IOException("Test układu stopki.");
+  }
   var m=new LauncherRelease{version="99.1",url=Prefix+"launcher-v99.1/OpenTzar_Launcher_99.1.zip",sha256=new string('a',64),files=LauncherFiles.ToDictionary(n=>n,n=>new string('b',64))};
   if(ParseLauncher(Json.Serialize(m)).version!="99.1")throw new IOException("Test manifestu.");
   string valid=m.url;m.url=Prefix+"launcher-v99.2/other.zip";RequireRejected(()=>ParseLauncher(Json.Serialize(m)));m.url=valid;
@@ -293,13 +301,13 @@ class StoneLauncher : Form {
   Recover();MigrateUserData();prefs=LoadPrefs();local=ReadState(Game);
   for(int i=0;i<skins.Length;i++){string p=Path.Combine(AppDir,"skin",SkinNames[i]);if(!File.Exists(p))throw new IOException("Brak zaakceptowanej grafiki: "+p);using(var b=new Bitmap(p))skins[i]=new Bitmap(b);}
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
-  var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/928),h);
+  var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/CanvasHeight),h);
   pathBox=new TextBox{Visible=false,BackColor=Stone,ForeColor=Gold,BorderStyle=BorderStyle.FixedSingle,Font=new Font("Georgia",10),Text=prefs.path};pathBox.TextChanged+=(s,e)=>{prefs.path=pathBox.Text;dirty=true;Invalidate();};Controls.Add(pathBox);pathBox.Leave+=(s,e)=>{pathBox.Hide();Invalidate();};pathBox.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;pathBox.Hide();Invalidate();}};ApplyWindowMode();
   Shown+=async(s,e)=>{try{if(prefs.desktopShortcut!=false)Shortcut(Application.ExecutablePath);}catch(Exception ex){Say("Skrót: "+ex.Message);}if(prefs.automatic)await Job(()=>{try{Check();}catch(Exception ex){Say(ex.Message);}try{CheckLauncher();}catch{};});};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
  }
  void ApplyWindowMode(){
   WindowState=FormWindowState.Normal;FormBorderStyle=prefs.fullscreen?FormBorderStyle.None:FormBorderStyle.FixedSingle;
-  if(prefs.fullscreen){Bounds=Screen.FromControl(this).Bounds;}else{var wa=Screen.FromControl(this).WorkingArea;int h=Math.Max(200,Math.Min(850,Math.Min(wa.Height-65,(int)((wa.Width-30)*928.0/1088))));ClientSize=new Size((int)(h*1088.0/928),h);CenterToScreen();}
+  if(prefs.fullscreen){Bounds=Screen.FromControl(this).Bounds;}else{var wa=Screen.FromControl(this).WorkingArea;int h=Math.Max(200,Math.Min(850,Math.Min(wa.Height-65,(int)((wa.Width-30)*CanvasHeight/1088.0))));ClientSize=new Size((int)(h*1088.0/CanvasHeight),h);CenterToScreen();}
   if(tab==2)PositionPath();Invalidate();
  }
  void PositionPath(){var r=L(790,695,380,36);pathBox.Bounds=new Rectangle((int)((r.X-280)*Sx),(int)(r.Y*Sy),(int)(r.Width*Sx),(int)(r.Height*Sy));}
@@ -322,7 +330,7 @@ class StoneLauncher : Form {
   using(var p=new Pen(Color.FromArgb(67,51,31),1))g.DrawRectangle(p,r.X+8,r.Y+8,r.Width-16,r.Height-16);
   PaintText(g,r,label,size,true,glow?Color.FromArgb(255,209,111):Gold);
  }
- float Sx{get{return ClientSize.Width/1088f;}}float Sy{get{return ClientSize.Height/928f;}}
+ float Sx{get{return ClientSize.Width/1088f;}}float Sy{get{return ClientSize.Height/(float)CanvasHeight;}}
  RectangleF R(float x,float y,float w,float h){return new RectangleF(x,y,w,h);}
  RectangleF L(float x,float y,float w,float h){float a=440,b=PanelStarts[tab],f=(928-a)/(928-b);return R(x,a+(y-b)*f,w,h*f);}
  void Add(RectangleF r,Action a,string n){hits.Add(new Hit(r,a,n));}
@@ -405,7 +413,12 @@ class StoneLauncher : Form {
    CleanButton(g,second,"AKTUALIZUJ LAUNCHER"+(NewLauncher()?"  !":""),23,NewLauncher());
    hits.Clear();Add(R(600,440,448,65),UpdateMenu,"Zamknij menu");Add(first,()=>SelectUpdate(false),"Aktualizuj grę");Add(second,()=>SelectUpdate(true),"Aktualizuj launcher");
   }
-  if(!String.IsNullOrEmpty(status)){var rr=R(395,874,855,30);Patch(g,rr,status,18,true,Gold);}
+  // Independent footer: never paint a rectangular texture patch over the original stone frame.
+  g.FillRectangle(Brushes.Black,R(280,928,1088,CanvasHeight-928));
+  g.DrawImage(footerArt,StatusBounds,StatusArtRect,GraphicsUnit.Pixel);
+  g.DrawImage(footerArt,ExitBounds,ExitArtRect,GraphicsUnit.Pixel);
+  PaintText(g,R(350,944,700,34),String.IsNullOrEmpty(status)?"Gotowy":status,18,true,Gold);
+  Add(ExitBounds,()=>Close(),"Wyjście");
   if(focus>=0&&focus<hits.Count){var h=hits[focus].r;using(var pen=new Pen(Gold,1))g.DrawRectangle(pen,h.X+2,h.Y+2,h.Width-4,h.Height-4);}
  }
  PointF Logical(Point p){return new PointF(p.X/Sx+280,p.Y/Sy);}
@@ -413,7 +426,7 @@ class StoneLauncher : Form {
  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(busy||e.Button!=MouseButtons.Left)return;var p=Logical(e.Location);if(tab==2&&L(795,568,380,36).Contains(p)){dragVolume=true;Capture=true;OnMouseMove(e);return;}var h=hits.FirstOrDefault(x=>x.r.Contains(p));if(h!=null){try{h.action();}catch(Exception ex){Dialog(ex.Message,false);}}}
  protected override void OnMouseUp(MouseEventArgs e){dragVolume=false;Capture=false;base.OnMouseUp(e);}
  protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){hits[focus].action();return true;}if(key==Keys.Escape&&updateMenuOpen){updateMenuOpen=false;Invalidate();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
- protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();neutralStone.Dispose();tip.Dispose();}base.Dispose(disposing);}
+ protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();neutralStone.Dispose();footerArt.Dispose();tip.Dispose();}base.Dispose(disposing);}
  static bool InstallFirstRun(){
   var p=LoadPrefs();
   if(p.desktopShortcut.HasValue)return true;
