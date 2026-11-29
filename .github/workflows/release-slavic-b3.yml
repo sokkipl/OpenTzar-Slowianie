@@ -1,0 +1,67 @@
+name: Publish Slavic B3 game resources
+on:
+  push:
+    branches: [release/slavic-b3-production-v1]
+permissions:
+  contents: write
+concurrency:
+  group: public-game-b3-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: test20-4-b3-1
+      FULL: OpenTzar_TEST20_4_B3_Windows_x64.zip
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch to the current public player archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download launcher-public-channel -p update.json -O previous.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release download test20-4-edytor -p OpenTzar_TEST20_4_Edytor_Modow_Windows_x64.zip -O base-player.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python release-b3/apply_b3.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process (Resolve-Path player-b3/OpenTzar.exe) -WorkingDirectory (Resolve-Path player-b3) -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player-b3/runtime-art-v1.ok)) {
+            if (Test-Path player-b3/runtime-art-v1.error) { Get-Content player-b3/runtime-art-v1.error }
+            throw 'OpenTzar rejected the B3 assets'
+          }
+      - name: Publish verified full archive and delta before switching the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          python launcher/stone/channel.py --zip "$FULL" --tag "$TAG" --version TEST20.4-B3.1 --channel PUBLICZNY --channel-tag launcher-public-channel --previous previous.json --out channel
+          python - <<'PY'
+          import json, pathlib, zipfile, hashlib
+          path=pathlib.Path('channel/update.json')
+          m=json.loads(path.read_text(encoding='utf-8'))
+          m['notes']='Animacje 11 jednostek Słowian w standardzie B3 i osobne uderzenie Leszego. Aktualizacja zasobów dla TEST20.4-Edytor.'
+          old=json.loads(pathlib.Path('previous.json').read_text(encoding='utf-8-sig'))
+          delta=next(pathlib.Path('channel').glob('delta-*.zip'))
+          with zipfile.ZipFile(delta) as z:
+              deployed=dict(old['files'])
+              deployed.update({k: hashlib.sha256(z.read(k)).hexdigest() for k in z.namelist()})
+              assert deployed==m['files']
+          assert m['delta_from']==old['version']
+          path.write_text(json.dumps(m,ensure_ascii=False,indent=2),encoding='utf-8')
+          PY
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title 'OpenTzar TEST20.4 B3.1 – animacje Słowian i Leszy' --notes 'Aktualizacja gry przez publiczny kanał OT Launchera. Pełny ZIP zawiera grę i edytor. Dla Studio osobna paczka B3_Studio.zip.' --latest=false
+          fi
+          gh release upload "$TAG" "$FULL" release-b3/B3_Studio.zip release-b3/B3_podglady_i_QA.zip --clobber
+          gh release upload launcher-public-channel channel/delta-*.zip --clobber
+          gh release download "$TAG" -p "$FULL" -O verified-full.zip
+          cmp "$FULL" verified-full.zip
+          gh release download launcher-public-channel -p "$(basename "$(ls channel/delta-*.zip)")" -O verified-delta.zip
+          cmp channel/delta-*.zip verified-delta.zip
+          gh release download launcher-public-channel -p update.json -O check-previous.json
+          cmp previous.json check-previous.json
+          gh release upload launcher-public-channel channel/update.json --clobber
+          gh release download launcher-public-channel -p update.json -O confirmed.json
+          cmp channel/update.json confirmed.json
