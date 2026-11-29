@@ -40,7 +40,7 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.3";
+ const string LauncherVersion="0.4";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -60,7 +60,7 @@ class StoneLauncher : Form {
  LauncherRelease launcherRemote;
  string pendingLauncher;
  string launcherCheckError="";
- Preferences prefs; ReleaseInfo local,remote; int tab=0,focus=-1; bool busy,dragVolume,dirty; string status=""; TextBox pathBox; ToolTip tip=new ToolTip();
+ Preferences prefs; ReleaseInfo local,remote; int tab=0,focus=-1; bool launcherPage=false; bool busy,dragVolume,dirty; string status=""; TextBox pathBox; ToolTip tip=new ToolTip();
  static void Shortcut(string exe){
   string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
   if(String.IsNullOrEmpty(desktop))throw new IOException("Nie znaleziono pulpitu Windows.");
@@ -274,7 +274,7 @@ class StoneLauncher : Form {
  void SaveGameSettings(){Directory.CreateDirectory(UserData);var p=Path.Combine(UserData,"settings.json");var old=Path.Combine(Game,"settings.json");if(!File.Exists(p)&&File.Exists(old))File.Copy(old,p);Dictionary<string,object> d;try{d=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(p));}catch{d=new Dictionary<string,object>();}if(d==null)d=new Dictionary<string,object>();d.Remove("resolution");d["window"]=new int[]{Res[prefs.resolution,0],Res[prefs.resolution,1]};d["fullscreen"]=prefs.fullscreen;d["language"]=prefs.language;d["sound"]=prefs.volume;d["music"]=prefs.volume;d["opentzar_language_migrated"]=true;d["original_folder"]=prefs.path;AtomicWrite(p,Json.Serialize(d));}
  void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};Process.Start(p);Say("Uruchomiono grę.");}
  void Editor(bool campaign){string exe=Path.Combine(prefs.path,campaign?"TzarCampaign.exe":"TzarEdit.exe");if(!File.Exists(exe)){Dialog("Nie znaleziono edytora w folderze gry. Sprawdź ścieżkę w Ustawieniach.",false);return;}try{Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});}catch(Exception e){Dialog("Nie udało się uruchomić edytora: "+e.Message,false);}}
- void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
+ void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();ApplyWindowMode();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
  void ChoosePath(){using(var d=new FolderBrowserDialog()){d.Description="Wskaż folder oryginalnego Tzara";if(Directory.Exists(prefs.path))d.SelectedPath=prefs.path;if(d.ShowDialog(this)==DialogResult.OK){prefs.path=d.SelectedPath;pathBox.Text=prefs.path;dirty=true;Invalidate();}}}
  bool Dialog(string message,bool confirm){using(var f=new Form()){f.Text="OpenTzar";f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.ClientSize=new Size(520,175);f.BackColor=Stone;f.ForeColor=Gold;f.Font=new Font("Georgia",11);f.MaximizeBox=false;f.MinimizeBox=false;var l=new Label{Text=message,AutoSize=false,Bounds=new Rectangle(16,12,488,100),ForeColor=Gold};f.Controls.Add(l);var ok=new Button{Text=confirm?"POTWIERDŹ":"OK",DialogResult=DialogResult.OK,Bounds=new Rectangle(130,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};ok.FlatAppearance.BorderColor=Rim;ok.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);ok.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(ok);f.AcceptButton=ok;if(confirm){var no=new Button{Text="ANULUJ",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(265,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};no.FlatAppearance.BorderColor=Rim;no.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);no.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(no);f.CancelButton=no;}return f.ShowDialog(this)==DialogResult.OK;}}
  public StoneLauncher(){
@@ -282,9 +282,18 @@ class StoneLauncher : Form {
   for(int i=0;i<skins.Length;i++){string p=Path.Combine(AppDir,"skin",SkinNames[i]);if(!File.Exists(p))throw new IOException("Brak zaakceptowanej grafiki: "+p);using(var b=new Bitmap(p))skins[i]=new Bitmap(b);}
   Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
   var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/928),h);
-  pathBox=new TextBox{Visible=false,BackColor=Stone,ForeColor=Gold,BorderStyle=BorderStyle.FixedSingle,Font=new Font("Georgia",10),Text=prefs.path};pathBox.TextChanged+=(s,e)=>{prefs.path=pathBox.Text;dirty=true;Invalidate();};Controls.Add(pathBox);
+  pathBox=new TextBox{Visible=false,BackColor=Stone,ForeColor=Gold,BorderStyle=BorderStyle.FixedSingle,Font=new Font("Georgia",10),Text=prefs.path};pathBox.TextChanged+=(s,e)=>{prefs.path=pathBox.Text;dirty=true;Invalidate();};Controls.Add(pathBox);ApplyWindowMode();
   Shown+=async(s,e)=>{try{Shortcut(Application.ExecutablePath);}catch(Exception ex){Say("Skrót: "+ex.Message);}if(prefs.automatic)await Job(()=>{try{Check();}catch(Exception ex){Say(ex.Message);}try{CheckLauncher();}catch{};});};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
  }
+ void ApplyWindowMode(){
+  WindowState=FormWindowState.Normal;FormBorderStyle=prefs.fullscreen?FormBorderStyle.None:FormBorderStyle.FixedSingle;
+  if(prefs.fullscreen){Bounds=Screen.FromControl(this).Bounds;}else{var wa=Screen.FromControl(this).WorkingArea;int h=Math.Max(200,Math.Min(850,Math.Min(wa.Height-65,(int)((wa.Width-30)*928.0/1088))));ClientSize=new Size((int)(h*1088.0/928),h);CenterToScreen();}
+  if(tab==2)PositionPath();Invalidate();
+ }
+ void PositionPath(){var r=L(790,695,380,36);pathBox.Bounds=new Rectangle((int)((r.X-280)*Sx),(int)(r.Y*Sy),(int)(r.Width*Sx),(int)(r.Height*Sy));}
+ bool NewGame(){return remote!=null&&(local==null||local.full_sha256!=remote.full_sha256);}
+ void UpdateMenu(){var menu=new ContextMenuStrip{BackColor=Stone,ForeColor=Gold,Font=new Font("Georgia",12)};menu.Items.Add("Aktualizuj grę"+(NewGame()?"  !":""),null,(s,e)=>{launcherPage=false;focus=-1;Invalidate();});menu.Items.Add("Aktualizuj launcher"+(NewLauncher()?"  !":""),null,(s,e)=>{launcherPage=true;focus=-1;Invalidate();});menu.Closed+=(s,e)=>menu.Dispose();menu.Show(this,new Point((int)((610-280)*Sx),(int)(505*Sy)));}
+ void CleanButton(Graphics g,RectangleF r,string label,float size,bool glow){using(var brush=new LinearGradientBrush(r,Color.FromArgb(54,48,37),Color.FromArgb(21,19,16),LinearGradientMode.Vertical))g.FillRectangle(brush,r);using(var p=new Pen(glow?Color.FromArgb(245,179,65):Rim,glow?3:2))g.DrawRectangle(p,r.X+2,r.Y+2,r.Width-4,r.Height-4);PaintText(g,r,label,size,true,glow?Color.FromArgb(255,209,111):Gold);}
  float Sx{get{return ClientSize.Width/1088f;}}float Sy{get{return ClientSize.Height/928f;}}
  RectangleF R(float x,float y,float w,float h){return new RectangleF(x,y,w,h);}
  RectangleF L(float x,float y,float w,float h){float a=440,b=PanelStarts[tab],f=(928-a)/(928-b);return R(x,a+(y-b)*f,w,h*f);}
@@ -299,7 +308,7 @@ class StoneLauncher : Form {
  async void RunRestore(){if(Dialog("Przywrócić poprzednią instalację? Ustawienia i zapisy pozostaną zachowane.",true))await Job(Restore);}
  void PaintText(Graphics g,RectangleF r,string s,float size,bool centered,Color color){using(var f=new Font("Georgia",size,FontStyle.Regular,GraphicsUnit.Pixel))using(var brush=new SolidBrush(color))using(var shadow=new SolidBrush(Color.FromArgb(12,12,10)))using(var sf=new StringFormat{Alignment=centered?StringAlignment.Center:StringAlignment.Near,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter}){g.DrawString(s,f,shadow,R(r.X+1,r.Y+1,r.Width,r.Height),sf);g.DrawString(s,f,brush,r,sf);}}
  void Patch(Graphics g,RectangleF r,string s,float size,bool centered,Color color){ // Blank stone is taken from the approved MODY artwork; no new skin.
-  var tex=skins[0];DrawSkin(g,tex,r,421,681,95,22);
+  using(var brush=new LinearGradientBrush(r,Color.FromArgb(44,40,32),Color.FromArgb(25,23,19),LinearGradientMode.Vertical))g.FillRectangle(brush,r);
   PaintText(g,r,s,size,centered,color);
  }
  void P(Graphics g,float x,float y,float w,float h,string s,float size,bool center=false){Patch(g,L(x,y,w,h),s,size,center,Gold);}
@@ -316,6 +325,7 @@ class StoneLauncher : Form {
    Add(button,()=>Page(page),Tabs[i]);
   }
   using(var pen=new Pen(Rim,2))g.DrawRectangle(pen,644,170+tab*62,360,47);
+  if(NewGame()||NewLauncher()){var r=R(634,228,380,62);using(var p=new Pen(Color.FromArgb(240,175,55),3))g.DrawRectangle(p,r.X+4,r.Y+4,r.Width-8,r.Height-8);PaintText(g,R(976,234,32,48),"!",32,true,Color.FromArgb(255,207,95));}
   if(tab==0){
    P(g,424,512,244,35,"Wersja gry",22,true);
    P(g,423,551,246,60,ExistsGame()?Display(local):"Do zainstalowania",21,true);
@@ -326,17 +336,22 @@ class StoneLauncher : Form {
    if(File.Exists(Path.Combine(prefs.path,"TzarEdit.exe")))B(432,712,380,56,()=>Editor(false),"Edytor map");else P(g,428,707,385,64,"",18);if(File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");else P(g,832,707,390,64,"",18);
    B(432,793,380,47,RunVerify,"Sprawdź zasoby");B(836,793,381,47,()=>{Directory.CreateDirectory(Game);Process.Start("explorer.exe",Game);},"Otwórz folder gry");
   }else if(tab==1){
-   P(g,500,512,330,35,"Kanał: "+prefs.channel,21);
-   P(g,500,556,330,35,"Obecna wersja: "+Display(local),21);
-   P(g,500,600,330,35,"Dostępna: "+(remote==null?"nie sprawdzono":remote.version),21);
-   var bak=ReadState(Backup);P(g,500,645,330,33,"Kopia: "+(bak==null?"brak kopii":bak.version+" — gotowa"),19);
-   P(g,885,544,340,131,remote==null?"Sprawdź dostępność aktualizacji.":remote.notes,19);
-   B(470,700,713,70,StartInstall,"Pobierz aktualizację");if(remote==null)P(g,570,716,515,42,"SPRAWDŹ AKTUALIZACJĘ",26,true);else if(local!=null&&local.full_sha256==remote.full_sha256){P(g,570,716,515,42,"MASZ AKTUALNĄ WERSJĘ",26,true);hits.RemoveAt(hits.Count-1);B(470,700,713,70,StartCheck,"Sprawdź ponownie");}
-   P(g,522,786,300,56,"LISTA ZMIAN GRY",20,true);
+   CleanButton(g,R(607,448,434,52),launcherPage?"AKTUALIZUJ LAUNCHER  ▼":"AKTUALIZUJ GRĘ  ▼",25,launcherPage?NewLauncher():NewGame());
+   Add(R(607,448,434,52),UpdateMenu,"Wybierz rodzaj aktualizacji");
+   var bak=ReadState(Backup);
+   P(g,500,512,330,35,launcherPage?"Kanał: LAUNCHER":"Kanał: "+prefs.channel,21);
+   P(g,500,556,330,35,"Obecna wersja: "+(launcherPage?LauncherVersion:Display(local)),21);
+   P(g,500,600,330,35,"Dostępna: "+(launcherPage?(launcherRemote==null?"nie sprawdzono":launcherRemote.version):(remote==null?"nie sprawdzono":remote.version)),21);
+   P(g,500,645,330,33,launcherPage?"Gra i zapisy bez zmian":"Kopia: "+(bak==null?"brak kopii":bak.version+" — gotowa"),19);
+   P(g,885,544,340,131,launcherPage?(NewLauncher()?"Nowa wersja launchera jest dostępna.":(launcherCheckError!=""?launcherCheckError:"Sprawdź dostępność aktualizacji launchera.")):(remote==null?"Sprawdź dostępność aktualizacji.":remote.notes),19);
+   var main=L(470,700,713,70);
+   string action=launcherPage?(NewLauncher()?"AKTUALIZUJ LAUNCHER":launcherRemote==null?"SPRAWDŹ AKTUALIZACJĘ":"MASZ AKTUALNĄ WERSJĘ"):(remote==null?"SPRAWDŹ AKTUALIZACJĘ":NewGame()?"POBIERZ AKTUALIZACJĘ":"MASZ AKTUALNĄ WERSJĘ");
+   CleanButton(g,main,action,26,launcherPage?NewLauncher():NewGame());
+   if(launcherPage)Add(main,RunLauncherUpdate,action);else Add(main,NewGame()?(Action)StartInstall:StartCheck,action);
+   CleanButton(g,L(522,786,300,56),"LISTA ZMIAN GRY",20,false);
    B(522,786,300,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
-   P(g,500,679,720,21,"Launcher "+LauncherVersion+" | "+(launcherRemote==null?"nie sprawdzono":("Dostępna wersja: "+launcherRemote.version)),16,true);
-   P(g,830,786,302,56,NewLauncher()?"AKTUALIZUJ LAUNCHER":"SPRAWDŹ LAUNCHER",17,true);
-   B(830,786,302,56,RunLauncherUpdate,NewLauncher()?"Zainstaluj aktualizację launchera":"Sprawdź wersję launchera");
+   CleanButton(g,L(830,786,302,56),launcherPage?"SPRAWDŹ GRĘ":"SPRAWDŹ LAUNCHER",18,launcherPage?NewGame():NewLauncher());
+   B(830,786,302,56,()=>{launcherPage=!launcherPage;focus=-1;Invalidate();StartCheck();},"Sprawdź drugi rodzaj aktualizacji");
   }else if(tab==2){
    Toggle(g,870,449,337,29,prefs.fullscreen?"WŁĄCZONY":"WYŁĄCZONY",prefs.fullscreen);B(870,445,337,38,()=>{prefs.fullscreen=!prefs.fullscreen;dirty=true;Invalidate();},"Pełny ekran");
    P(g,898,490,270,30,Res[prefs.resolution,0]+"x"+Res[prefs.resolution,1],21,true);B(854,490,42,30,()=>{prefs.resolution=(prefs.resolution+4)%5;dirty=true;Invalidate();},"Rozdzielczość wstecz");B(1170,490,40,30,()=>{prefs.resolution=(prefs.resolution+1)%5;dirty=true;Invalidate();},"Rozdzielczość dalej");
@@ -360,7 +375,7 @@ class StoneLauncher : Form {
  protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);var p=Logical(e.Location);if(dragVolume&&tab==2){var r=L(800,572,370,27);prefs.volume=Math.Max(0,Math.Min(100,(int)((p.X-r.X)*100/r.Width)));dirty=true;Invalidate();}Cursor=!busy&&hits.Any(h=>h.r.Contains(p))?Cursors.Hand:Cursors.Default;}
  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(busy||e.Button!=MouseButtons.Left)return;var p=Logical(e.Location);if(tab==2&&L(795,568,380,36).Contains(p)){dragVolume=true;Capture=true;OnMouseMove(e);return;}var h=hits.FirstOrDefault(x=>x.r.Contains(p));if(h!=null){try{h.action();}catch(Exception ex){Dialog(ex.Message,false);}}}
  protected override void OnMouseUp(MouseEventArgs e){dragVolume=false;Capture=false;base.OnMouseUp(e);}
- protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){hits[focus].action();return true;}return base.ProcessCmdKey(ref msg,key);}
+ protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){hits[focus].action();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
  protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();tip.Dispose();}base.Dispose(disposing);}
  [STAThread] public static void Main(string[] args){ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==2&&(args[0]=="--verify-seed"||args[0]=="--verify-public")){try{var dir=args[1];var kind=args[0]=="--verify-public"?"public":"test";var m=Parse(File.ReadAllText(Path.Combine(dir,kind+".json")));if(!Match(Path.Combine(dir,kind+".zip"),m.full_sha256))Environment.Exit(3);var tmp=Path.Combine(Path.GetTempPath(),"ot-verify-"+Guid.NewGuid());try{Directory.CreateDirectory(tmp);Extract(Path.Combine(dir,kind+".zip"),tmp,m);Verify(tmp,m);}finally{Remove(tmp);}return;}catch{Environment.Exit(4);}}
