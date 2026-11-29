@@ -50,7 +50,7 @@ jobs:
           $edge=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(94,48,9)),5
           $g.FillPolygon($gold,$pts);$g.DrawPolygon($edge,$pts)
           $light=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250,211,113)),3
-          $g.DrawLines($light,$pts[0..4])
+          $g.DrawLines($light,[System.Drawing.Point[]]($pts[0..4]))
           $band=[System.Drawing.Rectangle]::new(55,179,146,26)
           $br=New-Object System.Drawing.Drawing2D.LinearGradientBrush $band,([System.Drawing.Color]::FromArgb(250,204,105)),([System.Drawing.Color]::FromArgb(108,51,10)),([System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
           $g.FillRectangle($br,$band);$g.DrawRectangle($edge,$band);$g.DrawLine($light,60,182,196,182)
