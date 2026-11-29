@@ -1,0 +1,58 @@
+name: Publish launcher 0.6 public test candidate
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/launcher-06-public-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: launcher-06-public-test
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and retrieve the exact compiled candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46280452483" > run.json
+          python - <<'PY'
+          import json
+          r=json.load(open("run.json"))
+          assert r["conclusion"]=="success"
+          assert r["head_sha"]=="1a33758bf7ffabb794f85c5a920e6fdf9ab7044a"
+          assert r["path"]==".github/workflows/stone-launcher.yml"
+          PY
+          gh run download 46280452483 -n OpenTzar-launcher-release-review -D review -R "$GITHUB_REPOSITORY"
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          root=Path('review')
+          m=json.loads((root/'launcher.json').read_text())
+          p=root/'OpenTzar_Launcher_0.6.zip'
+          assert m['version']=='0.6'
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m['sha256']
+          expected={'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png'}
+          assert set(m['files'])==expected
+          with zipfile.ZipFile(p) as z:
+              entries=[i.filename for i in z.infolist() if not i.is_dir()]
+              assert len(entries)==len(expected) and set(entries)==expected
+              for n,h in m['files'].items(): assert hashlib.sha256(z.read(n)).hexdigest()==h
+          (root/'SHA256.txt').write_text(m['sha256']+'  '+p.name+'\n')
+          PY
+      - name: Publish test candidate without changing the player update channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view launcher-v0.6 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release exists; refusing to overwrite the archive"
+            exit 1
+          fi
+          gh release create launcher-v0.6 review/OpenTzar_Launcher_0.6.zip review/SHA256.txt --draft --prerelease --latest=false --target 1a33758bf7ffabb794f85c5a920e6fdf9ab7044a --title "OpenTzar Launcher 0.6 — publiczny kandydat testowy" --notes "Pełny launcher Windows x64 z aktualizacją w programie i opcjonalnym restartem. Wersja testowa bez podpisu cyfrowego. Kompilacja i testy kodu zakończone pomyślnie. Defender na runnerze GitHub był niedostępny; ten dokładny build nie ma potwierdzonego skanu. Przed uruchomieniem przeskanuj ZIP i EXE, testuj w odizolowanym środowisku. Nie wyłączaj zabezpieczeń ani nie przywracaj wykrytych plików. Kanał automatycznych aktualizacji pozostaje bez zmian do zakończenia kontroli." -R "$GITHUB_REPOSITORY"
+          gh release edit launcher-v0.6 --draft=false --prerelease --latest=false -R "$GITHUB_REPOSITORY"
