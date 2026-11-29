@@ -30,25 +30,50 @@ jobs:
           New-Item -ItemType Directory -Force output/skin | Out-Null
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           Add-Type -AssemblyName System.Drawing
-          $bmp=New-Object System.Drawing.Bitmap 64,64
+          $bmp=New-Object System.Drawing.Bitmap 256,256
           $g=[System.Drawing.Graphics]::FromImage($bmp)
           $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-          $g.Clear([System.Drawing.Color]::FromArgb(35,32,28))
-          $rng=New-Object System.Random 1999
-          for($i=0;$i -lt 240;$i++){
-            $c=$rng.Next(30,65);$p=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb($c,$c-3,$c-8))
-            $x=$rng.Next(0,64);$y=$rng.Next(0,64);$g.DrawLine($p,$x,$y,($x+4),($y+2));$p.Dispose()
+          $skin=[System.Drawing.Bitmap]::FromFile((Resolve-Path launcher/stone/skin/play.png).Path)
+          $src=[System.Drawing.Rectangle]::new([int]($skin.Width*1040/1648),[int]($skin.Height*365/928),[int]($skin.Width*76/1648),[int]($skin.Height*42/928))
+          $g.DrawImage($skin,[System.Drawing.Rectangle]::new(0,0,256,256),$src,[System.Drawing.GraphicsUnit]::Pixel)
+          $skin.Dispose()
+          $frame=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(101,77,43)),5
+          $g.DrawRectangle($frame,5,5,246,246);$frame.Dispose()
+          $pts=[System.Drawing.Point[]]@([System.Drawing.Point]::new(32,66),[System.Drawing.Point]::new(83,108),[System.Drawing.Point]::new(128,39),[System.Drawing.Point]::new(173,108),[System.Drawing.Point]::new(224,66),[System.Drawing.Point]::new(198,180),[System.Drawing.Point]::new(58,180))
+          $shadow=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(180,0,0,0))
+          $g.TranslateTransform(5,9);$g.FillPolygon($shadow,$pts);$g.ResetTransform();$shadow.Dispose()
+          $rect=[System.Drawing.Rectangle]::new(30,38,196,150)
+          $gold=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,([System.Drawing.Color]::FromArgb(255,230,151)),([System.Drawing.Color]::FromArgb(105,50,8)),([System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+          $blend=New-Object System.Drawing.Drawing2D.ColorBlend
+          $blend.Colors=[System.Drawing.Color[]]@([System.Drawing.Color]::FromArgb(255,239,178),[System.Drawing.Color]::FromArgb(175,99,19),[System.Drawing.Color]::FromArgb(244,182,64),[System.Drawing.Color]::FromArgb(103,46,8))
+          $blend.Positions=[single[]]@(0,0.35,0.65,1);$gold.InterpolationColors=$blend
+          $edge=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(94,48,9)),5
+          $g.FillPolygon($gold,$pts);$g.DrawPolygon($edge,$pts)
+          $light=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(250,211,113)),3
+          $g.DrawLines($light,$pts[0..4])
+          $band=[System.Drawing.Rectangle]::new(55,179,146,26)
+          $br=New-Object System.Drawing.Drawing2D.LinearGradientBrush $band,([System.Drawing.Color]::FromArgb(250,204,105)),([System.Drawing.Color]::FromArgb(108,51,10)),([System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+          $g.FillRectangle($br,$band);$g.DrawRectangle($edge,$band);$g.DrawLine($light,60,182,196,182)
+          foreach($x in @(76,128,180)){
+            $gem=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(110,25,17))
+            $g.FillEllipse($gem,($x-9),148,18,23);$g.DrawEllipse($light,($x-9),148,18,23);$gem.Dispose()
           }
-          $gold=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(218,161,56))
-          $outline=New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(111,72,22)),2
-          $pts=[System.Drawing.Point[]]@([System.Drawing.Point]::new(9,18),[System.Drawing.Point]::new(21,29),[System.Drawing.Point]::new(32,12),[System.Drawing.Point]::new(43,29),[System.Drawing.Point]::new(55,18),[System.Drawing.Point]::new(49,46),[System.Drawing.Point]::new(15,46))
-          $g.FillPolygon($gold,$pts);$g.DrawPolygon($outline,$pts);$g.FillRectangle($gold,15,49,34,5)
-          $g.Dispose();$gold.Dispose();$outline.Dispose()
-          $png=New-Object IO.MemoryStream
-          $bmp.Save($png,[System.Drawing.Imaging.ImageFormat]::Png);$bmp.Dispose()
-          $bytes=$png.ToArray();$png.Dispose()
+          $g.Dispose();$gold.Dispose();$edge.Dispose();$light.Dispose();$br.Dispose()
+          $images=@()
+          foreach($sz in @(16,32,48,64,128,256)){
+            $small=New-Object System.Drawing.Bitmap $sz,$sz
+            $sg=[System.Drawing.Graphics]::FromImage($small);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;$sg.DrawImage($bmp,0,0,$sz,$sz);$sg.Dispose()
+            $png=New-Object IO.MemoryStream;$small.Save($png,[System.Drawing.Imaging.ImageFormat]::Png);$small.Dispose()
+            $images+=@{size=$sz;bytes=$png.ToArray()};$png.Dispose()
+          }
+          $bmp.Dispose()
           $fs=[IO.File]::Create("$PWD\launcher.ico");$bw=New-Object IO.BinaryWriter $fs
-          $bw.Write([uint16]0);$bw.Write([uint16]1);$bw.Write([uint16]1);$bw.Write([byte]64);$bw.Write([byte]64);$bw.Write([byte]0);$bw.Write([byte]0);$bw.Write([uint16]1);$bw.Write([uint16]32);$bw.Write([uint32]$bytes.Length);$bw.Write([uint32]22);$bw.Write($bytes);$bw.Dispose()
+          $bw.Write([uint16]0);$bw.Write([uint16]1);$bw.Write([uint16]$images.Count)
+          $offset=6+16*$images.Count
+          foreach($im in $images){
+            $dim=$im.size%256;$bw.Write([byte]$dim);$bw.Write([byte]$dim);$bw.Write([byte]0);$bw.Write([byte]0);$bw.Write([uint16]1);$bw.Write([uint16]32);$bw.Write([uint32]$im.bytes.Length);$bw.Write([uint32]$offset);$offset+=$im.bytes.Length
+          }
+          foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
           $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:launcher/stone/skin/$_,skin.$_" })
           & $csc /win32icon:launcher.ico @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
