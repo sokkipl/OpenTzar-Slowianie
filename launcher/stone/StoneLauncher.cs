@@ -34,13 +34,13 @@ class GitHubAsset {
 class Preferences {
  public string path {get;set;} public string channel {get;set;} public bool automatic {get;set;}
 
- public bool fullscreen {get;set;} public int resolution {get;set;} public int language {get;set;} public int volume {get;set;}
+ public bool? desktopShortcut {get;set;} public string launcherInstallRoot {get;set;} public bool fullscreen {get;set;} public int resolution {get;set;} public int language {get;set;} public int volume {get;set;}
  public Preferences(){path=@"C:\Program Files\GOG Galaxy\Games\Tzar";channel="PUBLICZNY";automatic=true;resolution=2;language=5;volume=80;}
 }
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.4";
+ const string LauncherVersion="0.5";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -168,7 +168,7 @@ class StoneLauncher : Form {
   if(m==null)throw new IOException("Brak dostępnego wydania.");
   ConfirmPublishedRelease(m);
   if(m.version!=expectedVersion||new Version(m.version)<=new Version(LauncherVersion))throw new IOException("Wydanie zmieniło się. Sprawdź aktualizacje ponownie.");
-  string root=Path.Combine(Root,"Launcher"),dest=Path.Combine(root,m.version);
+  string root=String.IsNullOrWhiteSpace(prefs.launcherInstallRoot)?Path.Combine(Root,"Launcher"):prefs.launcherInstallRoot,dest=Path.Combine(root,m.version);
   Directory.CreateDirectory(root);
   string stage=Path.Combine(root,"reviewed-"+Guid.NewGuid().ToString("N")),zip=stage+".zip";
   Directory.CreateDirectory(stage);
@@ -200,7 +200,8 @@ class StoneLauncher : Form {
   await Job(()=>DownloadLauncher(wanted));
   if(pendingLauncher==null)return;
   try{
-   Shortcut(pendingLauncher);
+   if(!prefs.desktopShortcut.HasValue){prefs.desktopShortcut=true;AtomicWrite(PrefFile,Json.Serialize(prefs));}
+   if(prefs.desktopShortcut!=false)Shortcut(pendingLauncher);
    if(Dialog("Launcher "+wanted+" zainstalowany. Uruchomić ponownie teraz? Możesz też zamknąć program i użyć skrótu OpenTzar na pulpicie.",true)){
     EnsureClosed();
     var p=Process.Start(new ProcessStartInfo(pendingLauncher,"--restart-after-update"){WorkingDirectory=Path.GetDirectoryName(pendingLauncher),UseShellExecute=true});
@@ -280,10 +281,10 @@ class StoneLauncher : Form {
  public StoneLauncher(){
   Recover();MigrateUserData();prefs=LoadPrefs();local=ReadState(Game);
   for(int i=0;i<skins.Length;i++){string p=Path.Combine(AppDir,"skin",SkinNames[i]);if(!File.Exists(p))throw new IOException("Brak zaakceptowanej grafiki: "+p);using(var b=new Bitmap(p))skins[i]=new Bitmap(b);}
-  Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
+  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="OpenTzar";BackColor=Color.Black;DoubleBuffered=true;KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;
   var wa=Screen.PrimaryScreen.WorkingArea;int h=Math.Min(850,wa.Height-65);ClientSize=new Size((int)(h*1088.0/928),h);
   pathBox=new TextBox{Visible=false,BackColor=Stone,ForeColor=Gold,BorderStyle=BorderStyle.FixedSingle,Font=new Font("Georgia",10),Text=prefs.path};pathBox.TextChanged+=(s,e)=>{prefs.path=pathBox.Text;dirty=true;Invalidate();};Controls.Add(pathBox);ApplyWindowMode();
-  Shown+=async(s,e)=>{try{Shortcut(Application.ExecutablePath);}catch(Exception ex){Say("Skrót: "+ex.Message);}if(prefs.automatic)await Job(()=>{try{Check();}catch(Exception ex){Say(ex.Message);}try{CheckLauncher();}catch{};});};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
+  Shown+=async(s,e)=>{try{if(prefs.desktopShortcut!=false)Shortcut(Application.ExecutablePath);}catch(Exception ex){Say("Skrót: "+ex.Message);}if(prefs.automatic)await Job(()=>{try{Check();}catch(Exception ex){Say(ex.Message);}try{CheckLauncher();}catch{};});};FormClosing+=(s,e)=>{if(busy){e.Cancel=true;}else if(dirty&&!Dialog("Masz niezapisane ustawienia. Zamknąć launcher?",true))e.Cancel=true;};
  }
  void ApplyWindowMode(){
   WindowState=FormWindowState.Normal;FormBorderStyle=prefs.fullscreen?FormBorderStyle.None:FormBorderStyle.FixedSingle;
@@ -377,6 +378,42 @@ class StoneLauncher : Form {
  protected override void OnMouseUp(MouseEventArgs e){dragVolume=false;Capture=false;base.OnMouseUp(e);}
  protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){hits[focus].action();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
  protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();tip.Dispose();}base.Dispose(disposing);}
+ static bool InstallFirstRun(){
+  var p=LoadPrefs();
+  if(p.desktopShortcut.HasValue)return true;
+  string defaultRoot=Path.Combine(Root,"Launcher");
+  using(var f=new Form{Text="OpenTzar — instalacja",StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(650,310),BackColor=Stone,ForeColor=Gold,Font=new Font("Georgia",11),Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)}){
+   var header=new Label{Text="OpenTzar",Font=new Font("Georgia",38,FontStyle.Bold),ForeColor=Color.FromArgb(230,169,63),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,8,650,80)};
+   var subtitle=new Label{Text="INSTALACJA LAUNCHERA",TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,90,650,32)};
+   var label=new Label{Text="Wybierz folder instalacji launchera:",Bounds=new Rectangle(30,135,590,27)};
+   var folder=new TextBox{Text=defaultRoot,Bounds=new Rectangle(30,165,475,30),BackColor=Color.FromArgb(44,40,32),ForeColor=Gold};
+   var browse=new Button{Text="WYBIERZ",Bounds=new Rectangle(515,163,105,34),FlatStyle=FlatStyle.Flat,ForeColor=Gold,BackColor=Stone};
+   browse.Click+=(sender,e)=>{using(var d=new FolderBrowserDialog{Description="Folder instalacji OpenTzar",ShowNewFolderButton=true}){if(Directory.Exists(folder.Text))d.SelectedPath=folder.Text;if(d.ShowDialog(f)==DialogResult.OK)folder.Text=d.SelectedPath;}};
+   var install=new Button{Text="ZAINSTALUJ",Bounds=new Rectangle(300,235,150,44),FlatStyle=FlatStyle.Flat,ForeColor=Gold,BackColor=Stone,DialogResult=DialogResult.OK};
+   var cancel=new Button{Text="ANULUJ",Bounds=new Rectangle(465,235,155,44),FlatStyle=FlatStyle.Flat,ForeColor=Gold,BackColor=Stone,DialogResult=DialogResult.Cancel};
+   f.Controls.AddRange(new Control[]{header,subtitle,label,folder,browse,install,cancel});f.AcceptButton=install;f.CancelButton=cancel;
+   if(f.ShowDialog()!=DialogResult.OK)return false;
+   string root=Path.GetFullPath(folder.Text),dest=Path.Combine(root,LauncherVersion),exe=Path.Combine(dest,"OpenTzarLauncher.exe");
+   if(Directory.Exists(dest)&&!String.Equals(Path.GetFullPath(AppDir).TrimEnd(Path.DirectorySeparatorChar),dest.TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))throw new IOException("Folder tej wersji już istnieje. Wybierz inny folder.");
+   if(!Directory.Exists(dest)){
+    Directory.CreateDirectory(root);
+    string temp=Path.Combine(root,"install-"+Guid.NewGuid().ToString("N"));
+    try{Directory.CreateDirectory(temp);File.Copy(Application.ExecutablePath,Path.Combine(temp,"OpenTzarLauncher.exe"));
+     Directory.CreateDirectory(Path.Combine(temp,"skin"));
+     foreach(string name in SkinNames){string target=Path.Combine(temp,"skin",name),source=Path.Combine(AppDir,"skin",name);
+      if(File.Exists(source))File.Copy(source,target);else using(var stream=typeof(StoneLauncher).Assembly.GetManifestResourceStream("skin."+name)){if(stream==null)throw new IOException("Brak grafiki instalatora: "+name);using(var output=File.Create(target))stream.CopyTo(output);}
+     }
+     Directory.Move(temp,dest);
+    }finally{Remove(temp);}
+   }
+   p.launcherInstallRoot=root;
+   p.desktopShortcut=MessageBox.Show(f,"Launcher został zainstalowany. Utworzyć skrót OpenTzar na pulpicie?","OpenTzar",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;
+   AtomicWrite(PrefFile,Json.Serialize(p));
+   if(p.desktopShortcut==true)Shortcut(exe);
+   if(!String.Equals(Application.ExecutablePath,exe,StringComparison.OrdinalIgnoreCase)){Process.Start(new ProcessStartInfo(exe,"--restart-after-update"){WorkingDirectory=dest,UseShellExecute=true});return false;}
+   return true;
+  }
+ }
  [STAThread] public static void Main(string[] args){ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==2&&(args[0]=="--verify-seed"||args[0]=="--verify-public")){try{var dir=args[1];var kind=args[0]=="--verify-public"?"public":"test";var m=Parse(File.ReadAllText(Path.Combine(dir,kind+".json")));if(!Match(Path.Combine(dir,kind+".zip"),m.full_sha256))Environment.Exit(3);var tmp=Path.Combine(Path.GetTempPath(),"ot-verify-"+Guid.NewGuid());try{Directory.CreateDirectory(tmp);Extract(Path.Combine(dir,kind+".zip"),tmp,m);Verify(tmp,m);}finally{Remove(tmp);}return;}catch{Environment.Exit(4);}}
   if(args.Length==1&&args[0]=="--selftest-launcher-update"){try{SelfTestLauncher();return;}catch{Environment.Exit(5);return;}}
@@ -387,7 +424,7 @@ class StoneLauncher : Form {
     try{owned=mutex.WaitOne(restarting?30000:0);}catch(System.Threading.AbandonedMutexException){owned=true;}
     if(!owned){MessageBox.Show("Launcher jest już uruchomiony.");return;}
     Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-    try{Application.Run(new StoneLauncher());}catch(Exception e){MessageBox.Show(e.Message,"OpenTzar");}
+    try{if(restarting||InstallFirstRun())Application.Run(new StoneLauncher());}catch(Exception e){MessageBox.Show(e.Message,"OpenTzar");}
    }finally{if(owned)mutex.ReleaseMutex();}
   }
  }
