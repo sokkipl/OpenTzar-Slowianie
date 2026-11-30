@@ -1,0 +1,59 @@
+name: Publish isolated Legacy GPU TEST1
+on:
+  push:
+    branches: [release/legacy-gpu-test1]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: legacy-gpu-test1-release
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download successful build and pinned ANGLE libraries
+        run: |
+          set -euo pipefail
+          gh run download 46492558409 --name OpenTzar-legacy-GPU-experimental-x64 --dir engine
+          curl --fail --location --retry 3 --output angle.zip https://github.com/EdgeFirstAI/angle-package/releases/download/v2.1.28252/angle-windows-x64-v2.1.28252.zip
+          echo 'e57ac5ce6fb20f24dde931b96ade3ddfbbb7518a52cf17811d996a97de6b7ef9  angle.zip' | sha256sum -c -
+          echo '565025ec351731e4e1ab204ed6bf625519ac5702617d040f1d1834e43f4248ab  engine/OpenTzar.exe' | sha256sum -c -
+      - name: Assemble verified standalone patch
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          p=pathlib.Path('engine')
+          files={'OpenTzar.exe':(p/'OpenTzar.exe').read_bytes()}
+          with zipfile.ZipFile('angle.zip') as a:
+              for n,h in [('libEGL.dll','c2c818f0af637798f40d87902884b7a28be1ddedcef7b34bd3d1550da858c24d'),('libGLESv2.dll','bbc6f86fb2793372bce0d898dae8a239a0a51b290bf7666657c0e278587b8fe6')]:
+                  b=a.read('bin/'+n)
+                  assert hashlib.sha256(b).hexdigest()==h,n
+                  files[n]=b
+              files['Legacy_GPU_QA/LICENSE_ANGLE.txt']=a.read('LICENSE')
+              files['Legacy_GPU_QA/BUILD_INFO_ANGLE.txt']=a.read('BUILD_INFO.txt')
+          for src,dst in [('LICENSE.txt','LICENSE_OpenTzar.txt'),('README.md','README_original.md'),('apply.py','apply.py'),('Cargo.lock','Cargo.lock')]:
+              files['Legacy_GPU_QA/'+dst]=(p/src).read_bytes()
+          files['Legacy_GPU_QA/SHA256.txt']=''.join(hashlib.sha256(files[n]).hexdigest()+'  '+n+'\n' for n in ['OpenTzar.exe','libEGL.dll','libGLESv2.dll']).encode()
+          for name,mode in [('OPENGL','opengl'),('AUTO','auto'),('VULKAN','vulkan')]:
+              lines=['@echo off','setlocal','cd /d "%~dp0"',f'set "OT_RENDERER={mode}"','if not exist "OpenTzar.exe" exit /b 1','if not exist "src\\" (','  echo This is a patch. Extract into a separate copy of the complete OpenTzar game.','  pause','  exit /b 1',')','start "" /wait "%~dp0OpenTzar.exe" --root "%~dp0." --skip-intro','set "RC=%ERRORLEVEL%"','if not "%RC%"=="0" (','  echo OpenTzar exit code: %RC%','  pause',')','exit /b %RC%','']
+              files[f'TEST_{name}.cmd']='\r\n'.join(lines).encode('ascii')
+          files['CZYTAJ_LEGACY_GPU.txt']=('OPENTZAR – LEGACY GPU TEST1 – Windows x64\n\nTo eksperymentalna łatka, nie pełna gra. Zrób osobną kopię całego folderu OpenTzara. Rozpakuj ZIP do tej kopii i podmień pliki. Uruchom TEST_OPENGL.cmd. TEST_AUTO.cmd i TEST_VULKAN.cmd służą do dodatkowych testów. Nie instaluj do oryginalnego Tzara ani aktywnego folderu launchera.\n\nKompilacja i kontrola bazowych zasobów przeszły. Intel HD 4400 i bieżące zasoby B3 wymagają testów. Biblioteki ANGLE są niepodpisane; ich sumy SHA-256 zweryfikowano.\n\nŹródła silnika i instrukcja budowania: https://github.com/sokkipl/OpenTzar-Slowianie/tree/d58acf5d03b071f222ce25e991523608e7d7cac0\nANGLE: https://github.com/EdgeFirstAI/angle-package/releases/tag/v2.1.28252\nLicencje i Cargo.lock: Legacy_GPU_QA.\n').encode('utf-8-sig')
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST1_x64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for n,b in files.items(): z.writestr(n,b)
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST1_x64.zip') as z: assert z.testzip() is None
+          PY
+          sha256sum OpenTzar_Legacy_GPU_TEST1_x64.zip > OpenTzar_Legacy_GPU_TEST1_x64.zip.sha256
+      - name: Publish prerelease without changing launcher channels
+        run: |
+          set -euo pipefail
+          tag=legacy-gpu-test1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite' >&2
+            exit 1
+          fi
+          gh release create "$tag" OpenTzar_Legacy_GPU_TEST1_x64.zip OpenTzar_Legacy_GPU_TEST1_x64.zip.sha256 --target d58acf5d03b071f222ce25e991523608e7d7cac0 --title 'OpenTzar Legacy GPU TEST1 – Windows x64' --prerelease --latest=false --notes 'Eksperymentalna łatka dla starszych kart graficznych. Zawiera skompilowany silnik i ANGLE x64 (D3D11). Rozpakuj do oddzielnej kopii istniejącego OpenTzara i uruchom TEST_OPENGL.cmd. Kompilacja i kontrola zasobów bazowych zakończone sukcesem; Intel HD 4400 i zasoby B3 wymagają testów. Kanały aktualizacji launchera pozostają bez zmian. Źródła i instrukcja budowania: https://github.com/sokkipl/OpenTzar-Slowianie/tree/d58acf5d03b071f222ce25e991523608e7d7cac0'
