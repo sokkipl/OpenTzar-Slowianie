@@ -4,6 +4,7 @@ use super::{class, CLASSES, MapObject, ObjectLibrary};
 pub mod records;
 pub mod hpfs;
 pub mod draft;
+pub mod save;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
