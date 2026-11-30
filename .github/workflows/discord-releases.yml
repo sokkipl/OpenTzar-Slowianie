@@ -1,8 +1,5 @@
 name: OpenTzar - Discord releases
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/discord-releases.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -35,7 +32,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
       DISCORD_NOTIFY_ROLE_ID: ${{ vars.DISCORD_NOTIFY_ROLE_ID }}
-      MODE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'test')) && 'test' || 'scan' }}
+      MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'test') && 'test' || 'scan' }}
     steps:
       - name: Send test or notify about newly published downloadable packages
         shell: bash
@@ -64,7 +61,7 @@ jobs:
               print('Test message accepted by Discord.')
               sys.exit(0)
           def api(path, method='GET', data=None, missing_ok=False):
-              req = urllib.request.Request('https://api.github.com/repos/' + repo + '/' + path,
+              req = urllib.request.Request('https://api.github.com/repos/' + repo + ('/' + path if path else ''),
                   data=json.dumps(data).encode() if data is not None else None,
                   headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'OpenTzar-Release-Notifier'}, method=method)
               try:
