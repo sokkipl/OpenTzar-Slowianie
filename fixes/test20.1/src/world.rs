@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(crate) mod starting;
 mod walls;
+pub mod editor_catalog;
 
 pub const CLASSES: [&str; 158] = [
     "none",
