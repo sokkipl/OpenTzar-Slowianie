@@ -1,0 +1,72 @@
+name: Legacy GPU compatibility - Windows test build
+on:
+  push:
+    branches: [fix/legacy-gpu-renderer]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/fix/legacy-gpu-renderer'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble existing TEST20.4 source and apply renderer patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-FileHash OpenTzar_TEST19_CMD_ZRODLA.zip).Hash -ne '69B01CB5D79AD50BF8C9A3CEF0C2CC578FF696963E7E4796EA1D260C0136AF97') { throw 'Unexpected base archive' }
+          Expand-Archive OpenTzar_TEST19_CMD_ZRODLA.zip build19
+          Expand-Archive fixes/test20-update.zip build19 -Force
+          Copy-Item fixes/test20.1/src/* build19/src/src/ -Recurse -Force
+          python fixes/legacy-gpu/apply.py build19/src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build19/src/target
+          key: legacy-gpu-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock','fixes/legacy-gpu/apply.py','fixes/test20-update.zip','fixes/test20.1/**') }}
+          restore-keys: |
+            test20-1-msvc-1.99-
+            test20-msvc-1.99-
+      - name: Compile candidate and record updated dependency lock
+        working-directory: build19/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.99.0-x86_64-pc-windows-msvc build --release --locked --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify the original resource registry
+        shell: pwsh
+        run: |
+          python scripts/package_test20_1.py build19/src build19/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'OpenTzar rejected the baseline assets'
+          }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item player/OpenTzar.exe candidate/
+          Copy-Item player/LICENSE.txt candidate/
+          Copy-Item fixes/legacy-gpu/README.md candidate/
+          Copy-Item build19/src/Cargo.lock candidate/
+          Copy-Item fixes/legacy-gpu/apply.py candidate/
+          Get-FileHash candidate/OpenTzar.exe -Algorithm SHA256 | Format-List | Out-File candidate/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar-legacy-GPU-experimental-x64
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
