@@ -22,6 +22,19 @@ jobs:
       - name: Test independent WMP auditor
         working-directory: editor/nativewmp/audit
         run: python -m unittest -v
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Generate Go fixtures and cross-audit in Python
+        shell: bash
+        working-directory: editor/nativewmp
+        run: |
+          set -e
+          export OT_WMP_AUDIT_DIR="$PWD/audit-fixtures"
+          go test -count=1 -v ./...
+          go vet ./...
+          python audit/wmp_audit.py audit-fixtures/original.wmp --candidate audit-fixtures/edited.wmp --nation 1:4
   rust-engine:
     runs-on: windows-2022
     timeout-minutes: 90
