@@ -150,14 +150,45 @@ pub fn rewrite(raw: &[u8], replacements: &BTreeMap<Vec<u8>, Vec<u8>>) -> EditRes
     }
     let mut out = raw.to_vec();
     if replacements.is_empty() { return Ok(out); }
-    out.resize(raw.len().div_ceil(PAGE)*PAGE, 0);
+    let mut grew = false;
     for (key, data) in replacements {
+        let member = &old.files[key];
+        if &member.data == data { continue; }
+        let at = member.inode * PAGE;
+        if member.data.len() == data.len() {
+            // The input page tree was validated by read(). Use the original
+            // pointers, preserving all unused bytes and allocator metadata.
+            fn copy_pages(raw: &[u8], out: &mut [u8], ptr: &[u8],
+                          depth: usize, data: &[u8], pos: &mut usize) {
+                for p in ptr.chunks_exact(4) {
+                    if *pos == data.len() { break; }
+                    let start = u32_at(p, 0) as usize * PAGE;
+                    let end = (start + PAGE).min(raw.len());
+                    if depth == 0 {
+                        let n = (data.len() - *pos).min(end-start);
+                        out[start..start+n].copy_from_slice(&data[*pos..*pos+n]);
+                        *pos += n;
+                    } else {
+                        copy_pages(raw, out, &raw[start..end], depth-1, data, pos);
+                    }
+                }
+            }
+            let mut pos = 0;
+            copy_pages(raw, &mut out, &raw[at+8..(at+PAGE).min(raw.len())],
+                       u32_at(raw, at+4) as usize, data, &mut pos);
+            if pos != data.len() { return Err("incomplete in-place write"); }
+            continue;
+        }
+        let aligned = out.len().div_ceil(PAGE)*PAGE;
+        out.resize(aligned, 0);
         let p = build_inode(&mut out, data)?;
-        let at = old.files[key].inode * PAGE;
         out[at..at+PAGE].copy_from_slice(&p);
+        grew = true;
     }
-    let count = (out.len()/PAGE) as u32;
-    put32(&mut out, 8, count);
+    if grew {
+        let count = (out.len()/PAGE) as u32;
+        put32(&mut out, 8, count);
+    }
     let new = read(&out)?;
     if new.names != old.names || new.files.len() != old.files.len() {
         return Err("member names changed");
@@ -208,5 +239,9 @@ mod tests {
         assert!(read(&raw[..raw.len()-PAGE]).is_err());
         assert!(rewrite(&raw, &BTreeMap::from([(b"missing".to_vec(), vec![1])])).is_err());
         assert_eq!(rewrite(&raw, &BTreeMap::new()).unwrap(), raw);
+        let same = rewrite(&raw, &BTreeMap::from([(b"map.objects".to_vec(), b"Old".to_vec())])).unwrap();
+        assert_eq!(same.len(), raw.len());
+        assert_eq!(same.iter().zip(&raw).filter(|(a,b)| a != b).count(), 1);
+        assert_eq!(read(&same).unwrap().files[b"map.objects".as_slice()].data, b"Old");
     }
 }
