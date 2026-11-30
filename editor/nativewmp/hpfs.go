@@ -107,13 +107,36 @@ func RewriteMembers(raw []byte,replacements map[string][]byte)([]byte,error){
     sort.Strings(keys)
     out:=append([]byte(nil),raw...)
     if len(keys)==0{return out,nil}
-    if rem:=len(out)%pageSize;rem!=0{out=append(out,make([]byte,pageSize-rem)...)}
+    grew:=false
     for _,k:=range keys{
-        p,e:=buildHPInode(&out,replacements[k]);if e!=nil{return nil,e}
-        at:=old.files[k].inode*pageSize
+        m:=old.files[k]
+        data:=replacements[k]
+        if bytes.Equal(m.data,data){continue}
+        if len(data)==len(m.data){
+            // Preserve all inode pointers, unused bytes and allocator metadata.
+            // readHPFS has already verified the full page tree.
+            at:=m.inode*pageSize
+            pos:=0
+            var walk func([]byte,int)
+            walk=func(ptr []byte,d int){
+                for len(ptr)>=4 && pos<len(data){
+                    start:=int(le.Uint32(ptr))*pageSize
+                    end:=min(start+pageSize,len(out))
+                    if d==0{pos+=copy(out[start:end],data[pos:])}else{walk(out[start:end],d-1)}
+                    ptr=ptr[4:]
+                }
+            }
+            walk(out[at+8:min(at+pageSize,len(out))],int(le.Uint32(out[at+4:])))
+            if pos!=len(data){return nil,fmt.Errorf("incomplete in-place write")}
+            continue
+        }
+        if rem:=len(out)%pageSize;rem!=0{out=append(out,make([]byte,pageSize-rem)...)}
+        p,e:=buildHPInode(&out,data);if e!=nil{return nil,e}
+        at:=m.inode*pageSize
         copy(out[at:at+pageSize],p)
+        grew=true
     }
-    le.PutUint32(out[8:],uint32(len(out)/pageSize))
+    if grew{le.PutUint32(out[8:],uint32(len(out)/pageSize))}
     verified,e:=readHPFS(out);if e!=nil{return nil,fmt.Errorf("rewritten archive: %w",e)}
     if len(verified.files)!=len(old.files)||len(verified.names)!=len(old.names){return nil,fmt.Errorf("member count changed")}
     for k,m:=range old.files{
