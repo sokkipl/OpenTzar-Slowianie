@@ -57,3 +57,18 @@ func TestHPFSNativeObjectRoundTrip(t *testing.T){
     cls,e:=recs[19].Class()
     if e!=nil||cls!=148||len(recs)!=20||a.files["map.kingdominfo"].data[88]!=4||!bytes.Equal(recs[0].Payload,orig.Payload)||!bytes.Equal(a.files["map.triggers"].data,[]byte{8}){t.Fatal("incorrect native round trip",e)}
 }
+
+func TestHPFSEqualSizePreservesLayout(t *testing.T) {
+    raw:=fixture(t,map[string][]byte{"map.objects":bytes.Repeat([]byte{9},160*pageSize),"map.terrain":{7,8,9}})
+    // Unknown header metadata must not change in equal-size edits.
+    le.PutUint32(raw[20:],123)
+    a,e:=readHPFS(raw);if e!=nil{t.Fatal(e)}
+    changed:=append([]byte(nil),a.files["map.objects"].data...)
+    changed[0]=4;changed[len(changed)-1]=4
+    next,e:=RewriteMembers(raw,map[string][]byte{"map.objects":changed});if e!=nil{t.Fatal(e)}
+    if len(next)!=len(raw){t.Fatal("same-size edit grew archive")}
+    n:=0;for i,v:=range raw{if next[i]!=v{n++}}
+    if n!=2{t.Fatalf("expected exactly 2 changed bytes, got %d",n)}
+    same,e:=RewriteMembers(raw,map[string][]byte{"map.objects":a.files["map.objects"].data})
+    if e!=nil||!bytes.Equal(same,raw){t.Fatal("no-op changed archive",e)}
+}
