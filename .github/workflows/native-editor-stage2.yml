@@ -1,0 +1,51 @@
+name: Native editor stage 2 validation
+on:
+  push:
+    branches: [dev/core-editor-wmp-stage1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test independent WMP auditor
+        working-directory: editor/nativewmp/audit
+        run: python -m unittest -v
+  rust-engine:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare identical engine source as TEST20.4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-FileHash OpenTzar_TEST19_CMD_ZRODLA.zip).Hash -ne '69B01CB5D79AD50BF8C9A3CEF0C2CC578FF696963E7E4796EA1D260C0136AF97') { throw 'Unexpected base archive' }
+          Expand-Archive OpenTzar_TEST19_CMD_ZRODLA.zip build19
+          Expand-Archive fixes/test20-update.zip build19 -Force
+          Copy-Item fixes/test20.1/src/* build19/src/src/ -Recurse -Force
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build19/src/target
+          key: editor-stage2-rust-${{ hashFiles('build19/src/Cargo.lock','fixes/test20-update.zip','fixes/test20.1/**') }}
+      - name: Compile and run Rust catalog test
+        working-directory: build19/src
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_catalog_preserves_engine_ids | Tee-Object -FilePath editor-catalog-test.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path editor-catalog-test.log -Pattern 'test .*editor_catalog_preserves_engine_ids .*ok' -Quiet)) { throw 'Catalog test was not executed' }
