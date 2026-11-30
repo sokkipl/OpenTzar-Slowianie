@@ -1,8 +1,11 @@
-name: Native editor stage 2 validation
+name: Native editor validation
 on:
   push:
     branches: [dev/core-editor-wmp-stage1]
   workflow_dispatch:
+concurrency:
+  group: native-editor-stage2-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -41,11 +44,13 @@ jobs:
             ~/.cargo/git
             build19/src/target
           key: editor-stage2-rust-${{ hashFiles('build19/src/Cargo.lock','fixes/test20-update.zip','fixes/test20.1/**') }}
-      - name: Compile and run Rust catalog test
+      - name: Compile and run all native editor Rust tests
         working-directory: build19/src
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_catalog_preserves_engine_ids | Tee-Object -FilePath editor-catalog-test.log
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_catalog:: | Tee-Object -FilePath editor-catalog-test.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (!(Select-String -Path editor-catalog-test.log -Pattern 'test .*editor_catalog_preserves_engine_ids .*ok' -Quiet)) { throw 'Catalog test was not executed' }
+          foreach ($name in @('editor_catalog_preserves_engine_ids','editor_records_roundtrip_and_reject_invalid_placement','editor_hpfs_indirect_growth','editor_draft_transaction_roundtrip')) {
+            if (!(Select-String -Path editor-catalog-test.log -Pattern "test .*$name .*ok" -Quiet)) { throw "Editor test not executed: $name" }
+          }
