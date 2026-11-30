@@ -17,3 +17,6 @@ Based on the user-tested B map, retaining its exact archive length (59,904 bytes
 - Filesystems without hard-link support fail safely rather than replace any existing file. Directory crash durability and production engine verifier integration are not established.
 
 No launcher, public update manifest, original installation or gameplay changes. Next: verify Slavic class diagnostic maps, obtain complete engine-backed templates and validate class-specific parameters before making a placeable palette; native UI and general mod registration remain unfinished.
+
+## User feedback — 2026-12-01
+After receiving diagnostic maps C and D, the user reported `działa` (works). Record this as positive in-game feedback on the diagnostic stage; individual class rendering, movement, selection, HP and separate map-by-map results were not enumerated. Production template validation and Rust compilation remain open.
