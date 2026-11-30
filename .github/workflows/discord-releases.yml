@@ -1,0 +1,137 @@
+name: OpenTzar - Discord releases
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/discord-releases.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Test webhook or check releases
+        type: choice
+        options: [test, scan]
+        default: test
+  release:
+    types: [published]
+  workflow_run:
+    workflows:
+      - OpenTzar TEST20.3 public hotfix Windows x64
+      - OpenTzar TEST20 Windows x64
+      - Publish launcher 0.6 public test candidate
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: opentzar-discord-release-notifications
+  cancel-in-progress: false
+jobs:
+  notify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_NOTIFY_ROLE_ID: ${{ vars.DISCORD_NOTIFY_ROLE_ID }}
+      MODE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'test')) && 'test' || 'scan' }}
+    steps:
+      - name: Send test or notify about newly published downloadable packages
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys, urllib.request, urllib.error
+          from urllib.parse import urlsplit
+          repo = os.environ['GITHUB_REPOSITORY']
+          token = os.environ['GH_TOKEN']
+          webhook = os.environ.get('DISCORD_WEBHOOK_URL', '')
+          u = urlsplit(webhook)
+          if u.scheme != 'https' or u.hostname not in ('discord.com', 'discordapp.com') or not re.fullmatch(r'/api/webhooks/[0-9]+/[A-Za-z0-9_.-]+', u.path) or u.query or u.fragment:
+              sys.exit('DISCORD_WEBHOOK_URL is missing or invalid.')
+          def send(payload):
+              req = urllib.request.Request(webhook + '?wait=true', data=json.dumps(payload, ensure_ascii=False).encode(), headers={'Content-Type':'application/json','User-Agent':'OpenTzar-Release-Notifier'}, method='POST')
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      if res.status not in (200, 204):
+                          raise RuntimeError('Discord rejected the message')
+              except urllib.error.HTTPError as e:
+                  sys.exit(f'Discord HTTP {e.code}; check webhook or permissions.')
+              except Exception:
+                  sys.exit('Discord connection failed; check webhook or retry.')
+          if os.environ['MODE'] == 'test':
+              send({'content':'⚔️ **OpenTzar — test integracji GitHub × Discord**\n✅ Połączenie działa! To tylko test, nie nowe wydanie gry.','allowed_mentions':{'parse':[]}})
+              print('Test message accepted by Discord.')
+              sys.exit(0)
+          def api(path, method='GET', data=None, missing_ok=False):
+              req = urllib.request.Request('https://api.github.com/repos/' + repo + '/' + path,
+                  data=json.dumps(data).encode() if data is not None else None,
+                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'OpenTzar-Release-Notifier'}, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      return json.load(res)
+              except urllib.error.HTTPError as e:
+                  if missing_ok and e.code == 404:
+                      return None
+                  raise RuntimeError(f'GitHub API HTTP {e.code}') from None
+          # Never reannounce releases already present at integration rollout.
+          cutoff = '2026-11-30T21:27:53Z'
+          state_branch = 'discord-notify-state'
+          state_path = 'contents/discord-announced.json'
+          # List only public, downloadable Releases; never report build artifacts or channel manifests.
+          if api('')['private']:
+              print('Repository is private; public notifications disabled.')
+              sys.exit(0)
+          state_ref = api('git/ref/heads/' + state_branch, missing_ok=True)
+          if state_ref is None:
+              main = api('git/ref/heads/main')['object']['sha']
+              api('git/refs', 'POST', {'ref':'refs/heads/'+state_branch,'sha':main})
+          state = api(state_path + '?ref=' + state_branch, missing_ok=True)
+          sent = set(json.loads(base64.b64decode(state['content']))['release_ids']) if state else set()
+          sha = state['sha'] if state else None
+          def save():
+              global sha
+              data = {'message':'Record Discord release notifications [skip ci]','branch':state_branch,
+                      'content':base64.b64encode(json.dumps({'release_ids':sorted(sent)},indent=2).encode()).decode()}
+              if sha: data['sha'] = sha
+              sha = api(state_path, 'PUT', data)['content']['sha']
+          releases = []
+          page = 1
+          while True:
+              batch = api(f'releases?per_page=100&page={page}')
+              releases.extend(batch)
+              if len(batch) < 100: break
+              page += 1
+          role = os.environ.get('DISCORD_NOTIFY_ROLE_ID','').strip()
+          if role and not re.fullmatch(r'[0-9]{17,22}', role):
+              sys.exit('DISCORD_NOTIFY_ROLE_ID must be a numeric Discord role ID.')
+          for r in sorted(releases, key=lambda x:x.get('published_at') or ''):
+              tag = r['tag_name'].lower()
+              title = r.get('name') or r['tag_name']
+              label = (tag + ' ' + title).lower()
+              if r['draft'] or not r.get('published_at') or r['published_at'] <= cutoff or r['id'] in sent:
+                  continue
+              if tag.endswith('-channel') or re.search(r'(^|[ _-])(internal|dev|private|review)([ _-]|$)',label) or 'wewnętrz' in label:
+                  continue
+              if ('candidate' in label or 'kandydat' in label) and not re.search(r'public|publiczn', label):
+                  continue
+              assets = [a for a in r.get('assets',[]) if a['state']=='uploaded' and a['size']>0 and re.fullmatch(r'OpenTzar[_-].*\.zip',a['name'],re.I) and not re.search(r'(_QA|_Studio|_ZRODLA|_sources)\.zip$',a['name'],re.I)]
+              if not assets:
+                  continue
+              # Only announce direct ZIP links; do not claim the launcher manifest is already updated.
+              links = '\n'.join(f"[{a['name']}]({a['browser_download_url']})" for a in assets[:6])
+              notes = (r.get('body') or 'Brak dodatkowego opisu.').strip()[:1200]
+              notes = notes.replace('@','＠')
+              content = '<@&'+role+'>' if role else ''
+              embed = {'title':('⚔️ '+title)[:256],'url':r['html_url'],'color':13937221,
+                       'description':('**Nowa publiczna wersja testowa do pobrania.**' if r['prerelease'] else '**Nowa publiczna wersja do pobrania.**')+'\n\n'+notes,
+                       'fields':[{'name':'📥 Pobierz ZIP','value':links[:1000]},{'name':'Wydanie','value':r['tag_name'][:256]}],
+                       'footer':{'text':'OpenTzar — Ożywiamy Tzara'}}
+              payload={'embeds':[embed],'allowed_mentions':{'parse':[],'roles':[role] if role else []}}
+              if content: payload['content']=content
+              send(payload)
+              sent.add(r['id'])
+              save()
+              print('Announced release ID',r['id'])
+          print('Release scan completed.')
+          PY
