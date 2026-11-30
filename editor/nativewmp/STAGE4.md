@@ -17,3 +17,6 @@ Both copies were re-read and verified by a second Python parser. Neither was ope
 ## Code improvements
 Go and Rust experimental archive writers now preserve the existing inode/page layout and unknown allocation metadata for equal-size replacements, and skip byte-identical replacements. Regression tests added. This reduces unnecessary archive growth. The committed changes still need CI compilation and tests; the private map copies were produced and verified locally using Python, not the updated Rust binaries.
 For size-changing writes, append-only allocation still does not update unknown allocator metadata; do not save over a user's original map or distribute as production-ready. Validate actual game loading, then investigate native allocation metadata and safe original-editor interoperability.
+
+## User acceptance check — 2026-12-01
+The user reports that the two private test maps loaded with the expected nine peasants and one Slavic peasant respectively. This confirms the tested maps load in OpenTzar. No independent screenshot or runtime log was provided. This does not yet verify a Slavic-only class, original editor interoperability, arbitrary maps, or the compiled Rust writer.
