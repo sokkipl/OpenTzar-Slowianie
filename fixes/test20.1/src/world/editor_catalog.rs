@@ -2,6 +2,8 @@
 //! table, not a list of active nation-specific assets or placeable templates.
 use super::{class, CLASSES, MapObject, ObjectLibrary};
 pub mod records;
+pub mod hpfs;
+pub mod draft;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
