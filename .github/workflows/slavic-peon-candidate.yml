@@ -1,0 +1,110 @@
+name: Slavic peon - Windows candidate
+on:
+  push:
+    branches: [fix/slavic-peon-production]
+    paths: [OpenTzar_Chlop_Slowian_kandydat.zip]
+permissions:
+  contents: read
+concurrency:
+  group: slavic-peon-candidate
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble verified public B3.1 source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-FileHash OpenTzar_Chlop_Slowian_kandydat.zip).Hash -ne 'BA5BA09FF1A6DF10193B5BE5A7FA575E3E3CFCC8F02841C94F0FC4A521CB575C') { throw 'Unexpected patch ZIP' }
+          if ((Get-FileHash OpenTzar_TEST19_CMD_ZRODLA.zip).Hash -ne '69B01CB5D79AD50BF8C9A3CEF0C2CC578FF696963E7E4796EA1D260C0136AF97') { throw 'Unexpected base archive' }
+          Expand-Archive OpenTzar_TEST19_CMD_ZRODLA.zip build19
+          Expand-Archive fixes/test20-update.zip build19 -Force
+          Copy-Item fixes/test20.1/src/* build19/src/src/ -Recurse -Force
+          Expand-Archive OpenTzar_Chlop_Slowian_kandydat.zip peon
+          python peon/apply.py build19/src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python peon/apply.py build19/src --apply
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build19/src/target
+          key: slavic-peon-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock','OpenTzar_Chlop_Slowian_kandydat.zip','fixes/test20-update.zip','fixes/test20.1/**') }}
+          restore-keys: |
+            test20-1-msvc-1.99-
+            test20-msvc-1.99-
+      - name: Compile
+        shell: pwsh
+        working-directory: build19/src
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify the public base archive and preserve its resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download launcher-public-channel -p update.json -O previous.json
+          gh release download test20-4-b3-1 -p OpenTzar_TEST20_4_B3_Windows_x64.zip -O base.zip
+          python - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          m=json.loads(pathlib.Path('previous.json').read_text(encoding='utf-8-sig'))
+          assert m['channel']=='PUBLICZNY' and m['version']=='TEST20.4-B3.1', 'Public version changed'
+          assert sha(pathlib.Path('base.zip').read_bytes())==m['full_sha256']
+          with zipfile.ZipFile('base.zip') as z:
+              files={i.filename:z.read(i) for i in z.infolist() if not i.is_dir()}
+              assert {n:sha(b) for n,b in files.items()}==m['files']
+              for n,b in files.items():
+                  p=pathlib.Path('player')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(b)
+          exe=pathlib.Path('build19/src/target/release/retzar.exe').read_bytes()
+          assert exe[:2]==b'MZ' and exe!=files['OpenTzar.exe']
+          pathlib.Path('player/OpenTzar.exe').write_bytes(exe)
+          PY
+      - name: Verify game resources on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item player/runtime-art-v1.ok,player/runtime-art-v1.error -ErrorAction SilentlyContinue
+          $p = Start-Process (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'Asset check failed'
+          }
+          Remove-Item player/runtime-art-v1.ok
+      - name: Package verified candidate without changing the public channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          root=pathlib.Path('player')
+          old=json.loads(pathlib.Path('previous.json').read_text(encoding='utf-8-sig'))['files']
+          new={p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}
+          assert set(new)==set(old)
+          assert {n for n,b in new.items() if hashlib.sha256(b).hexdigest()!=old[n]}=={'OpenTzar.exe'}
+          with zipfile.ZipFile('OpenTzar_TEST20_4_B3_2_candidate.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for n,b in sorted(new.items()): z.writestr(n,b)
+          PY
+          sha256sum OpenTzar_TEST20_4_B3_2_candidate.zip > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar-slavic-peon-Windows-x64-candidate
+          path: |
+            OpenTzar_TEST20_4_B3_2_candidate.zip
+            SHA256.txt
+          if-no-files-found: error
