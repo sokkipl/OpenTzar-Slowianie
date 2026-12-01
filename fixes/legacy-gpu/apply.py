@@ -79,6 +79,18 @@ fn graphics_settings() -> Result<WgpuSettings> {
 }"""
 ft = ft[:m.start()] + new + ft[m.end():]
 ft = ft.replace("/// The renderer: Metal on macOS, Vulkan elsewhere, on the most capable GPU.", "/// The standard non-Windows renderer: Metal on macOS, Vulkan elsewhere.", 1)
+# TEST2: keep the GL context out of competing pipeline compiler threads
+# and out of the pipelined render/main-world overlap. Vulkan is unchanged.
+marker = "    let graphics = graphics_settings()?;"
+if ft.count(marker) != 1:
+    raise SystemExit("Unexpected graphics settings call")
+ft = ft.replace(marker, marker + "\n    let legacy_gl = graphics.backends == Some(Backends::GL);", 1)
+pattern = r"(?m)^        \.add_plugins\(\n            DefaultPlugins\n([\s\S]*?)^        \);"
+match = re.search(pattern, ft)
+if not match or "render_creation: RenderCreation::Automatic(Box::new(graphics))," not in match.group(1):
+    raise SystemExit("Unexpected default plugin group")
+group = match.group(1).replace("render_creation: RenderCreation::Automatic(Box::new(graphics)),", "render_creation: RenderCreation::Automatic(Box::new(graphics)),\n                    synchronous_pipeline_compilation: legacy_gl,", 1)
+ft = ft[:match.start()] + "        ;\n    let plugins = DefaultPlugins\n" + group.rstrip().rstrip(",") + ";\n    if legacy_gl {\n        app.add_plugins(plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>());\n    } else {\n        app.add_plugins(plugins);\n    }" + ft[match.end():]
 cargo.write_text(ct, encoding="utf-8")
 frontend.write_text(ft, encoding="utf-8")
 print("Legacy GPU patch applied to", root)
