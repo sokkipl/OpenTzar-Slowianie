@@ -93,10 +93,17 @@ pub fn create_candidate(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
 }
 pub fn create_oriented(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
     class_id:usize,cell:[u16;2],orientation:u8,allowed:impl Fn(u8,usize)->bool) -> EditResult<(MapObject,Record)> {
+    if !(1..=8).contains(&owner){return Err("unsupported owner");}
+    let nation=mission.kingdoms.get(owner as usize-1).ok_or("missing kingdom")?.civilization;
+    create_oriented_for_nation(lib,mission,owner,nation,class_id,cell,orientation,allowed)
+}
+/// Original editor chooses the object's civilization from its catalogue
+/// branch, independently of the selected kingdom/player color.
+pub fn create_oriented_for_nation(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,nation:u8,
+    class_id:usize,cell:[u16;2],orientation:u8,allowed:impl Fn(u8,usize)->bool) -> EditResult<(MapObject,Record)> {
     if mission.simulation.is_some() || !(1..=8).contains(&owner) ||
         !supported_layout(class_id) { return Err("unsupported placement"); }
     let kingdom=mission.kingdoms.get(owner as usize-1).ok_or("missing kingdom")?;
-    let nation=kingdom.civilization;
     if !kingdom.active || !selectable_nations().contains(&nation) ||
         !nation_class_allowed(nation,class_id) || !allowed(nation,class_id) || !lib.objects.contains_key(world::CLASSES[class_id]){
         return Err("class or nation unavailable");
@@ -112,6 +119,7 @@ pub fn create_oriented(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
         return Err("missing class attributes or image definition");
     }
     let r=from_runtime(&o)?;
+    if o.civilization!=nation || r.payload[13]!=nation || o.owner!=owner {return Err("object nation/owner mismatch");}
     if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
     Ok((o,r))
 }
