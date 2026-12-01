@@ -608,7 +608,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
         if k.is_some_and(|k|!k.active){c.fill(Rect{x:tx+4,y:39,w:15,h:2},[128,128,128,255]);}
         tx+=25;
     }
-    if width-tx>=108{
+    if width-tx>=120{
         for (i,rad) in [0u8,1,2,3,5,8].into_iter().enumerate(){
             let r=Rect{x:tx,y:24,w:19,h:24};c.bevel(r,e.radius==rad);c.hit(r,Action::RadiusSet(rad));
             let sz=3+i as i32*2;c.fill(Rect{x:tx+(19-sz)/2,y:24+(24-sz)/2,w:sz,h:sz},[0,0,0,255]);tx+=20;
@@ -758,3 +758,14 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
     if let Some(old)=e.image.replace(im){w.resource_mut::<Assets<Image>>().remove(old.id());}
     e.last_size=dims;e.ui_dirty=false;
 }
+#[cfg(test)]
+mod tests{
+    #[test]
+    fn editor_classic_full_tabs_fit(){
+        assert_eq!(super::PANEL,282);
+        assert!(2+47+70+75+86<=super::PANEL);
+        assert!(super::STATUS>=22);
+        assert!(super::BOTTOM>=super::STATUS+16);
+    }
+}
+
