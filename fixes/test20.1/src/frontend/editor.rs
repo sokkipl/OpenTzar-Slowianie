@@ -213,7 +213,7 @@ fn next_nation(n:u8)->u8{
     let ns=world::editor_catalog::selectable_nations();
     ns.iter().position(|&x|x==n).and_then(|i|ns.get((i+1)%ns.len())).copied().unwrap_or(1)
 }
-fn player(w:&mut World,e:&mut Editor,change:PlayerEdit){apply(w,e,Edit::Player{owner:e.owner,change});}
+fn player(w:&mut World,e:&mut Editor,change:PlayerEdit){let owner=e.owner;apply(w,e,Edit::Player{owner,change});}
 fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as u8}
 fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     match a{
@@ -336,7 +336,8 @@ fn update(w:&mut World){
     w.resource_scope(|w,mut e:Mut<Editor>|{
         let e=&mut *e;
         for a in actions{act(w,e,a,size);}
-        e.center+=pan*450.*dt*e.scale;
+        let speed=450.*dt*e.scale;
+        e.center+=pan*speed;
         if scroll!=0.{
             if cursor.is_some_and(|p|p.x<PANEL as f32&&p.y>TOP as f32)&&e.page==Page::Objects{
                 act(w,e,Action::Scroll(if scroll>0.{-3}else{3}),size);
@@ -512,7 +513,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
         }
     }
     // Reserve minimap only on the catalog page or roomy windows.
-    e.mini=if mini_size>=60&&(e.page==Page::Objects||height>=750){mini}else{Rect{x:0,y:0,w:0,h:0}};
+    e.mini=if mini_size>=60&&(e.page==Page::Objects||height>=780){mini}else{Rect{x:0,y:0,w:0,h:0}};
     if e.mini.w>0{
         if let Some(s)=&e.opened{
             let m=s.cells.nearest(e.mini.w as u32,e.mini.h as u32);
