@@ -89,9 +89,8 @@ fn original_catalog_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
     // These are exclusive to another civilization even if a common art or
     // attribute fallback exists. General classes still use actual INI data.
     let exclusive=match name{
-        "crusader"|"longbowman"|"knight"|"cathedral"=>Some(1),
-        "carpet"|"jinn"|"enichar"|"jihad_warrior"|"mosque"|"magicworkshop"=>Some(2),
-        "samurai"|"horse_archer"|"monk"|"ninja"|"horse_samurai"|"shaolinn"|"tower_rocket"=>Some(3),
+        "carpet"|"jinn"|"mosque"|"magicworkshop"=>Some(2),
+        "shaolinn"=>Some(3),
         _=>None,
     };
     if exclusive.is_some_and(|n|n!=nation){return false;}
