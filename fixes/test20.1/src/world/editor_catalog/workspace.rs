@@ -27,7 +27,7 @@ fn decode(bytes: Vec<u8>) -> crate::Result<State> {
     Ok(State{bytes,grid,mission,biome})
 }
 fn key(grid:&MapGrid,suffix:&str)->Vec<u8>{
-    format!("{}.{suffix}",grid.name).replace('\\',"/").to_ascii_lowercase().into_bytes()
+    format!("{}.{suffix}",grid.name).replace('\\',"/").to_ascii_lowercase().chars().map(|c|c as u8).collect()
 }
 fn data<'a>(a:&'a hpfs::Archive,k:&[u8])->EditResult<&'a [u8]>{
     a.files.get(k).map(|m|m.data.as_slice()).ok_or("Brak wymaganego elementu WMP")
@@ -72,6 +72,7 @@ pub enum Edit {
     Duplicate{ id:u16, cell:[u16;2] },
     Paint{ cell:[u16;2], kind:u8, radius:u8 },
     Tree{ cell:[u16;2], image:u8 },
+    Cliff{cell:[u16;2],frame:Option<u8>},
     Player{ owner:u8, change:PlayerEdit },
     Blank,
 }
@@ -203,6 +204,10 @@ impl Workspace{
                 let changed=super::paint::tree(&mut grid,cell,image)?;
                 free_terrain(s,lib,&changed)?;
             }
+            Edit::Cliff{cell,frame}=>{
+                let changed=super::paint::cliff(&mut grid,cell,frame)?;
+                free_terrain(s,lib,&changed)?;
+            }
             Edit::Player{owner,change}=>{
                 if !(1..=8).contains(&owner){return Err("Nieprawidlowy gracz".into());}
                 let mut bytes=data(&a,&kn)?.to_vec();
@@ -228,6 +233,12 @@ impl Workspace{
                         put_word(p,84,cell[0]);put_word(p,86,cell[1]);
                     }
                 }
+                if matches!(change,PlayerEdit::Active(_)){
+                    let n=bytes.chunks_exact(152).filter(|p|p[64]!=0).count()as u8;
+                    if n==0{return Err("Musi pozostac aktywny gracz".into());}
+                    let mut h=header.to_vec();h[0x4c]=n;h[0x4d]=n;
+                    changes.insert(hn.clone(),h);
+                }
                 king_expected=Some(bytes.clone());changes.insert(kn.clone(),bytes);
             }
             Edit::Blank=>{
@@ -238,12 +249,21 @@ impl Workspace{
         }
         if objects_changed{
             // The game itself computes wall adjacency, not the editor.
-            expected.refresh_walls(lib,s.grid.side);
-            for (r,o) in recs.iter_mut().zip(&expected.objects){
-                if matches!(o.class,class::WALL_STONE|class::WALL_WOOD){
-                    if r.payload.len()<58 || o.data.len()<58{return Err("Niepelny rekord muru".into());}
-                    r.payload[16..18].copy_from_slice(&o.data[16..18]);
-                    r.payload[56..58].copy_from_slice(&o.data[56..58]);
+            let is_geometry=|o:&MapObject|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD);
+            let before_geometry=s.mission.objects.iter().filter(|o|is_geometry(o)).map(|o|(o.id,o.x,o.y,o.class,o.byte(56))).collect::<Vec<_>>();
+            let after_geometry=expected.objects.iter().filter(|o|is_geometry(o)).map(|o|(o.id,o.x,o.y,o.class,o.byte(56))).collect::<Vec<_>>();
+            if before_geometry!=after_geometry{
+                let mut old=s.mission.clone();old.refresh_walls(lib,s.grid.side);
+                let mut refreshed=expected.clone();refreshed.refresh_walls(lib,s.grid.side);
+                for ((r,o),new) in recs.iter_mut().zip(&mut expected.objects).zip(&refreshed.objects){
+                    if !matches!(o.class,class::WALL_STONE|class::WALL_WOOD){continue;}
+                    let unchanged=old.objects.iter().find(|p|p.id==o.id)
+                        .is_some_and(|p|p.word(56)==new.word(56)&&p.x==o.x&&p.y==o.y);
+                    if unchanged{continue;}
+                    if r.payload.len()<58 || new.data.len()<58{return Err("Niepelny rekord muru".into());}
+                    r.payload[16..18].copy_from_slice(&new.data[16..18]);
+                    r.payload[56..58].copy_from_slice(&new.data[56..58]);
+                    *o=new.clone();
                 }
             }
             let (o,h)=records::encode(&recs,header)?;
