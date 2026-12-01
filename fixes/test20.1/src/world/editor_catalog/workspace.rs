@@ -72,7 +72,7 @@ pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Re
 #[derive(Clone,Copy,Debug)]
 pub enum Edit {
     Move{ id:u16, cell:[u16;2] },
-    Place{ owner:u8, class_id:usize, cell:[u16;2], orientation:u8 },
+    Place{ owner:u8, nation:u8, class_id:usize, cell:[u16;2], orientation:u8 },
     Neutral{class_id:usize,cell:[u16;2],amount:u32},
     Delete{ id:u16 },
     Duplicate{ id:u16, cell:[u16;2] },
@@ -172,8 +172,8 @@ impl Workspace{
                 let o=&mut expected.objects[i];o.x=cell[0];o.y=cell[1];put_cell(&mut o.data,cell);
                 selected=Some(id);objects_changed=true;
             }
-            Edit::Place{owner,class_id,cell,orientation}=>{
-                let (o,r)=templates::create_oriented(lib,&s.mission,owner,class_id,cell,orientation,templates::nation_class_allowed)?;
+            Edit::Place{owner,nation,class_id,cell,orientation}=>{
+                let (o,r)=templates::create_oriented_for_nation(lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed)?;
                 selected=Some(o.id);
                 let i=expected.objects.len();
                 expected.objects.push(o);
