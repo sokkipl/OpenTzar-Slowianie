@@ -1,13 +1,13 @@
-name: Legacy GPU TEST2 - Windows test build
+name: Legacy GPU TEST3 - Windows test build
 on:
   push:
-    branches: [fix/legacy-gpu-test2]
+    branches: [fix/legacy-gpu-test3]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows:
-    if: github.ref == 'refs/heads/fix/legacy-gpu-test2'
+    if: github.ref == 'refs/heads/fix/legacy-gpu-test3'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -18,7 +18,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only'
     steps:
       - uses: actions/checkout@v4
-      - name: Assemble existing TEST20.4 source and apply renderer patch
+      - name: Assemble existing TEST30.4 source and apply renderer patch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -67,7 +67,7 @@ jobs:
           Get-FileHash candidate/OpenTzar.exe -Algorithm SHA256 | Format-List | Out-File candidate/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar-legacy-GPU-TEST2-x64
+          name: OpenTzar-legacy-GPU-TEST3-x64
           path: candidate/
           if-no-files-found: error
           retention-days: 14
