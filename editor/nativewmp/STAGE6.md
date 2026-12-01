@@ -5,3 +5,6 @@ Two private diagnostic maps E/F were produced from the user-tested B map. All 15
 Rust editor_catalog/session.rs adds an in-memory move-only session: load native records, reject ambiguous nonzero IDs, select by object ID, check map bounds, require caller-provided placement validation, record undo/redo, and generate a same-size candidate preserving other member data. History bounded to 1024 edits. Complex walls, gates, bridges and non-unit/building classes excluded. No graphical interface yet, no deletion or production terrain/occupancy validator. CI test covers move, rejected moves, exact-byte undo, redo, branch of history and unchanged length. Rust compilation/test results not verified; local environment has no Rust compiler.
 
 Next gates: in-game E/F checks, authentic class-specific building records, real engine placement validation, full active mod registry, native UI and launcher integration. No production update channels, gameplay or original installation modified.
+
+## User feedback — 2026-12-01
+After receiving diagnostic building maps E/F, the user reported `działa` (works). This is positive in-game feedback on the building diagnostic stage; individual class results, selection, functional production and HP were not separately verified. Port and fortification tests, full native templates and Rust CI are still open.
