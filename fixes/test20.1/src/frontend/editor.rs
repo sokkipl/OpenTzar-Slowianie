@@ -1,6 +1,8 @@
 //! OpenTzar native map editor: same renderer and loaded assets, no gameplay
 //! simulation. One transactional workspace for all tools and undo/redo.
 mod file_dialog;
+mod ui_font;
+use ui_font::UiFont;
 use super::{scene,gpu_image,graphics_settings};
 use bevy::{
     camera::{CompositingSpace,visibility::RenderLayers},
@@ -17,8 +19,9 @@ use retzar::{
 use std::{fs,path::{Path,PathBuf},sync::Arc};
 
 const TOP:i32=52;
-const PANEL:i32=218;
-const BOTTOM:i32=36;
+const PANEL:i32=282;
+const STATUS:i32=26;
+const BOTTOM:i32=STATUS+16;
 const SCROLL:i32=16;
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Objects,Terrain,Players,New,Properties}
@@ -38,7 +41,7 @@ impl Rect{
 }
 #[derive(Resource)]
 struct Editor{
-    assets:Arc<GameAssets>,font:BitmapFont,edit:Workspace,
+    assets:Arc<GameAssets>,font:UiFont,edit:Workspace,
     opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
     camera:Option<Entity>,overlay:Option<Entity>,marker:Option<Entity>,
     image:Option<Handle<Image>>,ui_dirty:bool,last_size:[i32;2],
@@ -82,7 +85,7 @@ fn start_center(state:&State)->Vec2{
 pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
     let menu=Menu::new(&locations.source,&locations.root)?;
     let assets=Arc::new(GameAssets::open_in(&locations.source,retzar::lang::current())?);
-    let font=BitmapFont::decode(&assets.get("LOCAL/FONTS/ARIAL14B_AA.FNT")?)?;
+    let font=UiFont::new(BitmapFont::decode(&assets.get("LOCAL/FONTS/ARIAL14B_AA.FNT")?)?);
     let (edit,stem)=if let Some(path)=path{(read_map(path)?,name(path))}
         else{(Workspace::open(newmap::create(128,"grass")?)?,"nowa-mapa".to_owned())};
     let mut biomes=assets.names().iter().filter_map(|s|s.strip_prefix("IMAGES/TERRAIN/")?.strip_suffix(".TERRAIN.INI"))
@@ -95,12 +98,12 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
     let e=Editor{
         assets,font,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
-        selected:None,status:"Wybierz narzedzie. Esc: zaznaczanie. R: obrot.".into(),center,scale:1.,
+        selected:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:path.is_none(),page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false,false,false,false,false],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV03)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV04)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     let graphics=graphics_settings()?;
@@ -176,7 +179,7 @@ fn history(w:&mut World,e:&mut Editor,undo:bool){
         Ok(Some((p,rendered)))=>{
             if undo{e.edit.commit_undo(p);}else{e.edit.commit_redo(p);}
             swap_scene(w,e,rendered);refresh_palette(e);
-            e.brush=Brush::Select;e.dirty=true;e.status=if undo{"Cofnieto".into()}else{"Ponowiono".into()};
+            e.brush=Brush::Select;e.dirty=true;e.status=if undo{"Cofnieto".into()}else{"Ponówiono".into()};
         }
         Ok(None)=>e.status="Brak dalszych zmian w historii".into(),
         Err(err)=>e.status=format!("Blad historii: {err}"),
@@ -207,7 +210,7 @@ fn save_map(e:&Editor,dialog:bool)->Result<Option<PathBuf>>{
     writable_dir(e,target.parent().ok_or("Brak katalogu")?)?;
     e.edit.save_as(&target)?;Ok(Some(target))
 }
-fn race(n:u8)->&'static str{match n{1=>"Europa",2=>"Arabowie",3=>"Azja",4=>"Slowianie",_=>"Nieznana"}}
+fn race(n:u8)->&'static str{match n{1=>"Europa",2=>"Arabowie",3=>"Azja",4=>"Słowianie",_=>"Nieznana"}}
 fn next_nation(n:u8)->u8{
     let ns=world::editor_catalog::selectable_nations();
     ns.iter().position(|&x|x==n).and_then(|i|ns.get((i+1)%ns.len())).copied().unwrap_or(1)
@@ -218,7 +221,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     if !matches!(a,Action::Menu(_)){e.popup=None;}
     match a{
         Action::Open=>{
-            if !e.dirty||retzar::picker::confirm("Otworzyc inna mape bez zapisu zmian?"){
+            if !e.dirty||retzar::picker::confirm("Otwórzyc inna mape bez zapisu zmian?"){
                 if let Some(p)=file_dialog::choose(false,Some(&e.output)){
                     match read_map(&p).and_then(|doc|replace_document(w,e,doc,name(&p),false)){
                         Ok(())=>e.status="Wczytano mape WMP".into(),Err(err)=>e.status=format!("Blad otwarcia: {err}"),
@@ -236,7 +239,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::CloseDialog=>{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}
         Action::RadiusSet(r)=>{e.radius=r;}
         Action::Properties=>{e.page=Page::Properties;}
-        Action::Help=>{e.status="LPM: wstaw/zaznacz | Alt+przeciagnij: ruch | Ctrl+przeciagnij: kopia | Esc: wybor".into();}
+        Action::Help=>{e.status="LPM: wstaw/zaznacz | Alt+przeciągnij: ruch | Ctrl+przeciągnij: kopia | Esc: wybor".into();}
         Action::Create=>{
             if !e.dirty||retzar::picker::confirm("Utworzyc nowa mape bez zapisu zmian?"){
                 let biome=e.biomes[e.biome_index].clone();
@@ -247,7 +250,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 }
             }
         }
-        Action::Blank=>{if retzar::picker::confirm("Usunac wszystkie obiekty? Mozna cofnac."){apply(w,e,Edit::Blank);}}
+        Action::Blank=>{if retzar::picker::confirm("Usuńac wszystkie obiekty? Mozna cofnac."){apply(w,e,Edit::Blank);}}
         Action::Save|Action::SaveAs=>match save_map(e,matches!(a,Action::SaveAs)){
             Ok(Some(p))=>{e.status=format!("Zapisano: {}",p.display());e.dirty=false;}
             Ok(None)=>(),Err(err)=>e.status=format!("Blad zapisu: {err}"),
@@ -414,7 +417,7 @@ fn update(w:&mut World){
         refresh_ui(w,e,size);
     });
 }
-struct Canvas<'a>{image:Bitmap,font:&'a BitmapFont,buttons:Vec<(Rect,Action)>}
+struct Canvas<'a>{image:Bitmap,font:&'a UiFont,buttons:Vec<(Rect,Action)>}
 impl Canvas<'_>{
     fn fill(&mut self,r:Rect,color:[u8;4]){
         let w=self.image.width as i32;let h=self.image.height as i32;
@@ -423,9 +426,11 @@ impl Canvas<'_>{
         }}
     }
     fn text(&mut self,x:i32,y:i32,max:i32,s:&str,c:[u8;3]){
+        if max<=0{return;}
         let mut t=s.to_owned();
         if self.font.measure(&t)>max.max(0)as usize{
             while !t.is_empty()&&self.font.measure(&format!("{t}..."))>max.max(0)as usize{t.pop();}
+            if self.font.measure("...")>max as usize{return;}
             t.push_str("...");
         }
         self.font.draw(&mut self.image.rgba,self.image.width as usize,self.image.height as usize,&t,x,y,c);
@@ -457,9 +462,9 @@ fn label_brush(e:&Editor)->String{match e.brush{
     Brush::Select=>"Zaznaczanie".into(),
     Brush::Place(n,c)=>e.palette.iter().find(|(nn,id,_)|*nn==n&&*id==c).map(|(_,_,s)|format!("{}: {s}",race(n))).unwrap_or("Wstaw obiekt".into()),
     Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
-    Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Surface(k)=>format!("Teren {k}, pedzel {}",e.radius),
+    Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Surface(k)=>format!("Teren {k}, pędzel {}",e.radius),
     Brush::Tree=>format!("Drzewo {}",e.tree),Brush::Cliff=>format!("Klif {}",e.cliff),
-    Brush::EraseCliff=>"Usun klif".into(),Brush::Start=>"Ustaw start gracza".into(),
+    Brush::EraseCliff=>"Usuń klif".into(),Brush::Start=>"Ustaw start gracza".into(),
 }}
 #[derive(Clone)]
 struct TreeRow{label:String,level:i32,group:Option<bool>,action:Action,active:bool}
@@ -474,16 +479,16 @@ fn tree_rows(e:&Editor)->Vec<TreeRow>{
             match i{
                 0=>for k in 0..8u8{add(if k==0{"Woda".into()}else{format!("Teren {k}")},Action::Brush(Brush::Surface(k)),e.brush==Brush::Surface(k));},
                 1=>{
-                    add("Usun drzewa".into(),Action::Tree(-(e.tree as i8)),e.brush==Brush::Tree&&e.tree==0);
+                    add("Usuń drzewa".into(),Action::Tree(-(e.tree as i8)),e.brush==Brush::Tree&&e.tree==0);
                     add(format!("Drzewo {}",e.tree),Action::Brush(Brush::Tree),e.brush==Brush::Tree&&e.tree!=0);
                     add("Poprzednie drzewo".into(),Action::Tree(-1),false);
-                    add("Nastepne drzewo".into(),Action::Tree(1),false);
+                    add("Następne drzewo".into(),Action::Tree(1),false);
                 },
                 2=>{
                     add(format!("Klif {}",e.cliff),Action::Brush(Brush::Cliff),e.brush==Brush::Cliff);
                     add("Poprzedni klif".into(),Action::Cliff(-1),false);
-                    add("Nastepny klif".into(),Action::Cliff(1),false);
-                    add("Usun klif".into(),Action::Brush(Brush::EraseCliff),e.brush==Brush::EraseCliff);
+                    add("Następny klif".into(),Action::Cliff(1),false);
+                    add("Usuń klif".into(),Action::Brush(Brush::EraseCliff),e.brush==Brush::EraseCliff);
                 },
                 _=>for &(id,label) in templates::NEUTRAL_CLASSES{
                     add(label.into(),Action::Brush(Brush::Neutral(id)),e.brush==Brush::Neutral(id));
@@ -610,10 +615,10 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
         }
     }
     // White workspace tree, compact unadorned text and bottom tabs.
-    c.fill(Rect{x:0,y:TOP,w:PANEL,h:height-TOP-20},GREY);
-    c.bevel(Rect{x:2,y:TOP+2,w:PANEL-4,h:height-TOP-47},true);
+    c.fill(Rect{x:0,y:TOP,w:PANEL,h:height-TOP-STATUS},GREY);
+    c.bevel(Rect{x:2,y:TOP+2,w:PANEL-4,h:height-TOP-53},true);
     let tree_top=TOP+5;
-    let tree_end=height-72;
+    let tree_end=height-78;
     c.fill(Rect{x:5,y:tree_top,w:PANEL-24,h:tree_end-tree_top},[255,255,255,255]);
     let rows=tree_rows(e);
     let capacity=((tree_end-tree_top)/18).max(1)as usize;
@@ -641,18 +646,18 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
     c.bevel(Rect{x:PANEL-18,y:thumb_y,w:15,h:thumb},false);
     if thumb_y>sy+18{c.hit(Rect{x:PANEL-18,y:sy+18,w:15,h:thumb_y-sy-18},Action::Scroll(-(capacity.min(100)as i8)));}
     if thumb_y+thumb<tree_end-18{c.hit(Rect{x:PANEL-18,y:thumb_y+thumb,w:15,h:tree_end-18-thumb_y-thumb},Action::Scroll(capacity.min(100)as i8));}
-    let opt=height-69;
+    let opt=height-75;
     if e.category==0&&matches!(e.brush,Brush::Neutral(_)){
         c.button(Rect{x:5,y:opt,w:25,h:22},"-",Action::Amount(-500),false);
-        c.text(34,opt+3,145,&format!("Ilosc: {}",e.amount),BLACK);
+        c.text(34,opt+3,145,&format!("Ilość: {}",e.amount),BLACK);
         c.button(Rect{x:PANEL-32,y:opt,w:25,h:22},"+",Action::Amount(500),false);
     }else{
         c.text(8,opt+3,PANEL-16,&format!("{} | R:{}",label_brush(e),e.orientation),BLACK);
     }
-    let tab_y=height-44;
-    for (i,(label,ww)) in [("Teren",46),("Budynki",60),("Jedn.",47),("Przedm.",60)].into_iter().enumerate(){
+    let tab_y=height-50;
+    for (i,(label,ww)) in [("Teren",47),("Budynki",70),("Jednostki",75),("Przedmioty",86)].into_iter().enumerate(){
         let cat=[0u8,2,1,3][i];
-        let x=2+[0,46,106,153][i];
+        let x=2+[0,47,117,192][i];
         c.button(Rect{x,y:tab_y,w:ww,h:23},label,Action::Tab(cat),cat==e.category);
     }
     // Real navigation rails around the map and status at the bottom.
@@ -664,13 +669,13 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
     let th=(rail_h as f32*(rail_h as f32*e.scale/edge).clamp(0.06,1.))as i32;
     c.bevel(Rect{x:PANEL+((rail_w-tw)as f32*(e.center.x/edge).clamp(0.,1.))as i32,y:height-BOTTOM,w:tw,h:SCROLL},false);
     c.bevel(Rect{x:width-SCROLL,y:TOP+((rail_h-th)as f32*(-e.center.y/edge).clamp(0.,1.))as i32,w:SCROLL,h:th},false);
-    c.fill(Rect{x:0,y:height-20,w:width,h:20},GREY);
-    c.bevel(Rect{x:1,y:height-19,w:width-225,h:18},true);
-    c.text(5,height-17,width-236,&format!("{}{} | {} | {}",if e.dirty{"* "}else{""},e.status,label_brush(e),e.stem),BLACK);
-    c.bevel(Rect{x:width-224,y:height-19,w:133,h:18},true);
-    c.text(width-220,height-17,125,&format!("G{} {}",e.owner,e.edit.state.mission.kingdoms.get(e.owner as usize-1).map_or("?",|k|race(k.civilization))),BLACK);
-    c.bevel(Rect{x:width-90,y:height-19,w:88,h:18},true);
-    c.text(width-86,height-17,82,&e.hover_cell.map(|[x,y]|format!("{x}, {y}")).unwrap_or_default(),BLACK);
+    c.fill(Rect{x:0,y:height-STATUS,w:width,h:STATUS},GREY);
+    c.bevel(Rect{x:1,y:height-STATUS+2,w:width-225,h:STATUS-4},true);
+    c.text(5,height-STATUS+5,width-236,&format!("{}{} | {} | {}",if e.dirty{"* "}else{""},e.status,label_brush(e),e.stem),BLACK);
+    c.bevel(Rect{x:width-224,y:height-STATUS+2,w:133,h:STATUS-4},true);
+    c.text(width-220,height-STATUS+5,125,&format!("G{} {}",e.owner,e.edit.state.mission.kingdoms.get(e.owner as usize-1).map_or("?",|k|race(k.civilization))),BLACK);
+    c.bevel(Rect{x:width-90,y:height-STATUS+2,w:88,h:STATUS-4},true);
+    c.text(width-86,height-STATUS+5,82,&e.hover_cell.map(|[x,y]|format!("{x}, {y}")).unwrap_or_default(),BLACK);
     e.mini=Rect{x:0,y:0,w:0,h:0};
     if e.show_minimap{
         let r=Rect{x:width-205,y:TOP+5,w:184,h:204};
@@ -689,7 +694,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
         c.buttons.clear();
         c.bevel(Rect{x:dx,y:dy,w:dw,h:dh},false);
         c.fill(Rect{x:dx+2,y:dy+2,w:dw-4,h:22},[0,0,128,255]);
-        c.text(dx+7,dy+5,dw-35,match e.page{Page::New=>"Nowa mapa",Page::Players=>"Wlasciwosci krolestw",_=>"Wlasciwosci obiektu"},[255,255,255]);
+        c.text(dx+7,dy+5,dw-35,match e.page{Page::New=>"Nowa mapa",Page::Players=>"Właściwości krolestw",_=>"Właściwości obiektu"},[255,255,255]);
         c.button(Rect{x:dx+dw-23,y:dy+4,w:18,h:18},"x",Action::CloseDialog,false);
         let y=dy+35;
         match e.page{
@@ -700,7 +705,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
                 c.button(Rect{x:dx+dw-42,y:y-3,w:26,h:24},"+",Action::Size(1),false);
                 c.text(dx+15,y+35,140,"Zestaw terenu:",BLACK);
                 c.button(Rect{x:dx+160,y:y+30,w:dw-176,h:26},&format!("{}   v",e.biomes[e.biome_index]),Action::Biome,false);
-                c.button(Rect{x:dx+15,y:y+76,w:dw-30,h:26},"Wyczysc obiekty obecnej mapy",Action::Blank,false);
+                c.button(Rect{x:dx+15,y:y+76,w:dw-30,h:26},"Wyczyść obiekty obecnej mapy",Action::Blank,false);
                 c.button(Rect{x:dx+dw-204,y:dy+dh-38,w:88,h:26},"OK",Action::Create,false);
                 c.button(Rect{x:dx+dw-108,y:dy+dh-38,w:92,h:26},"Anuluj",Action::CloseDialog,false);
             }
@@ -709,9 +714,9 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
                 if let Some(k)=e.edit.state.mission.kingdoms.get(e.owner as usize-1){
                     let values=[(format!("Aktywny: {}",if k.active{"tak"}else{"nie"}),Action::Active),
                         (format!("Nacja: {}",race(k.civilization)),Action::Nation),(format!("Kolor: {}",k.color),Action::Color),
-                        (format!("Druzyna: {}",k.team),Action::Team),(format!("Komputer: {}",if k.computer{"tak"}else{"nie"}),Action::Computer)];
+                        (format!("Drużyna: {}",k.team),Action::Team),(format!("Komputer: {}",if k.computer{"tak"}else{"nie"}),Action::Computer)];
                     for (i,(s,a)) in values.iter().enumerate(){c.button(Rect{x:dx+15,y:y+36+i as i32*28,w:dw-30,h:25},s,*a,false);}
-                    for (i,n) in ["Zloto","Kamien","Zywnosc","Drewno"].iter().enumerate(){
+                    for (i,n) in ["Złoto","Kamień","Żywność","Drewno"].iter().enumerate(){
                         let yy=y+182+i as i32*25;
                         c.text(dx+20,yy+3,230,&format!("{n}: {}",k.resources[i]),BLACK);
                         c.button(Rect{x:dx+dw-82,y:yy,w:29,h:23},"-",Action::Resource(i,-500),false);
@@ -726,7 +731,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
                 if let Some((o,s))=selected{
                     c.text(dx+15,y+32,dw-30,&format!("Klasa: {}  |  Nacja ID: {}",o.class,o.civilization),BLACK);
                     c.text(dx+15,y+55,dw-30,&format!("Sekcja grafiki: {}",s.library.image_for(o).unwrap_or_default()),BLACK);
-                    c.text(dx+15,y+80,dw-30,"Wlasciwosci tylko do odczytu w tym wydaniu.",BLACK);
+                    c.text(dx+15,y+80,dw-30,"Właściwości tylko do odczytu w tym wydaniu.",BLACK);
                 }
                 c.button(Rect{x:dx+dw-108,y:dy+dh-38,w:92,h:26},"OK",Action::CloseDialog,false);
             }
@@ -734,10 +739,10 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
     }
     if let Some(i)=e.popup.filter(|_|!matches!(e.page,Page::New|Page::Players|Page::Properties)){
         let items:Vec<(&str,Action)>=match i{
-            0=>vec![("Nowa...                 Ctrl+N",Action::New),("Otworz...              Ctrl+O",Action::Open),("Zapisz                  Ctrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
-            1=>vec![("Cofnij                   Ctrl+Z",Action::Undo),("Ponow                  Ctrl+Y",Action::Redo),("Zaznaczanie          Esc",Action::Select),("Usun                    Del",Action::Delete),("Kopiuj                  Ctrl+D",Action::Copy),("Wlasciwosci obiektu",Action::Properties),("Obrot                    R",Action::Rotate)],
-            2=>vec![("Minimapa",Action::Mini),("Cala mapa             Home",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Wlasciwosci graczy...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
+            0=>vec![("Nowa...                 Ctrl+N",Action::New),("Otwórz...              Ctrl+O",Action::Open),("Zapisz                  Ctrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
+            1=>vec![("Cofnij                   Ctrl+Z",Action::Undo),("Ponów                  Ctrl+Y",Action::Redo),("Zaznaczanie          Esc",Action::Select),("Usuń                    Del",Action::Delete),("Kopiuj                  Ctrl+D",Action::Copy),("Właściwości obiektu",Action::Properties),("Obrot                    R",Action::Rotate)],
+            2=>vec![("Minimapa",Action::Mini),("Cała mapa             Home",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+            3=>vec![("Właściwości graczy...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
         };
         let x=origins[i as usize];let y=20;let ww=228;
