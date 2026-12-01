@@ -60,6 +60,23 @@ pub fn tree(g:&mut MapGrid,cell:[u16;2],image:u8)->EditResult<Vec<usize>>{
     if old==new{return Ok(vec![]);}
     g.cells[i]=new;Ok(vec![i])
 }
+pub fn cliff(g:&mut MapGrid,cell:[u16;2],frame:Option<u8>)->EditResult<Vec<usize>>{
+    let (x,y)=(cell[0]as usize,cell[1]as usize);
+    if x>=g.side||y>=g.side{return Err("Pole poza mapa");}
+    let i=y*g.side+x;
+    let old=*g.cells.get(i).ok_or("Nieprawidlowy teren")?;
+    let a=(old>>7)&7;
+    let new=if let Some(v)=frame{
+        if v>=84||a==0||old&0xf800!=0{return Err("Klif wymaga wolnego ladu");}
+        if old&0x400==0 && corners(old)?.iter().any(|&v|v as u16!=a){return Err("Klif wymaga jednolitego ladu");}
+        0x400|(a<<7)|(((v/14)as u16)<<4)|(v%14)as u16
+    }else{
+        if old&0x400==0{return Ok(vec![]);}
+        (old&0xf800)|(a<<7)|(a<<4)|15
+    };
+    if old==new{return Ok(vec![]);}
+    g.cells[i]=new;Ok(vec![i])
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -74,7 +91,7 @@ mod tests{
             if y+1<8{let n=corners(g.cells[(y+1)*8+x]).unwrap();assert_eq!([v[3],v[2]],[n[0],n[1]]);}
         }}
         let before=g.cells.clone();
-        assert!(surface(&mut g,[3,3],2,0).is_err());
+        assert!(surface(&mut g,[4,3],2,0).is_err());
         assert_eq!(g.cells,before);
         assert!(tree(&mut g,[3,3],5).is_err());
         assert_eq!(tree(&mut g,[0,0],5).unwrap(),vec![0]);
