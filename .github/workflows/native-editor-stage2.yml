@@ -1,7 +1,7 @@
 name: Native editor validation
 on:
   push:
-    branches: [dev/core-editor-wmp-stage1]
+    branches: [dev/native-editor-dev02-templates]
   pull_request:
     branches: [dev/core-editor-integration]
   workflow_dispatch:
@@ -68,7 +68,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_catalog:: | Tee-Object -FilePath editor-catalog-test.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in @('editor_catalog_preserves_engine_ids','editor_records_roundtrip_and_reject_invalid_placement','editor_hpfs_indirect_growth','editor_draft_transaction_roundtrip','editor_save_new_does_not_replace_existing','editor_session_move_undo_redo','editor_scene_record_identity')) {
+          foreach ($name in @('editor_catalog_preserves_engine_ids','editor_records_roundtrip_and_reject_invalid_placement','editor_hpfs_indirect_growth','editor_draft_transaction_roundtrip','editor_save_new_does_not_replace_existing','editor_session_move_undo_redo','editor_scene_record_identity','editor_constructor_record_fields','editor_workspace_history_bound','editor_workspace_plain_record_guard','editor_terrain_brush_seam_and_atomic_failure','editor_terrain_roundtrip_native_shapes','editor_newmap_native_reader')) {
             if (!(Select-String -Path editor-catalog-test.log -Pattern "test .*$name .*ok" -Quiet)) { throw "Editor test not executed: $name" }
           }
       - name: Build native editor executable
@@ -79,7 +79,7 @@ jobs:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
           CARGO_PROFILE_RELEASE_STRIP: 'symbols'
         run: cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
-      - name: Package separate DEV01 test build
+      - name: Package combined DEV02 test build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -88,12 +88,12 @@ jobs:
           $test = Start-Process -FilePath (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -PassThru -Wait
           if ($test.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) { throw "Asset check failed: $($test.ExitCode)" }
           Remove-Item player/runtime-art-v1.ok
-          Copy-Item editor/nativewmp/START_EDYTOR_DEV01.cmd player/
-          Copy-Item editor/nativewmp/DEV01.txt player/CZYTAJ_EDYTOR.txt
-          Compress-Archive -Path player/* -DestinationPath OpenTzar_Editor_DEV01_Windows_x64.zip -CompressionLevel Optimal
+          Copy-Item editor/nativewmp/START_EDYTOR.cmd player/
+          Copy-Item editor/nativewmp/CHECKLISTA_DEV02.txt player/CHECKLISTA_EDYTOR.txt
+          Compress-Archive -Path player/* -DestinationPath OpenTzar_Editor_DEV02_ZBIORCZY_Windows_x64.zip -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar_Editor_DEV01_Windows_x64
-          path: OpenTzar_Editor_DEV01_Windows_x64.zip
+          name: OpenTzar_Editor_DEV02_ZBIORCZY_Windows_x64
+          path: OpenTzar_Editor_DEV02_ZBIORCZY_Windows_x64.zip
           if-no-files-found: error
           retention-days: 7
