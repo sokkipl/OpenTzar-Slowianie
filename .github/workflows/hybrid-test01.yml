@@ -1,4 +1,4 @@
-name: HYBRID-TEST01 isolated Windows experiment
+name: HYBRID-TEST02 isolated Windows experiment
 on:
   push:
     branches: ['experimental/hybrid-movement']
@@ -43,7 +43,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             build19/src/target
-          key: hybrid-test01-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock','experiments/hybrid/**') }}
+          key: hybrid-test02-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock','experiments/hybrid/**') }}
           restore-keys: |
             test20-1-msvc-1.99-${{ hashFiles('build19/src/Cargo.lock') }}-
       - name: Compile experimental game
@@ -57,11 +57,11 @@ jobs:
           $test = Start-Process -FilePath (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -PassThru -Wait
           if ($test.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) { throw "Asset check failed: $($test.ExitCode)" }
           Remove-Item player/runtime-art-v1.ok
-          Copy-Item experiments/hybrid/README.md player/HYBRID-TEST01.md
-          Compress-Archive -Path player/* -DestinationPath HYBRID-TEST01-Windows-x64.zip -CompressionLevel Optimal
+          Copy-Item experiments/hybrid/README.md player/HYBRID-TEST02.md
+          Compress-Archive -Path player/* -DestinationPath HYBRID-TEST02-Windows-x64.zip -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
         with:
-          name: HYBRID-TEST01-Windows-x64
-          path: HYBRID-TEST01-Windows-x64.zip
+          name: HYBRID-TEST02-Windows-x64
+          path: HYBRID-TEST02-Windows-x64.zip
           if-no-files-found: error
           compression-level: 0
