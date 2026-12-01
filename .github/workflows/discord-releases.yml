@@ -1,5 +1,8 @@
 name: OpenTzar - Discord releases
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/discord-releases.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -32,7 +35,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
       DISCORD_NOTIFY_ROLE_ID: ${{ vars.DISCORD_NOTIFY_ROLE_ID }}
-      MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'test') && 'test' || 'scan' }}
+      MODE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'test')) && 'test' || 'scan' }}
     steps:
       - name: Send test or notify about newly published downloadable packages
         shell: bash
@@ -52,13 +55,19 @@ jobs:
                   with urllib.request.urlopen(req, timeout=20) as res:
                       if res.status not in (200, 204):
                           raise RuntimeError('Discord rejected the message')
+                      return json.load(res) if res.status == 200 else {}
               except urllib.error.HTTPError as e:
                   sys.exit(f'Discord HTTP {e.code}; check webhook or permissions.')
               except Exception:
                   sys.exit('Discord connection failed; check webhook or retry.')
           if os.environ['MODE'] == 'test':
-              send({'content':'⚔️ **OpenTzar — test integracji GitHub × Discord**\n✅ Połączenie działa! To tylko test, nie nowe wydanie gry.','allowed_mentions':{'parse':[]}})
-              print('Test message accepted by Discord.')
+              role = os.environ.get('DISCORD_NOTIFY_ROLE_ID','').strip()
+              if not re.fullmatch(r'[0-9]{17,22}', role):
+                  sys.exit('DISCORD_NOTIFY_ROLE_ID is missing or invalid.')
+              result = send({'content':'<@&'+role+'>\n🔔 **OpenTzar — test powiadomień o aktualizacjach**\nTo tylko jednorazowy test oznaczenia roli, nie nowe wydanie gry. Dziękujemy za cierpliwość!', 'allowed_mentions':{'parse':[],'roles':[role]}})
+              if role not in result.get('mention_roles', []):
+                  sys.exit('Discord accepted the test, but did not confirm the role mention.')
+              print('Discord confirmed role mention: '+role)
               sys.exit(0)
           def api(path, method='GET', data=None, missing_ok=False):
               req = urllib.request.Request('https://api.github.com/repos/' + repo + ('/' + path if path else ''),
