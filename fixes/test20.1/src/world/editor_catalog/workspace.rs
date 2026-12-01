@@ -48,6 +48,11 @@ fn safe_remove(r:&records::Record)->bool{
     let p=&r.payload;
     // Unknown reference-bearing tails must never be silently discarded or
     // left dangling. Constructor-backed common records and geometry only.
+    let resource=matches!(c,class::RES_GOLD|class::RES_STONE|class::FISHPATCH);
+    if resource {
+        return p[4..8]==[0;4] && p[28..56].iter().all(|&b|b==0) &&
+            (if c==class::FISHPATCH{p.len()==60}else{p.len()==64});
+    }
     if p.len()!=56 && !(p.len()==64 &&
         matches!(c,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD|class::BRIDGE)){return false;}
     p[4..8]==[0;4] && p[28..56].iter().all(|&b|b==0) &&
@@ -68,6 +73,7 @@ pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Re
 pub enum Edit {
     Move{ id:u16, cell:[u16;2] },
     Place{ owner:u8, class_id:usize, cell:[u16;2], orientation:u8 },
+    Neutral{class_id:usize,cell:[u16;2],amount:u32},
     Delete{ id:u16 },
     Duplicate{ id:u16, cell:[u16;2] },
     Paint{ cell:[u16;2], kind:u8, radius:u8 },
@@ -171,6 +177,13 @@ impl Workspace{
                 selected=Some(o.id);
                 let i=expected.objects.len();
                 expected.objects.push(o);
+                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
+                recs.push(r);objects_changed=true;
+            }
+            Edit::Neutral{class_id,cell,amount}=>{
+                let (o,r)=templates::create_neutral(lib,&s.mission,class_id,cell,amount)?;
+                selected=Some(o.id);
+                let i=expected.objects.len();expected.objects.push(o);
                 if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
                 recs.push(r);objects_changed=true;
             }
