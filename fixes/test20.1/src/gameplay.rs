@@ -5009,6 +5009,18 @@ pub(crate) fn editor_can_move(
     let Some(source) = m.objects.get(index) else { return false; };
     let mut candidate = source.clone();
     position(&mut candidate, cell);
+    if candidate.class==class::FISHPATCH{
+        let [x,y]=cell.map(|v|v as usize);
+        if x+2>g.side||y+2>g.side{return false;}
+        let blocked=occupied(g,m,lib,Some(index),true);
+        return (y..y+2).all(|yy|(x..x+2).all(|xx|{
+            let at=yy*g.side+xx;
+            let v=g.cells[at];
+            v&0xfff0==0 && !blocked[at] &&
+                !m.objects.iter().enumerate().any(|(i,o)|i!=index&&o.class==class::FISHPATCH&&
+                    xx>=o.x as usize&&xx<o.x as usize+2&&yy>=o.y as usize&&yy<o.y as usize+2)
+        }));
+    }
     placement(g, m, lib, &candidate, Some(index), candidate.building())
 }
 
