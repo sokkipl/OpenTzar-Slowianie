@@ -125,8 +125,8 @@ pub(crate) fn run(locations: &Locations, path: &Path) -> Result<()> {
 }
 
 fn setup(w:&mut World) {
-    w.resource_scope(|w,e:Mut<Editor>| {
-        let mut e=e;
+    w.resource_scope(|w,mut e:Mut<Editor>| {
+        let e=&mut *e;
         let camera=w.spawn((Camera2d,bevy::core_pipeline::tonemapping::Tonemapping::None,
             Msaa::Off,CompositingSpace::Srgb,RenderLayers::layer(1),
             Transform::from_xyz(e.center.x,e.center.y,0.))).id();
@@ -227,13 +227,14 @@ fn update(w:&mut World){
     };
     let scroll=w.resource::<AccumulatedMouseScroll>().delta.y;
     let dt=w.resource::<Time>().delta_secs().min(0.1);
-    w.resource_scope(|w,e:Mut<Editor>|{
-        let mut e=e;
-        if save{action(w,&mut e,Action::Save);}
-        else if undo{action(w,&mut e,Action::Undo);}
-        else if redo{action(w,&mut e,Action::Redo);}
-        else if fit{action(w,&mut e,Action::Fit);}
-        e.center+=pan*450.*dt*e.scale;
+    w.resource_scope(|w,mut e:Mut<Editor>|{
+        let e=&mut *e;
+        if save{action(w,e,Action::Save);}
+        else if undo{action(w,e,Action::Undo);}
+        else if redo{action(w,e,Action::Redo);}
+        else if fit{action(w,e,Action::Fit);}
+        let speed=450.*dt*e.scale;
+        e.center+=pan*speed;
         if scroll!=0.{e.scale=(e.scale*1.15f32.powf(-scroll.clamp(-4.,4.))).clamp(0.5,64.);}
         let edge=e.grid.side as f32*32.;
         e.center=e.center.clamp(Vec2::new(0.,-edge),Vec2::new(edge,0.));
@@ -243,7 +244,7 @@ fn update(w:&mut World){
                 if left && p.y<29.{
                     let a=match bx as i32{8..=116=>Some(Action::Save),126..=242=>Some(Action::Undo),
                         252..=368=>Some(Action::Redo),378..=510=>Some(Action::Fit),_=>None};
-                    if let Some(a)=a{action(w,&mut e,a);}
+                    if let Some(a)=a{action(w,e,a);}
                 }
             }else{
                 let point=e.center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*e.scale;
@@ -256,7 +257,7 @@ fn update(w:&mut World){
                     if let Some(id)=e.selected{
                         let x=(point.x/32.).floor();let y=(-point.y/32.).floor();
                         if x>=0.&&y>=0.&&x<e.grid.side as f32&&y<e.grid.side as f32{
-                            let mut result=Err("Brak sceny");
+                            let mut result:std::result::Result<(),&'static str>=Err("Brak sceny");
                             if let Some(s)=e.opened.as_ref(){
                                 let script=&s.mission.script;
                                 let safe=!s.mission.campaign && script.events.is_empty() &&
@@ -268,7 +269,7 @@ fn update(w:&mut World){
                             }
                             match result{
                                 Ok(())=>{
-                                    match rebuild(w,&mut e){
+                                    match rebuild(w,e){
                                         Ok(())=>{e.dirty=true;e.status="Przeniesiono obiekt".into();}
                                         Err(err)=>{e.edit.undo();e.status=format!("Blad obrazu: {err}");}
                                     }
@@ -285,7 +286,7 @@ fn update(w:&mut World){
         if let Some(mut p)=w.get_mut::<Projection>(cam){
             if let Projection::Orthographic(p)=&mut *p{p.scale=e.scale;}
         }
-        refresh_ui(w,&mut e,size);
+        refresh_ui(w,e,size);
     });
 }
 
