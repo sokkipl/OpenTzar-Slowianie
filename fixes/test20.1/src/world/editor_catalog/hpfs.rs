@@ -201,6 +201,39 @@ pub fn rewrite(raw: &[u8], replacements: &BTreeMap<Vec<u8>, Vec<u8>>) -> EditRes
     }
     Ok(out)
 }
+/// Construct a new native MAPS directory without copying any original
+/// installation or user archive. OpenTzar's own reader verifies the result.
+pub fn create_maps(files:&BTreeMap<String,Vec<u8>>)->EditResult<Vec<u8>>{
+    if files.is_empty(){return Err("empty MAPS directory");}
+    fn entry(raw:&mut Vec<u8>,dir:&mut Vec<u8>,name:&str,kind:u16,bytes:&[u8])->EditResult<()>{
+        if name.is_empty() || name.len()>255 || !name.is_ascii() ||
+            name=="." || name==".." || name.bytes().any(|b|b<32||b==b'/'||b==92||b==b':'){
+            return Err("invalid new member name");
+        }
+        let inode=append_page(raw,b"")?;
+        let p=build_inode(raw,bytes)?;
+        let at=inode as usize*PAGE;
+        raw[at..at+PAGE].copy_from_slice(&p);
+        dir.extend(inode.to_le_bytes());dir.extend(kind.to_le_bytes());
+        dir.extend((name.len()as u16).to_le_bytes());dir.extend(name.as_bytes());Ok(())
+    }
+    let mut raw=vec![0;2*PAGE];
+    raw[..4].copy_from_slice(b"HPFS");put32(&mut raw,4,PAGE as u32);
+    let mut maps=Vec::new();
+    for (name,data) in files{entry(&mut raw,&mut maps,name,0,data)?;}
+    let mut root=Vec::new();
+    entry(&mut raw,&mut root,"MAPS",1,&maps)?;
+    let root_inode=build_inode(&mut raw,&root)?;
+    raw[PAGE..2*PAGE].copy_from_slice(&root_inode);
+    let count=(raw.len()/PAGE)as u32;put32(&mut raw,8,count);
+    let check=read(&raw)?;
+    if check.files.len()!=files.len(){return Err("new member count mismatch");}
+    for (name,data) in files{
+        let key=format!("maps/{}",name.to_ascii_lowercase()).into_bytes();
+        if check.files.get(&key).map(|m|&m.data)!=Some(data){return Err("new member mismatch");}
+    }
+    Ok(raw)
+}
 #[cfg(test)]
 pub(crate) fn fixture(files: &[(&[u8], &[u8])]) -> Vec<u8> {
     let mut raw = vec![0; 2*PAGE];
