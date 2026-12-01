@@ -151,6 +151,21 @@ pub fn create_neutral(lib:&ObjectLibrary,mission:&MissionWorld,class_id:usize,
 mod tests {
     use super::*;
     #[test]
+    fn editor_classic_worker_nation_identity(){
+        for nation in [1u8,2,3,4]{
+            let mut p=vec![0;56];
+            for (at,value) in [(0,56u16),(2,class::PEON as u16),(8,7),(10,9),(14,3),(18,100),(20,100)]{
+                p[at..at+2].copy_from_slice(&value.to_le_bytes());
+            }
+            p[12]=2;p[13]=nation;
+            let o=MapObject{class:class::PEON,id:3,x:7,y:9,owner:2,civilization:nation,health:100,max_health:100,data:p,..Default::default()};
+            let r=from_runtime(&o).unwrap();
+            assert_eq!(r.class().unwrap(),class::PEON);
+            assert_eq!(r.payload[12],2);
+            assert_eq!(r.payload[13],nation);
+        }
+    }
+    #[test]
     fn editor_constructor_record_fields() {
         let mut p=vec![0;56];
         for (i,v) in [(0,56u16),(2,class::TRIBAL as u16),(8,7),(10,9),(14,3),
