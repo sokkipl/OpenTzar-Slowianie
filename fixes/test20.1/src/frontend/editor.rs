@@ -527,6 +527,8 @@ fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool){
     }
 }
 fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
+    let dims=[size.x.round()as i32,size.y.round()as i32];
+    if !e.ui_dirty&&e.last_size==dims{return;}
     let selected=e.opened.as_ref().and_then(|s|s.mission.objects.iter().find(|o|Some(o.id)==e.selected).map(|o|(o,s)));
     let mark=e.marker.unwrap();
     let mut info="Brak zaznaczenia".to_owned();
@@ -539,8 +541,35 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
         if let Some(mut t)=w.get_mut::<Transform>(mark){t.translation.x=o.x as f32*32.+sz.x/2.;t.translation.y=-(o.y as f32*32.+sz.y/2.);}
         if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Visible;}
     }else if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Hidden;}
-    let dims=[size.x.round()as i32,size.y.round()as i32];
-    if !e.ui_dirty&&e.last_size==dims{return;}
+    // Classic red/green cursor footprint. It never writes a record.
+    if e.brush!=Brush::Select{
+        let preview=if let (Some(cell),Some(s))=(e.hover_cell,e.opened.as_ref()){
+            match e.brush{
+                Brush::Place(nation,class_id)=>{
+                    let (sz,valid)=e.edit.placement_preview(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation},&s.library);
+                    Some((cell,sz,valid))
+                }
+                Brush::Neutral(class_id)=>{
+                    let (sz,valid)=e.edit.placement_preview(Edit::Neutral{class_id,cell,amount:e.amount},&s.library);
+                    Some((cell,sz,valid))
+                }
+                Brush::Surface(_)=>Some(([cell[0].saturating_sub(e.radius as u16),cell[1].saturating_sub(e.radius as u16)],[(e.radius as usize)*2+1;2],true)),
+                Brush::Tree|Brush::Cliff|Brush::EraseCliff|Brush::Start=>Some((cell,[1,1],true)),
+                _=>None,
+            }
+        }else{None};
+        if let Some((cell,[fw,fh],valid))=preview{
+            let sz=Vec2::new(fw as f32*32.,fh as f32*32.);
+            if let Some(mut sprite)=w.get_mut::<Sprite>(mark){
+                sprite.custom_size=Some(sz);sprite.color=if valid{Color::srgba(0.1,0.9,0.2,0.35)}else{Color::srgba(0.9,0.1,0.1,0.45)};
+            }
+            if let Some(mut t)=w.get_mut::<Transform>(mark){
+                t.translation.x=cell[0]as f32*32.+sz.x/2.;t.translation.y=-(cell[1]as f32*32.+sz.y/2.);
+            }
+            if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Visible;}
+        }else if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Hidden;}
+    }else if let Some(mut sprite)=w.get_mut::<Sprite>(mark){sprite.color=Color::srgba(0.2,0.9,0.3,0.25);}
+
     let [width,height]=dims;
     if width<640||height<480||width>8192||height>8192{return;}
     let mut c=Canvas{image:Bitmap{width:width as u32,height:height as u32,rgba:vec![0;width as usize*height as usize*4]},font:&e.font,buttons:vec![]};
@@ -637,7 +666,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
     c.bevel(Rect{x:width-SCROLL,y:TOP+((rail_h-th)as f32*(-e.center.y/edge).clamp(0.,1.))as i32,w:SCROLL,h:th},false);
     c.fill(Rect{x:0,y:height-20,w:width,h:20},GREY);
     c.bevel(Rect{x:1,y:height-19,w:width-225,h:18},true);
-    c.text(5,height-17,width-236,&format!("{}{} | {} | {}",if e.dirty{"* "}else{""},e.stem,label_brush(e),e.status),BLACK);
+    c.text(5,height-17,width-236,&format!("{}{} | {} | {}",if e.dirty{"* "}else{""},e.status,label_brush(e),e.stem),BLACK);
     c.bevel(Rect{x:width-224,y:height-19,w:133,h:18},true);
     c.text(width-220,height-17,125,&format!("G{} {}",e.owner,e.edit.state.mission.kingdoms.get(e.owner as usize-1).map_or("?",|k|race(k.civilization))),BLACK);
     c.bevel(Rect{x:width-90,y:height-19,w:88,h:18},true);
