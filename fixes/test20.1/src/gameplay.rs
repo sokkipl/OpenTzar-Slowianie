@@ -4999,6 +4999,19 @@ pub fn refused_cells(
         })
         .collect()
 }
+/// Editor-only placement query on an unstarted mission. Ignore the object
+/// being dragged, use its true footprint and the same terrain checks as
+/// gameplay. Does not mutate gameplay state or start the simulation.
+pub(crate) fn editor_can_move(
+    g: &MapGrid, m: &MissionWorld, lib: &ObjectLibrary, index: usize, cell: [u16; 2],
+) -> bool {
+    if m.simulation.is_some() { return false; }
+    let Some(source) = m.objects.get(index) else { return false; };
+    let mut candidate = source.clone();
+    position(&mut candidate, cell);
+    placement(g, m, lib, &candidate, Some(index), candidate.building())
+}
+
 pub fn can_place(g: &MapGrid, m: &MissionWorld, lib: &ObjectLibrary, o: &MapObject) -> bool {
     match m.simulation.as_ref() {
         Some(s) => site_test(s, m, g, lib, o) && (o.owner != m.player() || explored(s, lib, o)),

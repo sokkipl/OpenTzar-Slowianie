@@ -1,0 +1,22 @@
+name: Native WMP stage 1 tests
+on:
+  push:
+    branches: [dev/core-editor-wmp-stage1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-wmp:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Test development module
+        working-directory: editor/nativewmp
+        run: go test -v ./...
