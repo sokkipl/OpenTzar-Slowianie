@@ -145,6 +145,24 @@ impl Workspace{
         let bytes=hpfs::rewrite(&self.original,&replacements)?;
         decode(bytes)
     }
+    /// Cursor preview uses the same constructor and placement test as the
+    /// eventual transaction, without writing or decoding another archive.
+    pub fn placement_preview(&self,op:Edit,lib:&ObjectLibrary)->([usize;2],bool){
+        let s=&self.state;
+        let object=match op{
+            Edit::Place{owner,nation,class_id,cell,orientation}=>templates::create_oriented_for_nation(
+                lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed),
+            Edit::Neutral{class_id,cell,amount}=>templates::create_neutral(lib,&s.mission,class_id,cell,amount),
+            _=>return ([1,1],false),
+        };
+        let Ok((o,_))=object else{return ([1,1],false);};
+        let cell=[o.x,o.y];
+        let size=if o.class==class::FISHPATCH{[2,2]}
+            else if class::is_unit(o.class){world::unit_cells(o.class)}else{lib.cell_footprint(&o)};
+        let mut mission=s.mission.clone();
+        let i=mission.objects.len();mission.objects.push(o);
+        (size,crate::gameplay::editor_can_move(&s.grid,&mission,lib,i,cell))
+    }
     pub fn propose(&self,op:Edit,lib:&ObjectLibrary)->crate::Result<Proposal>{
         let s=&self.state;
         let a=hpfs::read(&s.bytes)?;
