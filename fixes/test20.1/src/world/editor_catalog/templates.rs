@@ -7,14 +7,31 @@ use std::collections::BTreeSet;
 
 type EditResult<T> = Result<T, &'static str>;
 
-/// Explicitly limit DEV02 to the common record layout. Special geometry,
-/// ships, items and spell/campaign state are not guessed.
-fn supported_layout(c: usize) -> bool {
-    matches!(c, class::PEON | class::CASTLE | class::BARRACK | class::LUMBER |
-        class::HOUSE | class::FARM | class::STORAGE | class::MARKET |
-        class::TRIBAL | class::SLINGER | class::SHIELDMAN | class::RIDER |
-        class::LANCER | class::RETAINER | class::HEAVYHORSE | class::JAVELIN |
-        class::WATCHER)
+/// Registered units and buildings with a constructor-backed common payload.
+/// Special geometry uses the same tail sizes as gameplay creation.
+pub fn supported_layout(c: usize) -> bool {
+    c < world::CLASSES.len() && (class::is_unit(c) ||
+        (class::TOWER_STONE..=class::EVILCASTLE).contains(&c) ||
+        c == class::DUMMY)
+}
+/// The editor exposes the engine's active class table and attribute rows.
+/// The current engine has four registered nations; Slavic replacement classes
+/// must not leak into the other nations through the shared attribute table.
+pub fn nation_class_allowed(nation: u8, c: usize) -> bool {
+    if !selectable_nations().contains(&nation) || !supported_layout(c) { return false; }
+    if (class::HEN..=class::WATCHER).contains(&c) { return nation == world::SLAVS; }
+    if nation == world::SLAVS && [3,4,5,6,7,8,11,14,35].contains(&c) { return false; }
+    true
+}
+fn has_geometry(c:usize)->bool {
+    matches!(c,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD|class::BRIDGE)
+}
+fn prepare_geometry(o:&mut MapObject,orientation:u8) {
+    if has_geometry(o.class) {
+        o.data.resize(64,0);
+        if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {o.data[56]=orientation&3;}
+        if o.class==class::BRIDGE {o.data[56]=orientation&1;}
+    }
 }
 fn code(c: usize) -> EditResult<u32> {
     let (group,base) = match c {
@@ -29,7 +46,7 @@ fn code(c: usize) -> EditResult<u32> {
     Ok((group << 16) | (c-base) as u32)
 }
 fn from_runtime(o: &MapObject) -> EditResult<Record> {
-    if !supported_layout(o.class) || o.data.len()!=56 || o.flags!=0 ||
+    if !supported_layout(o.class) || o.data.len()!=if has_geometry(o.class) {64} else {56} || o.flags!=0 ||
         o.health==0 || o.health!=o.max_health || o.id==0 ||
         o.id>=0xfc17 || !(1..=8).contains(&o.owner) ||
         !o.name.is_empty() || !o.custom_image.is_empty() ||
@@ -58,10 +75,11 @@ pub fn candidate_palette(lib:&ObjectLibrary,nation:u8,
     allowed:impl Fn(u8,usize)->bool) -> Vec<(usize,String)> {
     if !selectable_nations().contains(&nation) { return Vec::new(); }
     class_catalog().into_iter()
-        .filter(|e| supported_layout(e.id) && allowed(nation,e.id) &&
+        .filter(|e| nation_class_allowed(nation,e.id) && allowed(nation,e.id) &&
             matches!(e.kind,ClassKind::Unit|ClassKind::Building))
         .filter_map(|e| {
-            let o=super::preview_object(lib,e.id,nation, &allowed).ok()?;
+            let mut o=super::preview_object(lib,e.id,nation, &allowed).ok()?;
+            prepare_geometry(&mut o,0);
             if !lib.attributes.lists(&o) || from_runtime(&o).is_err() ||
                 lib.final_image(&o).is_none() { return None; }
             Some((e.id,lib.class_label(&o)))
@@ -71,24 +89,30 @@ pub fn candidate_palette(lib:&ObjectLibrary,nation:u8,
 /// Placement/terrain and native record validation are caller duties.
 pub fn create_candidate(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
     class_id:usize,cell:[u16;2],allowed:impl Fn(u8,usize)->bool) -> EditResult<(MapObject,Record)> {
+    create_oriented(lib,mission,owner,class_id,cell,0,allowed)
+}
+pub fn create_oriented(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
+    class_id:usize,cell:[u16;2],orientation:u8,allowed:impl Fn(u8,usize)->bool) -> EditResult<(MapObject,Record)> {
     if mission.simulation.is_some() || !(1..=8).contains(&owner) ||
         !supported_layout(class_id) { return Err("unsupported placement"); }
     let kingdom=mission.kingdoms.get(owner as usize-1).ok_or("missing kingdom")?;
     let nation=kingdom.civilization;
     if !kingdom.active || !selectable_nations().contains(&nation) ||
-        !allowed(nation,class_id) || !lib.objects.contains_key(world::CLASSES[class_id]){
+        !nation_class_allowed(nation,class_id) || !allowed(nation,class_id) || !lib.objects.contains_key(world::CLASSES[class_id]){
         return Err("class or nation unavailable");
     }
     let mut ids:BTreeSet<_>=mission.objects.iter().map(|o|o.id).collect();
     let first=ids.iter().copied().filter(|&id|id<0xfc17).max().unwrap_or(0).saturating_add(1);
-    let o=world::starting::new_object(&mut ids,first,class_id,owner,nation,cell,lib)
+    let mut o=world::starting::new_object(&mut ids,first,class_id,owner,nation,cell,lib)
         .map_err(|_|"game constructor rejected placement")?;
     // The catalog can return default statistics for an absent class.
     // Refuse to turn those defaults into a native map template.
     if !lib.attributes.lists(&o) || lib.final_image(&o).is_none(){
         return Err("missing class attributes or image definition");
     }
+    prepare_geometry(&mut o,orientation);
     let r=from_runtime(&o)?;
+    if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
     Ok((o,r))
 }
 #[cfg(test)]
