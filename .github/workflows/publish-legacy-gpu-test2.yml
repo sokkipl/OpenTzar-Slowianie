@@ -1,0 +1,53 @@
+name: Publish isolated Legacy GPU TEST2
+on:
+  push:
+    branches: [release/legacy-gpu-test2]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: legacy-gpu-test2-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified TEST2 build and public TEST1 package
+        run: |
+          set -euo pipefail
+          gh run download 46596911649 --name OpenTzar-legacy-GPU-TEST2-x64 --dir engine
+          gh release download legacy-gpu-test1 -p OpenTzar_Legacy_GPU_TEST1_x64.zip -O base.zip
+          gh release download legacy-gpu-test1 -p OpenTzar_Legacy_GPU_TEST1_x64.zip.sha256 -O base.sha256
+          python - <<'PY'
+          import hashlib, pathlib, zipfile, struct
+          p=pathlib.Path('engine')
+          assert hashlib.sha256(pathlib.Path('base.zip').read_bytes()).hexdigest()==pathlib.Path('base.sha256').read_text().split()[0]
+          with zipfile.ZipFile('base.zip') as z:
+              assert z.testzip() is None
+              files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
+          for n,h in [('libEGL.dll','c2c818f0af637798f40d87902884b7a28be1ddedcef7b34bd3d1550da858c24d'),('libGLESv2.dll','bbc6f86fb2793372bce0d898dae8a239a0a51b290bf7666657c0e278587b8fe6')]:
+              assert hashlib.sha256(files[n]).hexdigest()==h,n
+          exe=(p/'OpenTzar.exe').read_bytes()
+          offset=struct.unpack_from('<I',exe,0x3c)[0]
+          assert exe[:2]==b'MZ' and exe[offset:offset+4]==b'PE\x00\x00' and struct.unpack_from('<H',exe,offset+4)[0]==0x8664
+          assert exe!=files['OpenTzar.exe'], 'Unexpected identical executable'
+          files['OpenTzar.exe']=exe
+          for src,dst in [('LICENSE.txt','LICENSE_OpenTzar.txt'),('README.md','README_original.md'),('apply.py','apply.py'),('Cargo.lock','Cargo.lock')]:
+              files['Legacy_GPU_QA/'+dst]=(p/src).read_bytes()
+          files['Legacy_GPU_QA/SHA256.txt']=''.join(hashlib.sha256(files[n]).hexdigest()+'  '+n+'\n' for n in ['OpenTzar.exe','libEGL.dll','libGLESv2.dll']).encode()
+          files['CZYTAJ_LEGACY_GPU.txt']=('OPENTZAR – LEGACY GPU TEST2 – Windows x64\n\nEksperymentalna łatka, nie pełna gra. Rozpakuj ZIP do osobnej kopii istniejącego OpenTzara lub TEST1 i podmień pliki. Uruchom TEST_OPENGL.cmd. TEST_AUTO.cmd i TEST_VULKAN.cmd służą do dodatkowych testów. W razie błędu prześlij crash.log.\n\nTEST2: synchroniczna kompilacja shaderów i wyłączenie potokowego renderowania w trybie OpenGL. Kompilacja oraz kontrola bazowych zasobów przeszły. Skuteczność naprawy i Intel HD 4400 wymagają testów. Biblioteki ANGLE bez zmian.\n\nŹródła: https://github.com/sokkipl/OpenTzar-Slowianie/tree/d6fa9312bdbdfff6eef760241e7870720455e904\nANGLE: https://github.com/EdgeFirstAI/angle-package/releases/tag/v2.1.28252\n').encode('utf-8-sig')
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST2_x64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for n,b in files.items(): z.writestr(n,b)
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST2_x64.zip') as z: assert z.testzip() is None
+          PY
+          sha256sum OpenTzar_Legacy_GPU_TEST2_x64.zip > OpenTzar_Legacy_GPU_TEST2_x64.zip.sha256
+      - name: Publish public prerelease
+        run: |
+          set -euo pipefail
+          tag=legacy-gpu-test2
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" OpenTzar_Legacy_GPU_TEST2_x64.zip OpenTzar_Legacy_GPU_TEST2_x64.zip.sha256 --target d6fa9312bdbdfff6eef760241e7870720455e904 --title 'OpenTzar Legacy GPU TEST2 – Windows x64' --prerelease --latest=false --notes 'Eksperymentalna poprawka blokowania kontekstu OpenGL. Zawiera TEST2 i biblioteki ANGLE z TEST1. Rozpakuj do oddzielnej kopii OpenTzara, podmień pliki i uruchom TEST_OPENGL.cmd. Przy błędzie prześlij crash.log. Kompilacja i kontrola zasobów bazowych zakończone sukcesem; skuteczność wymaga testów. Kanały aktualizacji launchera bez zmian.'
