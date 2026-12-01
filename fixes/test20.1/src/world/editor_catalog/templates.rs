@@ -115,6 +115,30 @@ pub fn create_oriented(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
     if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
     Ok((o,r))
 }
+pub const NEUTRAL_CLASSES:&[(usize,&str)]=&[
+    (class::RES_GOLD,"Zloto"),(class::RES_STONE,"Kamien"),(class::FISHPATCH,"Ryby"),
+    (class::COW,"Krowa"),(26,"Niedzwiedz"),(class::BIRD,"Ptak"),(class::EAGLE,"Orzel"),
+];
+/// Neutral deposits use the exact amount layout used by random_map::amount.
+pub fn create_neutral(lib:&ObjectLibrary,mission:&MissionWorld,class_id:usize,
+    cell:[u16;2],amount:u32)->EditResult<(MapObject,Record)>{
+    if !NEUTRAL_CLASSES.iter().any(|&(c,_)|c==class_id){return Err("Nieznany obiekt neutralny");}
+    if mission.simulation.is_some(){return Err("Misja jest uruchomiona");}
+    let mut ids:BTreeSet<_>=mission.objects.iter().map(|o|o.id).collect();
+    let first=ids.iter().copied().filter(|&id|id<0xfc17).max().unwrap_or(0).saturating_add(1);
+    let deposit=matches!(class_id,class::RES_GOLD|class::RES_STONE|class::FISHPATCH);
+    let mut o=world::starting::new_object(&mut ids,first,class_id,if deposit{0}else{10},0,cell,lib)
+        .map_err(|_|"Konstruktor odrzucil obiekt")?;
+    if deposit{
+        if amount==0||amount>1_000_000{return Err("Nieprawidlowa ilosc surowca");}
+        let (at,len)=if class_id==class::FISHPATCH{(56,60)}else{(58,64)};
+        o.data.resize(len,0);o.data[at..at+4].copy_from_slice(&amount.to_le_bytes());
+        o.data[..2].copy_from_slice(&(len as u16).to_le_bytes());
+    }else if o.health==0{return Err("Brak statystyk zwierzecia");}
+    if lib.final_image(&o).is_none()&&class_id!=class::FISHPATCH{return Err("Brak grafiki neutralnej");}
+    let r=Record{marker:0,code:code(class_id)?,payload:o.data.clone()};
+    r.validate()?;Ok((o,r))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
