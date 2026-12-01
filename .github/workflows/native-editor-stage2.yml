@@ -3,7 +3,7 @@ on:
   push:
     branches: [dev/native-editor-classic-dev04]
   pull_request:
-    branches: [dev/core-editor-integration]
+    branches: [dev/core-editor-integration, dev/native-editor-classic]
   workflow_dispatch:
 concurrency:
   group: native-editor-stage2-${{ github.ref }}
