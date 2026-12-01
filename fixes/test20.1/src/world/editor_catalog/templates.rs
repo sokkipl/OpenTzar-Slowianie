@@ -68,6 +68,46 @@ fn from_runtime(o: &MapObject) -> EditResult<Record> {
     r.validate()?;
     Ok(r)
 }
+/// Editor presentation rules are deliberately separate from the record
+/// importer and gameplay rules. Common attribute rows and renderer fallback
+/// are not evidence that a foreign class belongs to a nation.
+/// Slavs: native replacements, approved building art and shared essentials.
+fn slavic_catalog_class(c:usize)->bool{
+    if (class::HEN..=class::WATCHER).contains(&c){return true;}
+    let Some(&name)=world::CLASSES.get(c)else{return false;};
+    if class::is_unit(c){
+        // Bear and wild animals also appear under Nature.
+        return matches!(name,"peon"|"trader"|"mage"|"priest"|"catapult"|"hcatapult"|
+            "ballista"|"galleon"|"hulk"|"cow"|"fishing_boat"|"bear");
+    }
+    crate::slavic_art::BuildingArt::for_class(name).is_some() ||
+        matches!(name,"castle"|"magicworkshop"|"shipyard"|"tower_stone"|"tower_wood"|
+            "wall_stone"|"wall_wood"|"gate_stone"|"gate_wood"|"field"|"bridge")
+}
+fn original_catalog_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
+    let Some(&name)=world::CLASSES.get(c)else{return false;};
+    // These are exclusive to another civilization even if a common art or
+    // attribute fallback exists. General classes still use actual INI data.
+    let exclusive=match name{
+        "crusader"|"longbowman"|"knight"|"cathedral"=>Some(1),
+        "carpet"|"jinn"|"enichar"|"jihad_warrior"|"mosque"|"magicworkshop"=>Some(2),
+        "samurai"|"horse_archer"|"monk"|"ninja"|"horse_samurai"|"shaolinn"|"tower_rocket"=>Some(3),
+        _=>None,
+    };
+    if exclusive.is_some_and(|n|n!=nation){return false;}
+    if has_geometry(c){return true;}
+    let Some(def)=lib.objects.get(name)else{return false;};
+    let has_picture=|section:&str|["image_idle","image"].iter().any(|key|
+        def.get(section,key).is_some_and(|v|!v.trim().is_empty()));
+    let section=world::civ_section(nation);
+    if has_picture(section){return true;}
+    // An explicitly nation-specific picture must never be reached via the
+    // generic Euro/Arab/Asia fallback. A truly shared entry is accepted.
+    has_picture("comm") && !["euro","arab","asia"].iter().any(|s|has_picture(s))
+}
+fn palette_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
+    if nation==world::SLAVS{slavic_catalog_class(c)}else{original_catalog_class(lib,nation,c)}
+}
 /// Constructor-backed candidates, not an unrestricted mod registry.
 /// The caller provides authoritative nation/class availability; generic
 /// renderer fallback must never make a foreign class placeable.
@@ -75,7 +115,7 @@ pub fn candidate_palette(lib:&ObjectLibrary,nation:u8,
     allowed:impl Fn(u8,usize)->bool) -> Vec<(usize,String)> {
     if !selectable_nations().contains(&nation) { return Vec::new(); }
     class_catalog().into_iter()
-        .filter(|e| nation_class_allowed(nation,e.id) && allowed(nation,e.id) &&
+        .filter(|e| nation_class_allowed(nation,e.id) && allowed(nation,e.id) && palette_class(lib,nation,e.id) &&
             matches!(e.kind,ClassKind::Unit|ClassKind::Building))
         .filter_map(|e| {
             let mut o=super::preview_object(lib,e.id,nation, &allowed).ok()?;
@@ -150,6 +190,16 @@ pub fn create_neutral(lib:&ObjectLibrary,mission:&MissionWorld,class_id:usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_slavic_palette_excludes_foreign_units(){
+        let id=|name:&str|world::CLASSES.iter().position(|&n|n==name).unwrap();
+        for n in ["carpet","jinn","samurai","ninja","crusader","dragon","troll","mosque","shaolinn","xebec","skeleton"]{
+            assert!(!slavic_catalog_class(id(n)),"foreign {n}");
+        }
+        for n in ["peon","mage","priest","tribal","slinger","shieldman","rider","lancer","retainer","heavyhorse","javelin","watcher","leszy","hen","castle","barrack","magicworkshop","wall_wood","gate_stone"]{
+            assert!(slavic_catalog_class(id(n)),"missing {n}");
+        }
+    }
     #[test]
     fn editor_classic_worker_nation_identity(){
         for nation in [1u8,2,3,4]{
