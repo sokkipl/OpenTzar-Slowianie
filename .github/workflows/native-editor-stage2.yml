@@ -2,6 +2,8 @@ name: Native editor validation
 on:
   push:
     branches: [dev/core-editor-wmp-stage1]
+  pull_request:
+    branches: [dev/core-editor-integration]
   workflow_dispatch:
 concurrency:
   group: native-editor-stage2-${{ github.ref }}
@@ -64,6 +66,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_catalog:: | Tee-Object -FilePath editor-catalog-test.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in @('editor_catalog_preserves_engine_ids','editor_records_roundtrip_and_reject_invalid_placement','editor_hpfs_indirect_growth','editor_draft_transaction_roundtrip','editor_save_new_does_not_replace_existing','editor_session_move_undo_redo')) {
+          foreach ($name in @('editor_catalog_preserves_engine_ids','editor_records_roundtrip_and_reject_invalid_placement','editor_hpfs_indirect_growth','editor_draft_transaction_roundtrip','editor_save_new_does_not_replace_existing','editor_session_move_undo_redo','editor_scene_record_identity')) {
             if (!(Select-String -Path editor-catalog-test.log -Pattern "test .*$name .*ok" -Quiet)) { throw "Editor test not executed: $name" }
           }
