@@ -12,3 +12,6 @@ Based on DEV01 commit 0394a397f1f9a875ba43d8669c677fe80d582254, isolated so DEV0
 Previous stage-7 CI run 46557758497 succeeded on Windows and Linux including Rust editor tests. DEV01 run 46566968758 was still running when this branch was created. DEV02 branch does not trigger that workflow automatically. Do not merge until DEV01 binary is verified, then compile DEV02 and test real assets, placement, save/load and history.
 
 No public launcher channel, original Tzar installation, private WMP or assets changed.
+
+## DEV01 acceptance — 2026-12-01
+GitHub Actions run 46566968758 completed successfully, including compilation, tests, Windows packaging and artifact upload (15449663430). The user reports `dizała` after receiving DEV01. Record positive in-game/editor feedback; individual movement, undo/redo and save/reload steps were not separately enumerated. DEV02 is still unverified.
