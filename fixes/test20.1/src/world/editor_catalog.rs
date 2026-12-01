@@ -6,6 +6,7 @@ pub mod hpfs;
 pub mod draft;
 pub mod save;
 pub mod session;
+pub mod scene;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
