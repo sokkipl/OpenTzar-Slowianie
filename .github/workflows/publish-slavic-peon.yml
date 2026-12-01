@@ -1,0 +1,71 @@
+name: Publish verified Slavic peon B3.2
+on:
+  push:
+    branches: [fix/slavic-peon-production]
+    paths: [.github/workflows/publish-slavic-peon.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: public-game-b3-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: test20-4-b3-2
+      FULL: OpenTzar_TEST20_4_B3_2_Windows_x64.zip
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch successful build and verify against current production
+        run: |
+          set -euo pipefail
+          test "$(gh run view 46629893935 --json conclusion --jq .conclusion)" = success
+          gh run download 46629893935 --name OpenTzar-slavic-peon-Windows-x64-candidate --dir candidate
+          (cd candidate && sha256sum -c SHA256.txt)
+          mv candidate/OpenTzar_TEST20_4_B3_2_candidate.zip "$FULL"
+          gh release download launcher-public-channel -p update.json -O previous.json
+          python launcher/stone/channel.py --zip "$FULL" --tag "$TAG" --version TEST20.4-B3.2 --channel PUBLICZNY --channel-tag launcher-public-channel --previous previous.json --out channel
+          python - <<'PY'
+          import hashlib,json,pathlib,zipfile,os
+          old=json.loads(pathlib.Path('previous.json').read_text(encoding='utf-8-sig'))
+          p=pathlib.Path('channel/update.json')
+          new=json.loads(p.read_text(encoding='utf-8'))
+          assert old['version']=='TEST20.4-B3.1' and old['channel']=='PUBLICZNY'
+          assert set(old['files'])==set(new['files'])
+          assert {n for n in old['files'] if old['files'][n]!=new['files'][n]}=={'OpenTzar.exe'}
+          assert new['delta_from']==old['version']
+          delta=list(pathlib.Path('channel').glob('delta-*.zip'))
+          assert len(delta)==1
+          with zipfile.ZipFile(delta[0]) as z:
+              assert z.namelist()==['OpenTzar.exe']
+              assert hashlib.sha256(z.read('OpenTzar.exe')).hexdigest()==new['files']['OpenTzar.exe']
+          new['notes']='Poprawka grafiki i animacji chłopa Słowian, oddzielenie od wieśniaka Europy. Zachowane zasoby B3.1. Kompilacja Windows x64 i kontrola zasobów zakończone sukcesem; wymagany test rozgrywki.'
+          p.write_text(json.dumps(new,ensure_ascii=False,indent=2),encoding='utf-8')
+          PY
+          sha256sum "$FULL" > SHA256.txt
+          unzip -p "$FULL" OpenTzar.exe > OpenTzar.exe
+          zip -q OpenTzar_B3_2_Poprawka.zip OpenTzar.exe
+      - name: Publish full package and standalone patch, then switch public manifest
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite'
+            exit 1
+          fi
+          gh release create "$TAG" "$FULL" SHA256.txt OpenTzar_B3_2_Poprawka.zip --target 9440187d60bb23962d863a86149041029425d288 --title 'OpenTzar TEST20.4 B3.2 – chłop Słowian' --notes 'Poprawka chłopa Słowian. Kompilacja Windows x64 i kontrola zasobów zaliczone. Testy rozgrywki wymagane. Samodzielna poprawka EXE wyłącznie dla TEST20.4-B3.1.' --latest=false
+          gh release upload launcher-public-channel channel/delta-*.zip
+          gh release download "$TAG" -p "$FULL" -O verified-full.zip
+          cmp "$FULL" verified-full.zip
+          gh release download "$TAG" -p OpenTzar_B3_2_Poprawka.zip -O verified-patch.zip
+          cmp OpenTzar_B3_2_Poprawka.zip verified-patch.zip
+          delta="$(basename "$(ls channel/delta-*.zip)")"
+          gh release download launcher-public-channel -p "$delta" -O verified-delta.zip
+          cmp "channel/$delta" verified-delta.zip
+          gh release download launcher-public-channel -p update.json -O check-previous.json
+          cmp previous.json check-previous.json
+          gh release upload launcher-public-channel channel/update.json --clobber
+          gh release download launcher-public-channel -p update.json -O confirmed.json
+          cmp channel/update.json confirmed.json
