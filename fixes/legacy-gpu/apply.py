@@ -91,6 +91,36 @@ if not match or "render_creation: RenderCreation::Automatic(Box::new(graphics)),
     raise SystemExit("Unexpected default plugin group")
 group = match.group(1).replace("render_creation: RenderCreation::Automatic(Box::new(graphics)),", "render_creation: RenderCreation::Automatic(Box::new(graphics)),\n                    synchronous_pipeline_compilation: legacy_gl,", 1)
 ft = ft[:match.start()] + "        ;\n    let plugins = DefaultPlugins\n" + group.rstrip().rstrip(",") + ";\n    if legacy_gl {\n        app.add_plugins(plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>());\n    } else {\n        app.add_plugins(plugins);\n    }" + ft[match.end():]
+# TEST3: the Bevy main render textures request optional alternate sRGB
+# views even on hardware that cannot create them. Keep the actual texture
+# format unchanged; only omit the optional alternate view on downlevel GL.
+view = root / "vendor/bevy_render/src/view/mod.rs"
+vt = view.read_text(encoding="utf-8")
+start = vt.index("pub fn prepare_view_targets(")
+end = vt.index("label: Some(\"main_texture_a\")", start)
+prefix = vt[start:end]
+param = "    render_device: Res<RenderDevice>,"
+if prefix.count(param) != 1:
+    raise SystemExit("Unexpected Bevy view target system signature")
+prefix = prefix.replace(param, param + "\n    render_adapter: Res<crate::renderer::RenderAdapter>,", 1)
+pattern = r"view_formats: match main_texture_format \{\s*TextureFormat::Bgra8Unorm => &\[TextureFormat::Bgra8UnormSrgb\],\s*TextureFormat::Rgba8Unorm => &\[TextureFormat::Rgba8UnormSrgb\],\s*_ => &\[\],\s*\},"
+replacement = """view_formats: if render_adapter.get_info().backend == wgpu::Backend::Gl
+                    && !render_adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+                {
+                    &[]
+                } else {
+                    match main_texture_format {
+                        TextureFormat::Bgra8Unorm => &[TextureFormat::Bgra8UnormSrgb],
+                        TextureFormat::Rgba8Unorm => &[TextureFormat::Rgba8UnormSrgb],
+                        _ => &[],
+                    }
+                },"""
+prefix, count = re.subn(pattern, replacement, prefix)
+if count != 1:
+    raise SystemExit("Unexpected main texture view format declaration")
+vt = vt[:start] + prefix + vt[end:]
+view.write_text(vt, encoding="utf-8")
+print("TEST3: conditional alternate texture views applied")
 cargo.write_text(ct, encoding="utf-8")
 frontend.write_text(ft, encoding="utf-8")
 print("Legacy GPU patch applied to", root)
