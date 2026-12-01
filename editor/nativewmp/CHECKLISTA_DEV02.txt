@@ -1,0 +1,44 @@
+OPENTZAR – EDYTOR DEV02 ZBIORCZY
+CHECKLISTA TESTÓW WINDOWS x64
+
+Rozpakuj do osobnego folderu, nie nadpisuj DEV01 ani instalacji Tzara.
+Uruchom START_EDYTOR.cmd. Wpisz OK / BŁĄD / POMINIĘTO.
+
+1. START I PLIKI
+[ ] Start bez mapy; otwarcie WMP przez menu i przeciągnięcie pliku na CMD.
+[ ] Utworzenie mapy 128x128, inny rozmiar i biom.
+
+2. GRACZE
+[ ] Wszystkie 4 nacje, w tym Słowianie.
+[ ] Kolory, drużyny, zasoby, AI, punkty startowe, aktywność graczy.
+
+3. OBIEKTY
+[ ] Jednostki i budynki Słowian oraz pozostałych nacji.
+[ ] Złoto, kamień, zwierzęta, ilości surowców.
+[ ] Wieże, mury, bramy, orientacja R, port i ryby przy wodzie.
+[ ] Zaznaczenie, przesunięcie, kopiowanie, usunięcie, kolizje.
+[ ] Grafiki, rozmiary, kolory, kamera, zoom, minimapa.
+
+4. TEREN
+[ ] Ląd, woda, promień pędzla i rodzaj podłoża.
+[ ] Wstawianie i usuwanie drzew oraz klifów.
+[ ] Przejścia terenu i blokada malowania pod obiektem.
+
+5. HISTORIA I ZAPIS
+[ ] Cofnij i ponów wszystkie typy zmian.
+[ ] Nowa zmiana po cofnięciu usuwa starą ścieżkę ponawiania.
+[ ] Ctrl+S: zapis do editor-maps i ponowne otwarcie WMP.
+[ ] Zapisz jako, ochrona przed nadpisaniem istniejącego pliku.
+[ ] Ostrzeżenie o niezapisanych zmianach.
+
+6. GRA
+[ ] W grze z tej paczki znajdź mapę zapisaną w editor-maps.
+[ ] Rozegraj krótką próbę rekrutacji, walki i zbierania surowców.
+[ ] Sprawdź starą mapę i zachowanie dotychczasowych funkcji gry.
+
+RAPORT: wersja, numer punktu, czynności, wynik, oczekiwany wynik, screenshot/log.
+
+Wersja rozwojowa: cztery zarejestrowane nacje; przyszłe nacje wymagają rozbudowy
+rejestru silnika. Zaawansowane skrypty i nieznane rekordy mogą blokować edycję.
+Brak pełnego edytora kampanii i skryptów. Interfejs nie jest kopią 1:1 oryginału.
+Nie instaluj jako publicznej aktualizacji launchera.

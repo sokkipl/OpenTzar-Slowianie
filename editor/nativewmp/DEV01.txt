@@ -1,0 +1,13 @@
+OPENTZAR – EDYTOR MAP DEV01 (wersja rozwojowa)
+Rozpakuj ZIP do nowego folderu. Nie nakladaj na obecna gre.
+Wymaga posiadanej instalacji Tzara; zasoby sa czytane przez silnik.
+Przeciagnij kopie mapy WMP na START_EDYTOR_DEV01.cmd.
+LPM: zaznacz obiekt. PPM: przenies zaznaczony obiekt na wolne pole.
+Strzalki: kamera. Kolko myszy: zoom. Home: cala mapa.
+Ctrl+Z: cofnij. Ctrl+Y: ponow. Ctrl+S: zapisz kopie.
+Przyciski u gory wykonuja te same operacje.
+Zapis: editor-maps obok EXE, z nowa numerowana nazwa WMP.
+Oryginalna mapa nigdy nie jest nadpisywana. Wczytaj kopie w grze.
+DEV01 nie dodaje/usuwа obiektow, nie edytuje terenu ani skryptow.
+Przesuwanie map ze skryptami i specjalnych fortyfikacji jest zablokowane.
+To pierwsza proba okna, nie ukonczony edytor. Weryfikuj w grze.
