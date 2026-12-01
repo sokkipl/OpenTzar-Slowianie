@@ -28,8 +28,8 @@ def patch(root):
     replacement = anchor + '''
     // OpenTzar native editor: do not enter the normal gameplay frontend.
     if args.iter().any(|a| a == "--editor") {
-        let map = value(args, "--editor").ok_or("--editor requires a WMP path")?;
-        return frontend::editor::run(locations, std::path::Path::new(map));
+        let map = value(args, "--editor").filter(|p| !p.starts_with("--"));
+        return frontend::editor::run(locations, map.map(std::path::Path::new));
     }'''
     entry = insert_once(entry, anchor, replacement, "// OpenTzar native editor:")
     # Both files are checked before either is changed.
