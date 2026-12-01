@@ -7,6 +7,9 @@ on:
         type: choice
         options: [test, scan]
         default: test
+  push:
+    branches: [main]
+    paths: [.github/workflows/discord-releases.yml]
   release:
     types: [published]
   workflow_run:
@@ -14,8 +17,11 @@ on:
       - OpenTzar TEST20.3 public hotfix Windows x64
       - OpenTzar TEST20 Windows x64
       - Publish launcher 0.6 public test candidate
+      - Publish verified Slavic peon B3.2
+      - Publish Slavic B3 game resources
+      - Publish TEST20.4 with mod editor
+      - Publish isolated Legacy GPU TEST2
     types: [completed]
-    branches: [main]
   schedule:
     - cron: '7,17,27,37,47,57 * * * *'
 permissions:
