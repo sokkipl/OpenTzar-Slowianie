@@ -1,0 +1,26 @@
+OPENTZAR – CLASSIC DEV04
+Poprawki interfejsu po teście DEV03 (1 grudnia):
+- Normalna czcionka Tahoma z systemu Windows, wygładzanie, polskie znaki.
+- Pełne nazwy zakładek: Teren, Budynki, Jednostki, Przedmioty.
+- Szersze drzewo, wyższy pasek stanu i poprawione miejsce przy dolnej krawędzi.
+- Oddzielne katalogi nacji. Słowianie nie otrzymują obcych jednostek takich jak dżinn
+  i latający dywan. Katalogi oryginalnych nacji uwzględniają definicje INI.
+- Nie zmieniono grafiki wieśniaka, danych graficznych ani mechanizmów zapisu map.
+
+Rozpakuj do oddzielnego folderu. Uruchom START_EDYTOR.cmd.
+
+CHECKLISTA
+[ ] Czcionka jest czytelna, zwykła, a nie gruba i rozpikselowana.
+[ ] Nazwy czterech zakładek są widoczne w całości.
+[ ] Status i współrzędne mieszczą się na dole (okno zwykłe i maksymalizacja).
+[ ] Drzewo Słowian: brak dżinna, latającego dywanu i jednostek innych nacji.
+[ ] Własne jednostki Słowian, chłop, wołchw, kapłan, zwierzęta i budynki widoczne.
+[ ] Europa, Arabowie, Azja: sprawdź kompletność katalogów i poprawne nazwy.
+[ ] Sprawdź kilka obiektów z każdej nacji oraz zapis/ponowne otwarcie WMP.
+[ ] Sprawdź menu, minimapę, przewijanie i historię zmian.
+
+Wynik: OK / BŁĄD / POMINIĘTO + komentarz.
+Nie traktujemy lokalnego wyglądu peona jako błędu tej wersji, dopóki nie
+zostanie potwierdzony na czystej instalacji. Grafiki nie były zmieniane.
+Zakładka przedmiotów jest nadal niezaimplementowana; katalogi mogą wymagać
+uzupełnienia po porównaniu z oryginalnym edytorem i rzeczywistymi zasobami gry.
