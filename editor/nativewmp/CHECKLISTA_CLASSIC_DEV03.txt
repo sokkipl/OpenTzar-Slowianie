@@ -1,0 +1,28 @@
+OPENTZAR – EDYTOR CLASSIC DEV03
+Zmiany względem DEV02:
+- Klasyczny szary układ wzorowany na oryginalnym TzarEdit.
+- Menu Plik / Edycja / Widok / Mapa / Pomoc, pasek ikon, osiem kolorów graczy.
+- Drzewo nacji; zakładki Teren, Budynki, Jednostki, Przedmioty na dole.
+- Oddzielny wybór nacji obiektu i gracza. ID nacji zapisywane w rekordzie WMP.
+- Przesuwanie Alt+przeciągnięcie, kopiowanie Ctrl+przeciągnięcie, stary PPM zachowany.
+- Mini-mapa, przewijanie, podgląd pola obiektu, status współrzędnych.
+- Ustawienia graczy i tworzenie mapy w oknach dialogowych.
+
+Rozpakuj do osobnego folderu, uruchom START_EDYTOR.cmd. Nie aktualizuj publicznego launchera.
+
+TEST PRIORYTETOWY (OK/BŁĄD):
+1. Czy układ jest czytelny i przypomina oryginalny edytor?
+2. Otwórz oryginalną WMP (kopię). Rozwiń Europa oraz Słowianie w zakładce Jednostki.
+3. Na tym samym kolorze gracza wstaw osobno europejskiego wieśniaka oraz słowiańskiego chłopa.
+   Zaznacz każdy obiekt i otwórz właściwości z paska ikon: nacja ID 1 i ID 4.
+   Sprawdź również wygląd obu. Jeśli ID jest poprawne, a grafika nie, zgłoś błąd renderera.
+4. Przełącz kolor gracza. Wstaw ponownie te same jednostki; nacja nie może się zmienić.
+5. Sprawdź Budynki (wszystkie nacje), Teren i surowce, drzewo, suwaki i minimapę.
+6. Zaznacz, przenieś Alt+LPM, skopiuj Ctrl+LPM, usuń; cofnij i ponów.
+7. Zapisz kopię, wczytaj ponownie i sprawdź oba typy wieśniaka w grze (bez zmiany nacji w ustawieniach rozgrywki).
+
+Ograniczenia: to rekonstrukcja wyglądu i podstawowej obsługi, nie binarna kopia MFC.
+Zakładka przedmiotów jest widoczna, ale wstawianie przedmiotów nie jest gotowe.
+Właściwości obiektu są na razie do odczytu. Zaawansowane skrypty i kampanie nie są
+obsługiwane. Zielony/czerwony podgląd dotyczy wstawiania jednostek/budynków/surowców.
+Zapis nadal chroni oryginalną mapę przed nadpisaniem.
