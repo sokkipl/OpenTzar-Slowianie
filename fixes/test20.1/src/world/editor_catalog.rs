@@ -10,6 +10,7 @@ pub mod scene;
 pub mod templates;
 pub mod paint;
 pub mod workspace;
+pub mod newmap;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
