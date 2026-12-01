@@ -46,7 +46,7 @@ fn code(c: usize) -> EditResult<u32> {
     Ok((group << 16) | (c-base) as u32)
 }
 fn from_runtime(o: &MapObject) -> EditResult<Record> {
-    if !supported_layout(o.class) || o.data.len()!=if has_geometry(o.class) {64} else {56} || o.flags!=0 ||
+    if !supported_layout(o.class) || o.data.len()!=(if has_geometry(o.class) {64} else {56}) || o.flags!=0 ||
         o.health==0 || o.health!=o.max_health || o.id==0 ||
         o.id>=0xfc17 || !(1..=8).contains(&o.owner) ||
         !o.name.is_empty() || !o.custom_image.is_empty() ||
@@ -81,7 +81,7 @@ pub fn candidate_palette(lib:&ObjectLibrary,nation:u8,
             let mut o=super::preview_object(lib,e.id,nation, &allowed).ok()?;
             prepare_geometry(&mut o,0);
             if !lib.attributes.lists(&o) || from_runtime(&o).is_err() ||
-                lib.final_image(&o).is_none() { return None; }
+                (!has_geometry(o.class) && lib.final_image(&o).is_none()) { return None; }
             Some((e.id,lib.class_label(&o)))
         }).collect()
 }
@@ -107,10 +107,10 @@ pub fn create_oriented(lib:&ObjectLibrary,mission:&MissionWorld,owner:u8,
         .map_err(|_|"game constructor rejected placement")?;
     // The catalog can return default statistics for an absent class.
     // Refuse to turn those defaults into a native map template.
-    if !lib.attributes.lists(&o) || lib.final_image(&o).is_none(){
+    prepare_geometry(&mut o,orientation);
+    if !lib.attributes.lists(&o) || (!has_geometry(o.class) && lib.final_image(&o).is_none()){
         return Err("missing class attributes or image definition");
     }
-    prepare_geometry(&mut o,orientation);
     let r=from_runtime(&o)?;
     if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
     Ok((o,r))
