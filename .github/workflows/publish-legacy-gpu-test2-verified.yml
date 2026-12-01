@@ -1,0 +1,79 @@
+name: Publish TEST2 with independent verified executable
+on:
+  push:
+    branches: [release/legacy-gpu-test2-verified]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify exact executable and libraries
+        run: |
+          set -euo pipefail
+          gh run download 46596911649 --name OpenTzar-legacy-GPU-TEST2-x64 --dir engine
+          gh release download legacy-gpu-test2 -p OpenTzar_Legacy_GPU_TEST2_x64.zip -O base.zip
+          echo '0928e9d37ada3106fd2f3f8c3db7d5152fa9b1677ff69772e945a5b1b5de7c9e  engine/OpenTzar.exe' | sha256sum -c -
+          echo '0ae7468881119176a29fc9e286e1209194cd0300ff5c6e3920aeef08a7bef4b2  base.zip' | sha256sum -c -
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          exe=pathlib.Path('engine/OpenTzar.exe').read_bytes()
+          assert b'OT_RENDERER' in exe and b'OpenTzar renderer candidate' in exe
+          with zipfile.ZipFile('base.zip') as z:
+              assert z.testzip() is None
+              files={n:z.read(n) for n in z.namelist() if n.startswith('Legacy_GPU_QA/') and not n.endswith('/')}
+              for n,h in [('libEGL.dll','c2c818f0af637798f40d87902884b7a28be1ddedcef7b34bd3d1550da858c24d'),('libGLESv2.dll','bbc6f86fb2793372bce0d898dae8a239a0a51b290bf7666657c0e278587b8fe6')]:
+                  files[n]=z.read(n)
+                  assert hashlib.sha256(files[n]).hexdigest()==h,n
+              public_hash=hashlib.sha256(z.read('OpenTzar.exe')).hexdigest()
+              print("Previously published TEST2 EXE SHA256:",public_hash)
+              pathlib.Path('previous-public-exe.sha256').write_text(public_hash+'\n')
+          files['OpenTzar_Legacy_TEST2.exe']=exe
+          files['Legacy_GPU_QA/SHA256.txt']=''.join(hashlib.sha256(files[n]).hexdigest()+'  '+n+'\n' for n in ['OpenTzar_Legacy_TEST2.exe','libEGL.dll','libGLESv2.dll']).encode()
+          cmd=r'''@echo off
+          setlocal
+          cd /d "%~dp0"
+          set "OT_RENDERER=opengl"
+          set "RUST_BACKTRACE=full"
+          set "LOG=%~dp0wynik_TEST2.txt"
+          set "EXE=%~dp0OpenTzar_Legacy_TEST2.exe"
+          set "EXPECTED=0928e9d37ada3106fd2f3f8c3db7d5152fa9b1677ff69772e945a5b1b5de7c9e"
+          >"%LOG%" echo OpenTzar Legacy GPU TEST2 - verified
+          >>"%LOG%" echo EXE=%EXE%
+          >>"%LOG%" echo OT_RENDERER=%OT_RENDERER%
+          if not exist "%EXE%" goto fail
+          if not exist "%~dp0libEGL.dll" goto fail
+          if not exist "%~dp0libGLESv2.dll" goto fail
+          certutil -hashfile "%EXE%" SHA256 >>"%LOG%" 2>&1
+          findstr /i /x /c:"%EXPECTED%" "%LOG%" >nul
+          if errorlevel 1 goto fail
+          >>"%LOG%" echo SHA256 OK
+          echo Verified TEST2. Starting OpenGL...
+          start "" /wait "%EXE%" --root "%~dp0." --skip-intro >>"%LOG%" 2>&1
+          set "RC=%ERRORLEVEL%"
+          >>"%LOG%" echo Exit code: %RC%
+          type "%LOG%"
+          pause
+          exit /b %RC%
+          :fail
+          >>"%LOG%" echo Missing file or SHA256 mismatch. Game was not started.
+          type "%LOG%"
+          pause
+          exit /b 1
+          '''
+          files['START_LEGACY_TEST2.cmd']=('\r\n'.join(line.strip() for line in cmd.splitlines())+'\r\n').encode('ascii')
+          files['CZYTAJ_TEST2.txt']=('TEST2 – niezalezny plik EXE, bez podmiany standardowego OpenTzar.exe.\nRozpakuj do oddzielnej kopii kompletnego OpenTzara, zamknij launcher i uruchom START_LEGACY_TEST2.cmd. Skrypt sprawdza SHA256, uruchamia konkretny EXE i zapisuje wynik_TEST2.txt. Jesli gra nie dziala, przeslij wynik_TEST2.txt i crash.log (jesli powstal). To ta sama kompilacja TEST2, nie nowa poprawka silnika.').encode()
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for n,b in files.items(): z.writestr(n,b)
+          with zipfile.ZipFile('OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip') as z: assert z.testzip() is None
+          PY
+          sha256sum OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip > OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip.sha256
+      - name: Publish isolated public prerelease
+        run: |
+          set -euo pipefail
+          gh release create legacy-gpu-test2-verified OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip OpenTzar_Legacy_GPU_TEST2_Verified_x64.zip.sha256 previous-public-exe.sha256 --target d6fa9312bdbdfff6eef760241e7870720455e904 --title 'OpenTzar Legacy GPU TEST2 – verified executable' --prerelease --latest=false --notes 'Ta sama kompilacja TEST2 pod osobna nazwa EXE. Rozpakuj do kopii kompletnej gry, zamknij launcher, uruchom START_LEGACY_TEST2.cmd. Skrypt kontroluje SHA256 i zapisuje wynik_TEST2.txt. Nie zmienia standardowego OpenTzar.exe ani kanalow aktualizacji. Dzialanie Intel HD 4400 nadal wymaga testu.'
