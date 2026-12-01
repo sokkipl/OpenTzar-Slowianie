@@ -51,13 +51,45 @@ write(lib,s)
 write(root / "hybrid_movement.rs", read(here / "hybrid_movement.rs"))
 
 s = read(gameplay)
+s = replace_once(s, '            && !c.permitted(&req.order, &o, lib)',
+'''            && !(req.order == "hybrid_flight" && o.class == class::FOOTMAN)
+            && !c.permitted(&req.order, &o, lib)''', "flight permission")
 s = replace_once(s, '                "sl_eye" | "stop" | "stand_ground" | "hold_steady" => {',
-'''                "stand_ground" if !script && o.class == class::FOOTMAN && !ai_managed(sim,m,i) => {
+'''                "hybrid_flight" if !script && o.class == class::FOOTMAN => {
                     hybrid_activate(sim,m,g,lib,i)?;
                 }
-                "sl_eye" | "stop" | "stand_ground" | "hold_steady" => {''', "test command")
+                "sl_eye" | "stop" | "stand_ground" | "hold_steady" => {''', "flight command")
 s = replace_once(s, "/// One 50 ms step of every object.\nfn step(", read(here / "adapter.rs") + "\n/// One 50 ms step of every object.\nfn step(", "adapter")
 s = replace_once(s, "    movement::refresh(sim, m, g, lib);\n    if sim.ticks % 40 == 0 {",
 "    movement::refresh(sim, m, g, lib);\n    hybrid_expire(sim,m,g,lib);\n    if sim.ticks % 40 == 0 {", "expiry hook")
 write(gameplay,s)
 print("Hybrid staging complete. Compile and run tests before using.")
+
+hud = root / "hud.rs"
+s = read(hud)
+s = replace_once(s, "    let mut result: Vec<Command> = menu_entries",
+"    let mut result: Vec<Command> = menu_entries", "HUD anchor")
+s = replace_once(s, "    result\n}\nfn pages(count: usize)", '''    // HYBRID-TEST02: explicit command, visible first on a single friendly footman.
+    if state.command_menu.is_none()
+        && let [i] = state.selected[..]
+        && let Some(o) = mission.objects.get(i)
+        && o.class == class::FOOTMAN && mission.commands_at(i)
+    {
+        let remaining = mission.simulation.as_ref().and_then(|sim| {
+            o.hybrid_due.map(|due| due.saturating_sub(sim.ticks).div_ceil(20))
+        });
+        let cmd = Command {
+            order: "hybrid_flight".into(),
+            icon: skin.orders.get("move", "img").and_then(|s| s.trim().parse().ok()).unwrap_or(0),
+            label: remaining.map_or_else(|| "LOT - 60 s".into(), |n| format!("LOT AKTYWNY - {n} s")),
+            hotkey: String::new(),
+            cost: None,
+            unavailable: remaining.map(|n| format!("Lot aktywny: {n} s")),
+            submenu: None,
+        };
+        result.insert(0,cmd);
+    }
+    result
+}
+fn pages(count: usize)''', "flight HUD command")
+write(hud,s)
