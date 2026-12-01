@@ -4999,6 +4999,31 @@ pub fn refused_cells(
         })
         .collect()
 }
+/// Editor-only placement query on an unstarted mission. Ignore the object
+/// being dragged, use its true footprint and the same terrain checks as
+/// gameplay. Does not mutate gameplay state or start the simulation.
+pub(crate) fn editor_can_move(
+    g: &MapGrid, m: &MissionWorld, lib: &ObjectLibrary, index: usize, cell: [u16; 2],
+) -> bool {
+    if m.simulation.is_some() { return false; }
+    let Some(source) = m.objects.get(index) else { return false; };
+    let mut candidate = source.clone();
+    position(&mut candidate, cell);
+    if candidate.class==class::FISHPATCH{
+        let [x,y]=cell.map(|v|v as usize);
+        if x+2>g.side||y+2>g.side{return false;}
+        let blocked=occupied(g,m,lib,Some(index),true);
+        return (y..y+2).all(|yy|(x..x+2).all(|xx|{
+            let at=yy*g.side+xx;
+            let v=g.cells[at];
+            v&0xfff0==0 && !blocked[at] &&
+                !m.objects.iter().enumerate().any(|(i,o)|i!=index&&o.class==class::FISHPATCH&&
+                    xx>=o.x as usize&&xx<o.x as usize+2&&yy>=o.y as usize&&yy<o.y as usize+2)
+        }));
+    }
+    placement(g, m, lib, &candidate, Some(index), candidate.building())
+}
+
 pub fn can_place(g: &MapGrid, m: &MissionWorld, lib: &ObjectLibrary, o: &MapObject) -> bool {
     match m.simulation.as_ref() {
         Some(s) => site_test(s, m, g, lib, o) && (o.owner != m.player() || explored(s, lib, o)),

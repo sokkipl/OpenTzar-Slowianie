@@ -1,0 +1,755 @@
+//! OpenTzar native map editor: same renderer and loaded assets, no gameplay
+//! simulation. One transactional workspace for all tools and undo/redo.
+mod file_dialog;
+use super::{scene,gpu_image,graphics_settings};
+use bevy::{
+    camera::{CompositingSpace,visibility::RenderLayers},
+    input::mouse::AccumulatedMouseScroll,
+    prelude::*,
+    render::{RenderPlugin,settings::RenderCreation},
+    window::{PrimaryWindow,WindowResizeConstraints,WindowCloseRequested},
+};
+use retzar::{
+    Result,assets::GameAssets,bitmap::Bitmap,font::BitmapFont,
+    menu::{Menu,Selection},paths::Locations,terrain::Terrain,
+    world::{self,ObjectLibrary,editor_catalog::{templates,newmap,workspace::{Workspace,State,Edit,PlayerEdit}}},
+};
+use std::{fs,path::{Path,PathBuf},sync::Arc};
+
+const TOP:i32=52;
+const PANEL:i32=218;
+const BOTTOM:i32=36;
+const SCROLL:i32=16;
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Page{Objects,Terrain,Players,New,Properties}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Brush{Select,Place(u8,usize),Neutral(usize),Duplicate(u16),Surface(u8),Tree,Cliff,EraseCliff,Start}
+#[derive(Clone,Copy)]
+enum Action{
+    Open,New,Save,SaveAs,Undo,Redo,Fit,Delete,Copy,Select,Page(Page),Owner(i8),Category,
+    Scroll(i8),Brush(Brush),Rotate,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+    Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
+    Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,
+}
+#[derive(Clone,Copy)]
+struct Rect{x:i32,y:i32,w:i32,h:i32}
+impl Rect{
+    fn contains(self,p:Vec2)->bool{p.x>=self.x as f32&&p.x<(self.x+self.w)as f32&&p.y>=self.y as f32&&p.y<(self.y+self.h)as f32}
+}
+#[derive(Resource)]
+struct Editor{
+    assets:Arc<GameAssets>,font:BitmapFont,edit:Workspace,
+    opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
+    camera:Option<Entity>,overlay:Option<Entity>,marker:Option<Entity>,
+    image:Option<Handle<Image>>,ui_dirty:bool,last_size:[i32;2],
+    buttons:Vec<(Rect,Action)>,mini:Rect,
+    selected:Option<u16>,status:String,center:Vec2,scale:f32,
+    output:PathBuf,source_root:PathBuf,stem:String,dirty:bool,
+    page:Page,brush:Brush,owner:u8,category:u8,scroll:usize,
+    palette:Vec<(u8,usize,String)>,expanded:[bool;5],terrain_groups:[bool;4],popup:Option<u8>,show_minimap:bool,hover_cell:Option<[u16;2]>,drag:Option<(u16,bool)>,last_paint:Option<[u16;2]>,orientation:u8,radius:u8,tree:u8,cliff:u8,amount:u32,
+    size_index:usize,biomes:Vec<String>,biome_index:usize,
+}
+fn prepare(assets:&GameAssets,state:&State,stem:&str)->Result<scene::PreparedScene>{
+    let grid=&state.grid;
+    let mut terrain=Terrain::load(assets,&state.biome)?;
+    terrain.prepare(grid)?;
+    let batches=retzar::scene::batches(grid,&terrain)?;
+    let cells=terrain.minimap(grid)?;
+    let library=ObjectLibrary::load(assets,&terrain.biome)?;
+    let mission=state.mission.clone();
+    let mut objects=library.build(assets,&mission,grid.side)?;
+    world::add_cliffs(assets,grid,&terrain.biome,&mut objects)?;
+    world::add_trees(assets,grid,&terrain.biome,&mut objects)?;
+    if !objects.missing.is_empty(){return Err(format!("Brak grafik: {}",objects.missing.join("; ")).into());}
+    Ok(scene::PreparedScene{
+        grid:grid.clone(),side:grid.side,source_entries:Default::default(),restored:None,
+        environment:super::environment::Art::load(assets)?,
+        selection:Selection::Random{side:grid.side,seed:0},scenario_id:None,
+        title:stem.to_owned(),description:String::new(),biome:terrain.biome,selection_color:terrain.selection,
+        sheets:terrain.sheets,batches,cells,mission,library,objects,portraits:Default::default(),
+    })
+}
+fn read_map(path:&Path)->Result<Workspace>{
+    if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("wmp")){return Err("Wybierz mape WMP".into());}
+    if fs::metadata(path)?.len()>128*1024*1024{return Err("Mapa przekracza limit edytora (128 MB)".into());}
+    Workspace::open(fs::read(path)?)
+}
+fn name(path:&Path)->String{path.file_stem().and_then(|s|s.to_str()).unwrap_or("mapa").to_owned()}
+fn start_center(state:&State)->Vec2{
+    state.mission.objects.iter().find(|o|o.selectable()).map(|o|Vec2::new(o.x as f32*32.+16.,-(o.y as f32*32.+16.)))
+        .unwrap_or(Vec2::new(state.grid.side as f32*16.,-(state.grid.side as f32*16.)))
+}
+pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
+    let menu=Menu::new(&locations.source,&locations.root)?;
+    let assets=Arc::new(GameAssets::open_in(&locations.source,retzar::lang::current())?);
+    let font=BitmapFont::decode(&assets.get("LOCAL/FONTS/ARIAL14B_AA.FNT")?)?;
+    let (edit,stem)=if let Some(path)=path{(read_map(path)?,name(path))}
+        else{(Workspace::open(newmap::create(128,"grass")?)?,"nowa-mapa".to_owned())};
+    let mut biomes=assets.names().iter().filter_map(|s|s.strip_prefix("IMAGES/TERRAIN/")?.strip_suffix(".TERRAIN.INI"))
+        .filter(|s|!s.is_empty()&&s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_'))
+        .map(|s|s.to_ascii_lowercase()).collect::<Vec<_>>();
+    biomes.push("grass".into());biomes.sort();biomes.dedup();
+    let biome_index=biomes.iter().position(|s|s==&edit.state.biome).unwrap_or(0);
+    let center=start_center(&edit.state)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.);
+    let pending=Some(prepare(&assets,&edit.state,&stem)?);
+    let e=Editor{
+        assets,font,edit,opened:None,pending,camera:None,overlay:None,marker:None,
+        image:None,ui_dirty:true,last_size:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
+        selected:None,status:"Wybierz narzedzie. Esc: zaznaczanie. R: obrot.".into(),center,scale:1.,
+        output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
+        stem,dirty:path.is_none(),page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
+        palette:vec![],expanded:[false,false,false,false,false],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
+    };
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV03)".into(),resizable:true,
+        resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
+    super::window_settings(&mut window,&menu.settings);
+    let graphics=graphics_settings()?;
+    App::new().insert_resource(ClearColor(Color::srgb(0.025,0.018,0.012)))
+        .add_plugins(DefaultPlugins.set(WindowPlugin{primary_window:Some(window),close_when_requested:false,..default()})
+            .set(ImagePlugin::default_nearest())
+            .set(RenderPlugin{render_creation:RenderCreation::Automatic(Box::new(graphics)),..default()}))
+        .insert_resource(e).add_systems(Startup,setup)
+        .add_systems(Update,(update,close_request).chain()).run();
+    Ok(())
+}
+fn close_request(mut messages:MessageReader<WindowCloseRequested>,e:Res<Editor>,mut exit:MessageWriter<AppExit>){
+    if messages.read().next().is_some()&&(!e.dirty||retzar::picker::confirm("Zamknac edytor bez zapisu zmian?")){
+        exit.write(AppExit::Success);
+    }
+}
+fn setup(w:&mut World){
+    w.resource_scope(|w,mut e:Mut<Editor>|{
+        let e=&mut *e;
+        e.camera=Some(w.spawn((Camera2d,bevy::core_pipeline::tonemapping::Tonemapping::None,
+            Msaa::Off,CompositingSpace::Srgb,RenderLayers::layer(1),Transform::from_xyz(e.center.x,e.center.y,0.))).id());
+        w.spawn((Camera2d,bevy::core_pipeline::tonemapping::Tonemapping::None,
+            Camera{order:1,clear_color:ClearColorConfig::None,..default()},Msaa::Off,CompositingSpace::Srgb,RenderLayers::layer(2)));
+        e.overlay=Some(w.spawn((Sprite::from_color(Color::WHITE,Vec2::ONE),Transform::from_xyz(0.,0.,1.),
+            RenderLayers::layer(2))).id());
+        e.marker=Some(w.spawn((Sprite::from_color(Color::srgba(0.2,0.9,0.3,0.25),Vec2::splat(32.)),
+            Transform::from_xyz(0.,0.,450.),Visibility::Hidden,RenderLayers::layer(1))).id());
+        if let Some(p)=e.pending.take(){e.opened=Some(scene::install(w,p));}
+        refresh_palette(e);
+    });
+}
+fn refresh_palette(e:&mut Editor){
+    e.palette.clear();e.scroll=0;
+    if let Some(s)=&e.opened{
+        for nation in world::editor_catalog::selectable_nations(){
+            let list=templates::candidate_palette(&s.library,nation,templates::nation_class_allowed);
+            e.palette.extend(list.into_iter().map(|(class_id,label)|(nation,class_id,label)));
+        }
+    }
+    e.ui_dirty=true;
+}
+fn swap_scene(w:&mut World,e:&mut Editor,p:scene::PreparedScene){
+    if let Some(old)=e.opened.take(){scene::release(w,old);}
+    e.opened=Some(scene::install(w,p));
+    if e.selected.is_some_and(|id|!e.edit.state.mission.objects.iter().any(|o|o.id==id)){e.selected=None;}
+    e.ui_dirty=true;
+}
+fn apply(w:&mut World,e:&mut Editor,op:Edit){
+    let result=(||->Result<_>{
+        let s=e.opened.as_ref().ok_or("Brak sceny")?;
+        let p=e.edit.propose(op,&s.library)?;
+        let rendered=prepare(&e.assets,&p.state,&e.stem)?;
+        Ok((p,rendered))
+    })();
+    match result{
+        Ok((p,rendered))=>{
+            e.selected=p.selected.or(e.selected);
+            e.edit.commit(p.state);swap_scene(w,e,rendered);
+            if matches!(op,Edit::Player{..}|Edit::Blank){refresh_palette(e);}
+            e.dirty=true;e.status="Zmiana zaakceptowana przez silnik".into();
+        }
+        Err(err)=>e.status=format!("Odrzucono: {err}"),
+    }
+    e.ui_dirty=true;
+}
+fn history(w:&mut World,e:&mut Editor,undo:bool){
+    let result=(||->Result<_>{
+        let Some(p)=(if undo{e.edit.undo_preview()?}else{e.edit.redo_preview()?})else{return Ok(None)};
+        let rendered=prepare(&e.assets,&p,&e.stem)?;
+        Ok(Some((p,rendered)))
+    })();
+    match result{
+        Ok(Some((p,rendered)))=>{
+            if undo{e.edit.commit_undo(p);}else{e.edit.commit_redo(p);}
+            swap_scene(w,e,rendered);refresh_palette(e);
+            e.brush=Brush::Select;e.dirty=true;e.status=if undo{"Cofnieto".into()}else{"Ponowiono".into()};
+        }
+        Ok(None)=>e.status="Brak dalszych zmian w historii".into(),
+        Err(err)=>e.status=format!("Blad historii: {err}"),
+    }
+    e.ui_dirty=true;
+}
+fn replace_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:bool)->Result<()>{
+    let rendered=prepare(&e.assets,&doc.state,&stem)?;
+    e.edit=doc;e.stem=stem;e.dirty=dirty;e.selected=None;e.brush=Brush::Select;
+    e.center=start_center(&e.edit.state)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.);e.scale=1.;
+    swap_scene(w,e,rendered);refresh_palette(e);e.page=Page::Objects;Ok(())
+}
+fn writable_dir(e:&Editor,parent:&Path)->Result<()>{
+    if fs::canonicalize(parent)?.starts_with(&e.source_root){return Err("Nie zapisujemy w oryginalnym Tzarze".into());}
+    Ok(())
+}
+fn save_map(e:&Editor,dialog:bool)->Result<Option<PathBuf>>{
+    writable_dir(e,e.output.parent().ok_or("Brak katalogu zapisu")?)?;
+    fs::create_dir_all(&e.output)?;
+    writable_dir(e,&e.output)?;
+    let target=if dialog{
+        let Some(p)=file_dialog::choose(true,Some(&e.output))else{return Ok(None)};
+        p
+    }else{
+        (1..=9999).map(|i|e.output.join(format!("{}-OT-{i:04}.wmp",e.stem))).find(|p|!p.exists()).ok_or("Brak wolnej nazwy")?
+    };
+    if !target.extension().is_some_and(|s|s.eq_ignore_ascii_case("wmp")){return Err("Wymagane rozszerzenie .wmp".into());}
+    writable_dir(e,target.parent().ok_or("Brak katalogu")?)?;
+    e.edit.save_as(&target)?;Ok(Some(target))
+}
+fn race(n:u8)->&'static str{match n{1=>"Europa",2=>"Arabowie",3=>"Azja",4=>"Slowianie",_=>"Nieznana"}}
+fn next_nation(n:u8)->u8{
+    let ns=world::editor_catalog::selectable_nations();
+    ns.iter().position(|&x|x==n).and_then(|i|ns.get((i+1)%ns.len())).copied().unwrap_or(1)
+}
+fn player(w:&mut World,e:&mut Editor,change:PlayerEdit){let owner=e.owner;apply(w,e,Edit::Player{owner,change});}
+fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as u8}
+fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+    if !matches!(a,Action::Menu(_)){e.popup=None;}
+    match a{
+        Action::Open=>{
+            if !e.dirty||retzar::picker::confirm("Otworzyc inna mape bez zapisu zmian?"){
+                if let Some(p)=file_dialog::choose(false,Some(&e.output)){
+                    match read_map(&p).and_then(|doc|replace_document(w,e,doc,name(&p),false)){
+                        Ok(())=>e.status="Wczytano mape WMP".into(),Err(err)=>e.status=format!("Blad otwarcia: {err}"),
+                    }
+                }
+            }
+        }
+        Action::New=>{e.page=Page::New;e.brush=Brush::Select;}
+        Action::Menu(i)=>{e.popup=if e.popup==Some(i){None}else{Some(i)};}
+        Action::Tab(i)=>{e.category=i;e.page=if i==0{Page::Terrain}else{Page::Objects};e.brush=Brush::Select;e.scroll=0;}
+        Action::OwnerPick(n)=>{e.owner=n;e.status=format!("Gracz {n} | Nacja obiektu wybierana z drzewa");}
+        Action::Group(n)=>{if let Some(v)=e.expanded.get_mut(n as usize){*v=!*v;}}
+        Action::TerrainGroup(n)=>{if let Some(v)=e.terrain_groups.get_mut(n as usize){*v=!*v;}}
+        Action::Mini=>{e.show_minimap=!e.show_minimap;}
+        Action::CloseDialog=>{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}
+        Action::RadiusSet(r)=>{e.radius=r;}
+        Action::Properties=>{e.page=Page::Properties;}
+        Action::Help=>{e.status="LPM: wstaw/zaznacz | Alt+przeciagnij: ruch | Ctrl+przeciagnij: kopia | Esc: wybor".into();}
+        Action::Create=>{
+            if !e.dirty||retzar::picker::confirm("Utworzyc nowa mape bez zapisu zmian?"){
+                let biome=e.biomes[e.biome_index].clone();
+                match newmap::create(newmap::SIZES[e.size_index],&biome).and_then(Workspace::open)
+                    .and_then(|doc|replace_document(w,e,doc,"nowa-mapa".into(),true)){
+                    Ok(())=>e.status="Nowa mapa. Ustaw graczy i dodaj obiekty.".into(),
+                    Err(err)=>e.status=format!("Blad nowej mapy: {err}"),
+                }
+            }
+        }
+        Action::Blank=>{if retzar::picker::confirm("Usunac wszystkie obiekty? Mozna cofnac."){apply(w,e,Edit::Blank);}}
+        Action::Save|Action::SaveAs=>match save_map(e,matches!(a,Action::SaveAs)){
+            Ok(Some(p))=>{e.status=format!("Zapisano: {}",p.display());e.dirty=false;}
+            Ok(None)=>(),Err(err)=>e.status=format!("Blad zapisu: {err}"),
+        },
+        Action::Undo=>history(w,e,true),Action::Redo=>history(w,e,false),
+        Action::Fit=>{
+            let side=e.edit.state.grid.side as f32*32.;
+            e.scale=(side/(size.x-PANEL as f32-SCROLL as f32).min(size.y-TOP as f32-BOTTOM as f32).max(64.)).clamp(0.5,64.);
+            e.center=Vec2::new(side/2.,-side/2.)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.)*e.scale;
+        }
+        Action::Delete=>{if let Some(id)=e.selected{apply(w,e,Edit::Delete{id});e.brush=Brush::Select;}}
+        Action::Copy=>{if let Some(id)=e.selected{e.brush=Brush::Duplicate(id);e.status="LPM: wstaw kopie obiektu".into();}}
+        Action::Select=>{e.brush=Brush::Select;e.drag=None;e.popup=None;if matches!(e.page,Page::Players|Page::New|Page::Properties){e.page=if e.category==0{Page::Terrain}else{Page::Objects};}},
+        Action::Page(p)=>{e.page=p;e.brush=Brush::Select;},
+        Action::Owner(d)=>{e.owner=step_u8(e.owner-1,d,7)+1;e.brush=Brush::Select;refresh_palette(e);}
+        Action::Category=>{e.category=(e.category+1)%4;e.brush=Brush::Select;refresh_palette(e);}
+        Action::Scroll(d)=>{e.scroll=(e.scroll as i32+d as i32).clamp(0,10000)as usize;}
+        Action::Brush(b)=>{e.brush=b;if b==Brush::Start{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}}
+        Action::Rotate=>{e.orientation=(e.orientation+1)%4;if e.brush==Brush::Cliff{e.cliff=(e.cliff+1)%84;}}
+        Action::Radius(d)=>e.radius=(e.radius as i32+d as i32).clamp(0,8)as u8,
+        Action::Tree(d)=>{e.tree=step_u8(e.tree,d,31);e.brush=Brush::Tree;}
+        Action::Cliff(d)=>{e.cliff=step_u8(e.cliff,d,83);e.brush=Brush::Cliff;}
+        Action::Amount(d)=>e.amount=(e.amount as i64+d as i64).clamp(100,1_000_000)as u32,
+        Action::Size(d)=>e.size_index=(e.size_index as i32+d as i32).rem_euclid(newmap::SIZES.len()as i32)as usize,
+        Action::Biome=>e.biome_index=(e.biome_index+1)%e.biomes.len(),
+        Action::Nation|Action::Active|Action::Color|Action::Team|Action::Computer|Action::Resource(..)=>{
+            if let Some(k)=e.edit.state.mission.kingdoms.get(e.owner as usize-1){
+                let change=match a{
+                    Action::Nation=>PlayerEdit::Nation(next_nation(k.civilization)),
+                    Action::Active=>PlayerEdit::Active(!k.active),
+                    Action::Color=>PlayerEdit::Color(k.color%8+1),
+                    Action::Team=>PlayerEdit::Team((k.team+1)%5),
+                    Action::Computer=>PlayerEdit::Computer(!k.computer),
+                    Action::Resource(i,d)=>{let mut res=k.resources;res[i]=(res[i]as i64+d as i64).clamp(0,1_000_000_000)as u32;PlayerEdit::Resources(res)},
+                    _=>unreachable!(),
+                };
+                player(w,e,change);
+            }
+        }
+    }
+    e.ui_dirty=true;
+}
+fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
+    let point=e.center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*e.scale;
+    let x=(point.x/32.).floor();let y=(-point.y/32.).floor();
+    let n=e.edit.state.grid.side as f32;
+    if x<0.||y<0.||x>=n||y>=n{return;}
+    let cell=[x as u16,y as u16];
+    if right&&e.brush!=Brush::Select{e.brush=Brush::Select;e.ui_dirty=true;return;}
+    if left&&e.brush==Brush::Select{
+        e.selected=e.opened.as_ref().and_then(|s|retzar::selection::pointed(&s.mission,&s.library,&s.visuals,
+            [point.x,point.y],|_,o|o.id!=0&&o.selectable()).and_then(|i|s.mission.objects.get(i).map(|o|o.id)));
+        e.ui_dirty=true;return;
+    }
+    let op=if right{e.selected.map(|id|Edit::Move{id,cell})}
+        else if left{match e.brush{
+            Brush::Select=>None,Brush::Place(nation,class_id)=>Some(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation}),
+            Brush::Neutral(class_id)=>Some(Edit::Neutral{class_id,cell,amount:e.amount}),
+            Brush::Duplicate(id)=>Some(Edit::Duplicate{id,cell}),
+            Brush::Surface(kind)=>Some(Edit::Paint{cell,kind,radius:e.radius}),
+            Brush::Tree=>Some(Edit::Tree{cell,image:e.tree}),
+            Brush::Cliff=>Some(Edit::Cliff{cell,frame:Some(e.cliff)}),
+            Brush::EraseCliff=>Some(Edit::Cliff{cell,frame:None}),
+            Brush::Start=>Some(Edit::Player{owner:e.owner,change:PlayerEdit::Start(cell)}),
+        }}else{None};
+    if let Some(op)=op{apply(w,e,op);}
+}
+fn update(w:&mut World){
+    let (size,cursor)={
+        let mut q=w.query_filtered::<&Window,With<PrimaryWindow>>();
+        let Ok(win)=q.single(w)else{return};
+        (Vec2::new(win.width(),win.height()),win.cursor_position())
+    };
+    if size.x<1.||size.y<1.{return;}
+    let (left,right,held,released,alt,ctrl,actions,pan)={
+        let mouse=w.resource::<ButtonInput<MouseButton>>();let keys=w.resource::<ButtonInput<KeyCode>>();
+        let ctrl=keys.pressed(KeyCode::ControlLeft)||keys.pressed(KeyCode::ControlRight);
+        let shift=keys.pressed(KeyCode::ShiftLeft)||keys.pressed(KeyCode::ShiftRight);
+        let mut a=Vec::new();
+        if ctrl&&keys.just_pressed(KeyCode::KeyS){a.push(if shift{Action::SaveAs}else{Action::Save});}
+        if ctrl&&keys.just_pressed(KeyCode::KeyO){a.push(Action::Open);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyN){a.push(Action::New);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyZ){a.push(Action::Undo);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyY){a.push(Action::Redo);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::Copy);}
+        if keys.just_pressed(KeyCode::Delete){a.push(Action::Delete);}
+        if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
+        if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
+        if keys.just_pressed(KeyCode::KeyR){a.push(Action::Rotate);}
+        let x=keys.pressed(KeyCode::ArrowRight)as i32-keys.pressed(KeyCode::ArrowLeft)as i32;
+        let y=keys.pressed(KeyCode::ArrowUp)as i32-keys.pressed(KeyCode::ArrowDown)as i32;
+        (mouse.just_pressed(MouseButton::Left),mouse.just_pressed(MouseButton::Right),mouse.pressed(MouseButton::Left),mouse.just_released(MouseButton::Left),keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight),ctrl,a,Vec2::new(x as f32,y as f32))
+    };
+    let scroll=w.resource::<AccumulatedMouseScroll>().delta.y;
+    let dt=w.resource::<Time>().delta_secs().min(0.1);
+    w.resource_scope(|w,mut e:Mut<Editor>|{
+        let e=&mut *e;
+        for a in actions{act(w,e,a,size);}
+        let speed=450.*dt*e.scale;
+        e.center+=pan*speed;
+        if scroll!=0.{
+            if cursor.is_some_and(|p|p.x<PANEL as f32&&p.y>TOP as f32)&&matches!(e.page,Page::Objects|Page::Terrain){
+                act(w,e,Action::Scroll(if scroll>0.{-3}else{3}),size);
+            }else{e.scale=(e.scale*1.15f32.powf(-scroll.clamp(-4.,4.))).clamp(0.5,64.);}
+        }
+        let edge=e.edit.state.grid.side as f32*32.;
+        e.center=e.center.clamp(Vec2::new(-edge/2.,-edge*1.5),Vec2::new(edge*1.5,edge/2.));
+        if !held{e.last_paint=None;}
+        if let Some(p)=cursor{
+            let point=e.center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*e.scale;
+            let in_map=p.x>=PANEL as f32&&p.y>=TOP as f32&&p.x<size.x-SCROLL as f32&&p.y<size.y-BOTTOM as f32;
+            let (x,y)=((point.x/32.).floor(),(-point.y/32.).floor());
+            let cell=if in_map&&x>=0.&&y>=0.&&x<edge/32.&&y<edge/32.{Some([x as u16,y as u16])}else{None};
+            if e.hover_cell!=cell{e.hover_cell=cell;e.ui_dirty=true;}
+            let modal=matches!(e.page,Page::Players|Page::New|Page::Properties);
+            let mini_chrome=e.show_minimap&&e.mini.w>0&&Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28}.contains(p);
+            if e.show_minimap&&e.mini.contains(p)&&held&&!modal&&e.popup.is_none(){
+                let uv=Vec2::new((p.x-e.mini.x as f32)/e.mini.w as f32,(p.y-e.mini.y as f32)/e.mini.h as f32);
+                e.center=Vec2::new(uv.x*edge,-uv.y*edge)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.)*e.scale;
+                e.ui_dirty=true;
+            }else if left{
+                if let Some(a)=e.buttons.iter().rev().find(|(r,_)|r.contains(p)).map(|(_,a)|*a){
+                    act(w,e,a,size);
+                }else if e.popup.is_some(){e.popup=None;e.ui_dirty=true;}
+                else if !modal&&!mini_chrome&&in_map{
+                    if e.brush==Brush::Select&&(alt||ctrl){
+                        click_map(w,e,p,size,true,false);
+                        e.drag=e.selected.map(|id|(id,ctrl));
+                    }else{
+                        click_map(w,e,p,size,true,false);
+                        e.last_paint=cell;
+                    }
+                }
+            }else if right{
+                if e.popup.is_some(){e.popup=None;e.ui_dirty=true;}
+                else if !modal&&!mini_chrome&&in_map{click_map(w,e,p,size,false,true);}
+            }
+            if released{
+                if let Some((id,copy))=e.drag.take(){
+                    if let Some(cell)=cell.filter(|_|!modal&&!mini_chrome&&e.popup.is_none()){
+                        let op=if copy{Edit::Duplicate{id,cell}}else{Edit::Move{id,cell}};
+                        apply(w,e,op);
+                    }
+                }
+            }
+            if held&&!modal&&e.popup.is_none()&&!mini_chrome{
+                if p.x>=size.x-SCROLL as f32&&p.y>=TOP as f32&&p.y<size.y-BOTTOM as f32{
+                    let t=((p.y-TOP as f32)/(size.y-TOP as f32-BOTTOM as f32).max(1.)).clamp(0.,1.);
+                    e.center.y=-edge*t;e.ui_dirty=true;
+                }else if p.y>=size.y-BOTTOM as f32&&p.y<size.y-BOTTOM as f32+SCROLL as f32&&p.x>=PANEL as f32&&p.x<size.x-SCROLL as f32{
+                    let t=((p.x-PANEL as f32)/(size.x-PANEL as f32-SCROLL as f32).max(1.)).clamp(0.,1.);
+                    e.center.x=edge*t;e.ui_dirty=true;
+                }else if !left&&e.drag.is_none()&&cell.is_some()&&e.last_paint.is_some()&&cell!=e.last_paint&&matches!(e.brush,Brush::Surface(_)|Brush::Tree|Brush::Cliff|Brush::EraseCliff){
+                    e.last_paint=cell;
+                    click_map(w,e,p,size,true,false);
+                }
+            }
+        }else if released{e.drag=None;}
+        if pan!=Vec2::ZERO||scroll!=0.{e.ui_dirty=true;}
+        if let Some(mut t)=w.get_mut::<Transform>(e.camera.unwrap()){t.translation.x=e.center.x;t.translation.y=e.center.y;}
+        if let Some(mut p)=w.get_mut::<Projection>(e.camera.unwrap()){
+            if let Projection::Orthographic(p)=&mut *p{p.scale=e.scale;}
+        }
+        refresh_ui(w,e,size);
+    });
+}
+struct Canvas<'a>{image:Bitmap,font:&'a BitmapFont,buttons:Vec<(Rect,Action)>}
+impl Canvas<'_>{
+    fn fill(&mut self,r:Rect,color:[u8;4]){
+        let w=self.image.width as i32;let h=self.image.height as i32;
+        for y in r.y.max(0)..(r.y+r.h).min(h){for x in r.x.max(0)..(r.x+r.w).min(w){
+            let i=(y*w+x)as usize*4;self.image.rgba[i..i+4].copy_from_slice(&color);
+        }}
+    }
+    fn text(&mut self,x:i32,y:i32,max:i32,s:&str,c:[u8;3]){
+        let mut t=s.to_owned();
+        if self.font.measure(&t)>max.max(0)as usize{
+            while !t.is_empty()&&self.font.measure(&format!("{t}..."))>max.max(0)as usize{t.pop();}
+            t.push_str("...");
+        }
+        self.font.draw(&mut self.image.rgba,self.image.width as usize,self.image.height as usize,&t,x,y,c);
+    }
+    fn button(&mut self,r:Rect,label:&str,a:Action,active:bool){
+        self.bevel(r,active);
+        self.text(r.x+5,r.y+((r.h-16)/2).max(1),r.w-10,label,[0,0,0]);
+        self.buttons.push((r,a));
+    }
+    fn bevel(&mut self,r:Rect,down:bool){
+        self.fill(r,[192,192,192,255]);
+        let (hi,lo)=if down{([96,96,96,255],[255,255,255,255])}else{([255,255,255,255],[96,96,96,255])};
+        self.fill(Rect{x:r.x,y:r.y,w:r.w,h:1},hi);
+        self.fill(Rect{x:r.x,y:r.y,w:1,h:r.h},hi);
+        self.fill(Rect{x:r.x,y:r.y+r.h-1,w:r.w,h:1},lo);
+        self.fill(Rect{x:r.x+r.w-1,y:r.y,w:1,h:r.h},lo);
+    }
+    fn hit(&mut self,r:Rect,a:Action){self.buttons.push((r,a));}
+    fn blit(&mut self,x:i32,y:i32,b:&Bitmap){
+        let w=self.image.width as i32;let h=self.image.height as i32;
+        for sy in 0..b.height as i32{for sx in 0..b.width as i32{
+            let (dx,dy)=(x+sx,y+sy);if dx<0||dy<0||dx>=w||dy>=h{continue;}
+            let i=(dy*w+dx)as usize*4;let j=(sy*b.width as i32+sx)as usize*4;
+            self.image.rgba[i..i+4].copy_from_slice(&b.rgba[j..j+4]);
+        }}
+    }
+}
+fn label_brush(e:&Editor)->String{match e.brush{
+    Brush::Select=>"Zaznaczanie".into(),
+    Brush::Place(n,c)=>e.palette.iter().find(|(nn,id,_)|*nn==n&&*id==c).map(|(_,_,s)|format!("{}: {s}",race(n))).unwrap_or("Wstaw obiekt".into()),
+    Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
+    Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Surface(k)=>format!("Teren {k}, pedzel {}",e.radius),
+    Brush::Tree=>format!("Drzewo {}",e.tree),Brush::Cliff=>format!("Klif {}",e.cliff),
+    Brush::EraseCliff=>"Usun klif".into(),Brush::Start=>"Ustaw start gracza".into(),
+}}
+#[derive(Clone)]
+struct TreeRow{label:String,level:i32,group:Option<bool>,action:Action,active:bool}
+fn tree_rows(e:&Editor)->Vec<TreeRow>{
+    let mut rows=Vec::new();
+    if e.category==0{
+        for (i,label) in ["Powierzchnia","Drzewa","Klify","Surowce i natura"].into_iter().enumerate(){
+            let open=e.terrain_groups[i];
+            rows.push(TreeRow{label:label.into(),level:0,group:Some(open),action:Action::TerrainGroup(i as u8),active:false});
+            if !open{continue}
+            let mut add=|label:String,a:Action,active:bool|rows.push(TreeRow{label,level:1,group:None,action:a,active});
+            match i{
+                0=>for k in 0..8u8{add(if k==0{"Woda".into()}else{format!("Teren {k}")},Action::Brush(Brush::Surface(k)),e.brush==Brush::Surface(k));},
+                1=>{
+                    add("Usun drzewa".into(),Action::Tree(-(e.tree as i8)),e.brush==Brush::Tree&&e.tree==0);
+                    add(format!("Drzewo {}",e.tree),Action::Brush(Brush::Tree),e.brush==Brush::Tree&&e.tree!=0);
+                    add("Poprzednie drzewo".into(),Action::Tree(-1),false);
+                    add("Nastepne drzewo".into(),Action::Tree(1),false);
+                },
+                2=>{
+                    add(format!("Klif {}",e.cliff),Action::Brush(Brush::Cliff),e.brush==Brush::Cliff);
+                    add("Poprzedni klif".into(),Action::Cliff(-1),false);
+                    add("Nastepny klif".into(),Action::Cliff(1),false);
+                    add("Usun klif".into(),Action::Brush(Brush::EraseCliff),e.brush==Brush::EraseCliff);
+                },
+                _=>for &(id,label) in templates::NEUTRAL_CLASSES{
+                    add(label.into(),Action::Brush(Brush::Neutral(id)),e.brush==Brush::Neutral(id));
+                },
+            }
+        }
+    }else if e.category!=3{
+        for nation in world::editor_catalog::selectable_nations(){
+            let open=e.expanded.get(nation as usize).copied().unwrap_or(false);
+            rows.push(TreeRow{label:race(nation).into(),level:0,group:Some(open),action:Action::Group(nation),active:false});
+            if !open{continue;}
+            for (n,id,label) in &e.palette{
+                if *n!=nation || world::class::is_unit(*id)!=(e.category==1){continue;}
+                let brush=Brush::Place(nation,*id);
+                rows.push(TreeRow{label:label.clone(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
+            }
+        }
+    }
+    rows
+}
+const COLORS:[[u8;4];8]=[[0,0,192,255],[224,0,0,255],[0,176,0,255],[176,0,176,255],[238,218,0,255],[0,184,184,255],[144,80,0,255],[242,144,0,255]];
+const BLACK:[u8;3]=[0,0,0];
+const GREY:[u8;4]=[192,192,192,255];
+fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool){
+    c.bevel(r,active);c.hit(r,a);
+    let x=r.x+5;let y=r.y+5;
+    let mut fill=|dx,dy,w,h,col|c.fill(Rect{x:x+dx,y:y+dy,w,h},col);
+    let k=[0,0,0,255];let white=[255,255,255,255];let dark=[80,80,80,255];
+    match id{
+        0=>{fill(1,0,12,16,k);fill(2,1,10,14,white);fill(9,1,3,4,dark);}
+        1=>{fill(0,3,15,12,k);fill(1,4,13,10,[225,191,70,255]);fill(1,1,7,4,[248,226,141,255]);fill(3,6,12,7,[255,224,100,255]);}
+        2=>{fill(0,0,16,16,k);fill(1,1,14,14,[35,35,108,255]);fill(4,1,9,5,white);fill(3,9,10,6,white);fill(8,1,2,4,k);}
+        3=>{for i in 0..11{fill(2,i,(i/2+1).min(7),1,k);}fill(5,9,3,6,k);}
+        4=>{for i in 0..13{fill(i+1,i+1,3,2,[160,0,0,255]);fill(13-i,i+1,3,2,[160,0,0,255]);}}
+        5=>{fill(0,1,14,15,dark);fill(1,2,12,13,white);for i in [5,8,11]{fill(3,i,8,1,k);}}
+        6=>{fill(1,1,15,14,k);fill(2,2,13,12,[242,242,242,255]);fill(2,2,13,3,[0,0,128,255]);fill(3,7,3,6,[150,150,150,255]);}
+        7=>{fill(1,3,14,10,[0,90,170,255]);fill(4,1,8,14,[0,90,170,255]);fill(4,3,5,5,[18,150,60,255]);fill(9,9,5,4,[18,150,60,255]);}
+        8|9=>{let b=if id==8{0}else{10};for i in 0..6{let xx=if id==8{b+i}else{b-i};fill(xx,6-i,1,2*i+1,k);}fill(5,6,9,2,k);}
+        10=>{fill(1,1,15,14,k);fill(2,2,13,12,[30,110,30,255]);fill(4,4,9,8,[225,225,225,255]);fill(5,5,7,6,[30,110,30,255]);}
+        _=>{fill(3,1,10,2,k);fill(11,3,2,4,k);fill(7,7,5,2,k);fill(7,9,2,2,k);fill(7,13,2,2,k);}
+    }
+}
+fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2){
+    let dims=[size.x.round()as i32,size.y.round()as i32];
+    if !e.ui_dirty&&e.last_size==dims{return;}
+    let selected=e.opened.as_ref().and_then(|s|s.mission.objects.iter().find(|o|Some(o.id)==e.selected).map(|o|(o,s)));
+    let mark=e.marker.unwrap();
+    let mut info="Brak zaznaczenia".to_owned();
+    if let Some((o,s))=selected{
+        info=format!("{} #{} | G{} | {} | HP {}/{} | {},{}",s.library.class_label(o),o.id,o.owner,race(o.civilization),o.health,o.max_health,o.x,o.y);
+        let [fw,fh]=if o.building()||matches!(o.class,world::class::RES_GOLD|world::class::RES_STONE){s.library.cell_footprint(o)}
+            else if o.class==world::class::FISHPATCH{[2,2]}else{world::unit_cells(o.class)};
+        let sz=Vec2::new(fw as f32*32.,fh as f32*32.);
+        if let Some(mut sprite)=w.get_mut::<Sprite>(mark){sprite.custom_size=Some(sz);}
+        if let Some(mut t)=w.get_mut::<Transform>(mark){t.translation.x=o.x as f32*32.+sz.x/2.;t.translation.y=-(o.y as f32*32.+sz.y/2.);}
+        if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Visible;}
+    }else if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Hidden;}
+    // Classic red/green cursor footprint. It never writes a record.
+    if e.brush!=Brush::Select{
+        let preview=if let (Some(cell),Some(s))=(e.hover_cell,e.opened.as_ref()){
+            match e.brush{
+                Brush::Place(nation,class_id)=>{
+                    let (sz,valid)=e.edit.placement_preview(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation},&s.library);
+                    Some((cell,sz,valid))
+                }
+                Brush::Neutral(class_id)=>{
+                    let (sz,valid)=e.edit.placement_preview(Edit::Neutral{class_id,cell,amount:e.amount},&s.library);
+                    Some((cell,sz,valid))
+                }
+                Brush::Surface(_)=>Some(([cell[0].saturating_sub(e.radius as u16),cell[1].saturating_sub(e.radius as u16)],[(e.radius as usize)*2+1;2],true)),
+                Brush::Tree|Brush::Cliff|Brush::EraseCliff|Brush::Start=>Some((cell,[1,1],true)),
+                _=>None,
+            }
+        }else{None};
+        if let Some((cell,[fw,fh],valid))=preview{
+            let sz=Vec2::new(fw as f32*32.,fh as f32*32.);
+            if let Some(mut sprite)=w.get_mut::<Sprite>(mark){
+                sprite.custom_size=Some(sz);sprite.color=if valid{Color::srgba(0.1,0.9,0.2,0.35)}else{Color::srgba(0.9,0.1,0.1,0.45)};
+            }
+            if let Some(mut t)=w.get_mut::<Transform>(mark){
+                t.translation.x=cell[0]as f32*32.+sz.x/2.;t.translation.y=-(cell[1]as f32*32.+sz.y/2.);
+            }
+            if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Visible;}
+        }else if let Some(mut v)=w.get_mut::<Visibility>(mark){*v=Visibility::Hidden;}
+    }else if let Some(mut sprite)=w.get_mut::<Sprite>(mark){sprite.color=Color::srgba(0.2,0.9,0.3,0.25);}
+
+    let [width,height]=dims;
+    if width<640||height<480||width>8192||height>8192{return;}
+    let mut c=Canvas{image:Bitmap{width:width as u32,height:height as u32,rgba:vec![0;width as usize*height as usize*4]},font:&e.font,buttons:vec![]};
+    // Classic Windows 9x chrome, no game HUD and no brown texture.
+    c.fill(Rect{x:0,y:0,w:width,h:TOP},GREY);
+    let menus=[("Plik",0u8,48),("Edycja",1,65),("Widok",2,65),("Mapa",3,56),("Pomoc",4,66)];
+    let mut mx=2;
+    let mut origins=[0;5];
+    for (label,i,ww) in menus{
+        origins[i as usize]=mx;
+        let r=Rect{x:mx,y:0,w:ww,h:20};
+        if e.popup==Some(i){c.bevel(r,true);}
+        c.text(mx+6,2,ww-8,label,BLACK);c.hit(r,Action::Menu(i));mx+=ww;
+    }
+    c.fill(Rect{x:0,y:20,w:width,h:1},[100,100,100,255]);
+    let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(4,Action::Delete),
+        (5,Action::Properties),(6,Action::Tab(1)),(7,Action::Mini),(8,Action::Undo),(9,Action::Redo),(10,Action::Fit),(11,Action::Help)];
+    let mut tx=4;
+    for (i,a) in tools{
+        toolbar_icon(&mut c,Rect{x:tx,y:23,w:25,h:26},i,a,i==3&&e.brush==Brush::Select||i==7&&e.show_minimap);
+        tx+=27;
+        if i==2||i==5||i==9{tx+=5;}
+    }
+    tx+=6;
+    for owner in 1..=8u8{
+        let r=Rect{x:tx,y:24,w:23,h:24};
+        c.bevel(r,e.owner==owner);c.hit(r,Action::OwnerPick(owner));
+        let k=e.edit.state.mission.kingdoms.get(owner as usize-1);
+        let ix=k.map(|k|k.color.saturating_sub(1)as usize).unwrap_or(owner as usize-1).min(7);
+        c.fill(Rect{x:tx+4,y:28,w:15,h:15},COLORS[ix]);
+        if k.is_some_and(|k|!k.active){c.fill(Rect{x:tx+4,y:39,w:15,h:2},[128,128,128,255]);}
+        tx+=25;
+    }
+    if width-tx>=108{
+        for (i,rad) in [0u8,1,2,3,5,8].into_iter().enumerate(){
+            let r=Rect{x:tx,y:24,w:19,h:24};c.bevel(r,e.radius==rad);c.hit(r,Action::RadiusSet(rad));
+            let sz=3+i as i32*2;c.fill(Rect{x:tx+(19-sz)/2,y:24+(24-sz)/2,w:sz,h:sz},[0,0,0,255]);tx+=20;
+        }
+    }
+    // White workspace tree, compact unadorned text and bottom tabs.
+    c.fill(Rect{x:0,y:TOP,w:PANEL,h:height-TOP-20},GREY);
+    c.bevel(Rect{x:2,y:TOP+2,w:PANEL-4,h:height-TOP-47},true);
+    let tree_top=TOP+5;
+    let tree_end=height-72;
+    c.fill(Rect{x:5,y:tree_top,w:PANEL-24,h:tree_end-tree_top},[255,255,255,255]);
+    let rows=tree_rows(e);
+    let capacity=((tree_end-tree_top)/18).max(1)as usize;
+    e.scroll=e.scroll.min(rows.len().saturating_sub(capacity));
+    for (i,row) in rows.iter().skip(e.scroll).take(capacity).enumerate(){
+        let y=tree_top+i as i32*18;let x=9+row.level*15;
+        if row.active{c.fill(Rect{x:x+16,y,w:PANEL-x-39,h:18},[0,0,128,255]);}
+        if let Some(open)=row.group{
+            c.fill(Rect{x,y:y+4,w:9,h:9},[128,128,128,255]);
+            c.fill(Rect{x:x+1,y:y+5,w:7,h:7},[255,255,255,255]);
+            c.fill(Rect{x:x+2,y:y+8,w:5,h:1},[0,0,0,255]);
+            if !open{c.fill(Rect{x:x+4,y:y+6,w:1,h:5},[0,0,0,255]);}
+        }else{c.fill(Rect{x:x-10,y:y+8,w:15,h:1},[180,180,180,255]);}
+        c.text(x+16,y+1,PANEL-x-41,&row.label,if row.active{[255,255,255]}else{BLACK});
+        c.hit(Rect{x:5,y,w:PANEL-24,h:18},row.action);
+    }
+    if e.category==3{c.text(10,tree_top+4,PANEL-35,"Przedmioty: jeszcze brak",BLACK);}
+    let sy=tree_top;let sh=tree_end-tree_top;
+    c.fill(Rect{x:PANEL-18,y:sy,w:15,h:sh},[220,220,220,255]);
+    c.button(Rect{x:PANEL-18,y:sy,w:15,h:18},"^",Action::Scroll(-1),false);
+    c.button(Rect{x:PANEL-18,y:tree_end-18,w:15,h:18},"v",Action::Scroll(1),false);
+    let track=(sh-36).max(1);
+    let thumb=(track*capacity as i32/rows.len().max(capacity)as i32).clamp(10.min(track),track);
+    let thumb_y=sy+18+(track-thumb)*e.scroll as i32/rows.len().saturating_sub(capacity).max(1)as i32;
+    c.bevel(Rect{x:PANEL-18,y:thumb_y,w:15,h:thumb},false);
+    if thumb_y>sy+18{c.hit(Rect{x:PANEL-18,y:sy+18,w:15,h:thumb_y-sy-18},Action::Scroll(-(capacity.min(100)as i8)));}
+    if thumb_y+thumb<tree_end-18{c.hit(Rect{x:PANEL-18,y:thumb_y+thumb,w:15,h:tree_end-18-thumb_y-thumb},Action::Scroll(capacity.min(100)as i8));}
+    let opt=height-69;
+    if e.category==0&&matches!(e.brush,Brush::Neutral(_)){
+        c.button(Rect{x:5,y:opt,w:25,h:22},"-",Action::Amount(-500),false);
+        c.text(34,opt+3,145,&format!("Ilosc: {}",e.amount),BLACK);
+        c.button(Rect{x:PANEL-32,y:opt,w:25,h:22},"+",Action::Amount(500),false);
+    }else{
+        c.text(8,opt+3,PANEL-16,&format!("{} | R:{}",label_brush(e),e.orientation),BLACK);
+    }
+    let tab_y=height-44;
+    for (i,(label,ww)) in [("Teren",46),("Budynki",60),("Jedn.",47),("Przedm.",60)].into_iter().enumerate(){
+        let cat=[0u8,2,1,3][i];
+        let x=2+[0,46,106,153][i];
+        c.button(Rect{x,y:tab_y,w:ww,h:23},label,Action::Tab(cat),cat==e.category);
+    }
+    // Real navigation rails around the map and status at the bottom.
+    c.fill(Rect{x:width-SCROLL,y:TOP,w:SCROLL,h:height-TOP-BOTTOM},[224,224,224,255]);
+    c.fill(Rect{x:PANEL,y:height-BOTTOM,w:width-PANEL,h:SCROLL},[224,224,224,255]);
+    let edge=e.edit.state.grid.side as f32*32.;
+    let rail_w=(width-PANEL-SCROLL).max(1);let rail_h=(height-TOP-BOTTOM).max(1);
+    let tw=(rail_w as f32*(rail_w as f32*e.scale/edge).clamp(0.06,1.))as i32;
+    let th=(rail_h as f32*(rail_h as f32*e.scale/edge).clamp(0.06,1.))as i32;
+    c.bevel(Rect{x:PANEL+((rail_w-tw)as f32*(e.center.x/edge).clamp(0.,1.))as i32,y:height-BOTTOM,w:tw,h:SCROLL},false);
+    c.bevel(Rect{x:width-SCROLL,y:TOP+((rail_h-th)as f32*(-e.center.y/edge).clamp(0.,1.))as i32,w:SCROLL,h:th},false);
+    c.fill(Rect{x:0,y:height-20,w:width,h:20},GREY);
+    c.bevel(Rect{x:1,y:height-19,w:width-225,h:18},true);
+    c.text(5,height-17,width-236,&format!("{}{} | {} | {}",if e.dirty{"* "}else{""},e.status,label_brush(e),e.stem),BLACK);
+    c.bevel(Rect{x:width-224,y:height-19,w:133,h:18},true);
+    c.text(width-220,height-17,125,&format!("G{} {}",e.owner,e.edit.state.mission.kingdoms.get(e.owner as usize-1).map_or("?",|k|race(k.civilization))),BLACK);
+    c.bevel(Rect{x:width-90,y:height-19,w:88,h:18},true);
+    c.text(width-86,height-17,82,&e.hover_cell.map(|[x,y]|format!("{x}, {y}")).unwrap_or_default(),BLACK);
+    e.mini=Rect{x:0,y:0,w:0,h:0};
+    if e.show_minimap{
+        let r=Rect{x:width-205,y:TOP+5,w:184,h:204};
+        c.bevel(r,false);
+        c.fill(Rect{x:r.x+2,y:r.y+2,w:r.w-4,h:19},[0,0,128,255]);
+        c.text(r.x+6,r.y+3,150,"Minimapa",[255,255,255]);
+        c.button(Rect{x:r.x+r.w-22,y:r.y+3,w:17,h:16},"x",Action::Mini,false);
+        e.mini=Rect{x:r.x+4,y:r.y+24,w:176,h:176};
+        if let Some(s)=&e.opened{let m=s.cells.nearest(176,176);c.blit(e.mini.x,e.mini.y,&m);}
+    }
+    // The settings and properties are separate classic dialog-like windows,
+    // leaving the workspace available after closing them.
+    if matches!(e.page,Page::New|Page::Players|Page::Properties){
+        let dw=430;let dh=if e.page==Page::Players{410}else{230};
+        let dx=(width-dw)/2;let dy=(height-dh)/2;
+        c.buttons.clear();
+        c.bevel(Rect{x:dx,y:dy,w:dw,h:dh},false);
+        c.fill(Rect{x:dx+2,y:dy+2,w:dw-4,h:22},[0,0,128,255]);
+        c.text(dx+7,dy+5,dw-35,match e.page{Page::New=>"Nowa mapa",Page::Players=>"Wlasciwosci krolestw",_=>"Wlasciwosci obiektu"},[255,255,255]);
+        c.button(Rect{x:dx+dw-23,y:dy+4,w:18,h:18},"x",Action::CloseDialog,false);
+        let y=dy+35;
+        match e.page{
+            Page::New=>{
+                c.text(dx+15,y,140,"Rozmiar mapy:",BLACK);
+                c.button(Rect{x:dx+160,y:y-3,w:26,h:24},"-",Action::Size(-1),false);
+                c.text(dx+195,y,150,&format!("{} x {}",newmap::SIZES[e.size_index],newmap::SIZES[e.size_index]),BLACK);
+                c.button(Rect{x:dx+dw-42,y:y-3,w:26,h:24},"+",Action::Size(1),false);
+                c.text(dx+15,y+35,140,"Zestaw terenu:",BLACK);
+                c.button(Rect{x:dx+160,y:y+30,w:dw-176,h:26},&format!("{}   v",e.biomes[e.biome_index]),Action::Biome,false);
+                c.button(Rect{x:dx+15,y:y+76,w:dw-30,h:26},"Wyczysc obiekty obecnej mapy",Action::Blank,false);
+                c.button(Rect{x:dx+dw-204,y:dy+dh-38,w:88,h:26},"OK",Action::Create,false);
+                c.button(Rect{x:dx+dw-108,y:dy+dh-38,w:92,h:26},"Anuluj",Action::CloseDialog,false);
+            }
+            Page::Players=>{
+                for n in 1..=8u8{c.button(Rect{x:dx+15+(n as i32-1)*49,y,w:46,h:23},&format!("G{n}"),Action::OwnerPick(n),e.owner==n);}
+                if let Some(k)=e.edit.state.mission.kingdoms.get(e.owner as usize-1){
+                    let values=[(format!("Aktywny: {}",if k.active{"tak"}else{"nie"}),Action::Active),
+                        (format!("Nacja: {}",race(k.civilization)),Action::Nation),(format!("Kolor: {}",k.color),Action::Color),
+                        (format!("Druzyna: {}",k.team),Action::Team),(format!("Komputer: {}",if k.computer{"tak"}else{"nie"}),Action::Computer)];
+                    for (i,(s,a)) in values.iter().enumerate(){c.button(Rect{x:dx+15,y:y+36+i as i32*28,w:dw-30,h:25},s,*a,false);}
+                    for (i,n) in ["Zloto","Kamien","Zywnosc","Drewno"].iter().enumerate(){
+                        let yy=y+182+i as i32*25;
+                        c.text(dx+20,yy+3,230,&format!("{n}: {}",k.resources[i]),BLACK);
+                        c.button(Rect{x:dx+dw-82,y:yy,w:29,h:23},"-",Action::Resource(i,-500),false);
+                        c.button(Rect{x:dx+dw-47,y:yy,w:29,h:23},"+",Action::Resource(i,500),false);
+                    }
+                }
+                c.button(Rect{x:dx+15,y:dy+dh-38,w:174,h:26},"Punkt startowy",Action::Brush(Brush::Start),false);
+                c.button(Rect{x:dx+dw-108,y:dy+dh-38,w:92,h:26},"Zamknij",Action::CloseDialog,false);
+            }
+            _=>{
+                c.text(dx+15,y,dw-30,&info,BLACK);
+                if let Some((o,s))=selected{
+                    c.text(dx+15,y+32,dw-30,&format!("Klasa: {}  |  Nacja ID: {}",o.class,o.civilization),BLACK);
+                    c.text(dx+15,y+55,dw-30,&format!("Sekcja grafiki: {}",s.library.image_for(o).unwrap_or_default()),BLACK);
+                    c.text(dx+15,y+80,dw-30,"Wlasciwosci tylko do odczytu w tym wydaniu.",BLACK);
+                }
+                c.button(Rect{x:dx+dw-108,y:dy+dh-38,w:92,h:26},"OK",Action::CloseDialog,false);
+            }
+        }
+    }
+    if let Some(i)=e.popup.filter(|_|!matches!(e.page,Page::New|Page::Players|Page::Properties)){
+        let items:Vec<(&str,Action)>=match i{
+            0=>vec![("Nowa...                 Ctrl+N",Action::New),("Otworz...              Ctrl+O",Action::Open),("Zapisz                  Ctrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
+            1=>vec![("Cofnij                   Ctrl+Z",Action::Undo),("Ponow                  Ctrl+Y",Action::Redo),("Zaznaczanie          Esc",Action::Select),("Usun                    Del",Action::Delete),("Kopiuj                  Ctrl+D",Action::Copy),("Wlasciwosci obiektu",Action::Properties),("Obrot                    R",Action::Rotate)],
+            2=>vec![("Minimapa",Action::Mini),("Cala mapa             Home",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+            3=>vec![("Wlasciwosci graczy...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
+            _=>vec![("Sterowanie",Action::Help)],
+        };
+        let x=origins[i as usize];let y=20;let ww=228;
+        c.bevel(Rect{x,y,w:ww,h:items.len()as i32*23+4},false);
+        for (j,(label,a)) in items.into_iter().enumerate(){
+            let rr=Rect{x:x+2,y:y+2+j as i32*23,w:ww-4,h:23};
+            c.fill(rr,GREY);c.text(rr.x+6,rr.y+3,rr.w-12,label,BLACK);c.hit(rr,a);
+        }
+    }
+    e.buttons=c.buttons;
+    let im=w.resource_mut::<Assets<Image>>().add(gpu_image(c.image));
+    if let Some(mut s)=w.get_mut::<Sprite>(e.overlay.unwrap()){s.image=im.clone();s.custom_size=Some(size);}
+    if let Some(old)=e.image.replace(im){w.resource_mut::<Assets<Image>>().remove(old.id());}
+    e.last_size=dims;e.ui_dirty=false;
+}

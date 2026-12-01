@@ -1,0 +1,365 @@
+//! Combined native editing document. All changes are proposals, validated by
+//! the production WMP reader before the UI renders and commits them.
+//! History holds compact WMP snapshots, not copies of GPU assets.
+use super::{hpfs, records, save, templates};
+use crate::{hpfs::Container, map::MapGrid, world::{self, class, MissionWorld, MapObject, ObjectLibrary}};
+use std::{collections::BTreeMap, io, path::Path};
+
+const HISTORY_COUNT: usize = 64;
+const HISTORY_BYTES: usize = 64*1024*1024;
+type EditResult<T> = Result<T, &'static str>;
+
+pub struct State {
+    bytes: Vec<u8>,
+    pub grid: MapGrid,
+    pub mission: MissionWorld,
+    pub biome: String,
+}
+fn decode(bytes: Vec<u8>) -> crate::Result<State> {
+    let c=Container::from_bytes(bytes.clone())?;
+    let mut headers=c.entries.iter().filter(|e|e.name.to_ascii_lowercase().ends_with(".header"));
+    let h=headers.next().ok_or("Brak naglowka WMP")?.name.clone();
+    if headers.next().is_some(){return Err("Tylko pojedyncze mapy WMP".into());}
+    let grid=MapGrid::read(&c,&h)?;
+    let biome=crate::terrain::biome_of(&c.get(&h)?)?;
+    let mission=MissionWorld::read_original(&c,&grid)?;
+    super::scene::SceneSession::open(&bytes,mission.clone(),&grid)?;
+    Ok(State{bytes,grid,mission,biome})
+}
+fn key(grid:&MapGrid,suffix:&str)->Vec<u8>{
+    format!("{}.{suffix}",grid.name).replace('\\',"/").to_ascii_lowercase().chars().map(|c|c as u8).collect()
+}
+fn data<'a>(a:&'a hpfs::Archive,k:&[u8])->EditResult<&'a [u8]>{
+    a.files.get(k).map(|m|m.data.as_slice()).ok_or("Brak wymaganego elementu WMP")
+}
+fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
+    let h=data(a,&key(&s.grid,"header"))?;
+    if crate::script::counts(h)[..3].iter().any(|&v|v!=0) ||
+        ["events","actions","rules","objext","sounds"].iter().any(|suffix|
+            a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty())) ||
+        s.mission.campaign || s.mission.conversation_error.is_some() ||
+        !s.mission.conversations.is_empty() || !s.mission.sounds.is_empty(){
+        return Err("Edycja map ze skryptami, opisami obiektow lub dzwiekami zablokowana");
+    }
+    Ok(())
+}
+fn safe_remove(r:&records::Record)->bool{
+    let Ok(c)=r.class() else{return false};
+    let p=&r.payload;
+    // Unknown reference-bearing tails must never be silently discarded or
+    // left dangling. Constructor-backed common records and geometry only.
+    let resource=matches!(c,class::RES_GOLD|class::RES_STONE|class::FISHPATCH);
+    if resource {
+        return p[4..8]==[0;4] && p[28..56].iter().all(|&b|b==0) &&
+            (if c==class::FISHPATCH{p.len()==60}else{p.len()==64});
+    }
+    if p.len()!=56 && !(p.len()==64 &&
+        matches!(c,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD|class::BRIDGE)){return false;}
+    p[4..8]==[0;4] && p[28..56].iter().all(|&b|b==0) &&
+        (p.len()==56 || p[58..].iter().all(|&b|b==0))
+}
+fn object_pos(s:&State,id:u16)->EditResult<usize>{
+    if id==0{return Err("Nie wybrano obiektu");}
+    s.mission.objects.iter().position(|o|o.id==id).ok_or("Brak obiektu")
+}
+fn same_object(a:&MapObject,b:&MapObject)->bool{
+    (a.id,a.class,a.owner,a.civilization,a.x,a.y,a.health,a.max_health,a.variant,a.flags)
+        ==(b.id,b.class,b.owner,b.civilization,b.x,b.y,b.health,b.max_health,b.variant,b.flags)
+        && a.data==b.data
+}
+#[derive(Clone,Copy,Debug)]
+pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Resources([u32;4]),Start([u16;2])}
+#[derive(Clone,Copy,Debug)]
+pub enum Edit {
+    Move{ id:u16, cell:[u16;2] },
+    Place{ owner:u8, nation:u8, class_id:usize, cell:[u16;2], orientation:u8 },
+    Neutral{class_id:usize,cell:[u16;2],amount:u32},
+    Delete{ id:u16 },
+    Duplicate{ id:u16, cell:[u16;2] },
+    Paint{ cell:[u16;2], kind:u8, radius:u8 },
+    Tree{ cell:[u16;2], image:u8 },
+    Cliff{cell:[u16;2],frame:Option<u8>},
+    Player{ owner:u8, change:PlayerEdit },
+    Blank,
+}
+pub struct Proposal{ pub state:State, pub selected:Option<u16> }
+pub struct Workspace{
+    original:Vec<u8>,
+    pub state:State,
+    undo:Vec<Vec<u8>>,
+    redo:Vec<Vec<u8>>,
+}
+fn put_word(p:&mut [u8],offset:usize,v:u16){p[offset..offset+2].copy_from_slice(&v.to_le_bytes());}
+fn put_cell(p:&mut [u8],cell:[u16;2]){put_word(p,8,cell[0]);put_word(p,10,cell[1]);}
+
+impl Workspace{
+    pub fn open(raw:Vec<u8>)->crate::Result<Self>{
+        let state=decode(raw.clone())?;
+        Ok(Self{original:raw,state,undo:Vec::new(),redo:Vec::new()})
+    }
+    pub fn mission(&self)->MissionWorld{self.state.mission.clone()}
+    pub fn can_undo(&self)->bool{!self.undo.is_empty()}
+    pub fn can_redo(&self)->bool{!self.redo.is_empty()}
+    pub fn undo_preview(&self)->crate::Result<Option<State>>{self.undo.last().cloned().map(decode).transpose()}
+    pub fn redo_preview(&self)->crate::Result<Option<State>>{self.redo.last().cloned().map(decode).transpose()}
+    fn push(stack:&mut Vec<Vec<u8>>,value:Vec<u8>){
+        if value.len()>HISTORY_BYTES{stack.clear();return;}
+        stack.push(value);
+        let mut bytes=stack.iter().map(Vec::len).sum::<usize>();
+        while stack.len()>HISTORY_COUNT || bytes>HISTORY_BYTES {bytes-=stack.remove(0).len();}
+    }
+    /// The caller renders the proposed State successfully before commit.
+    pub fn commit(&mut self,next:State){
+        if next.bytes==self.state.bytes{return;}
+        let old=std::mem::replace(&mut self.state,next);
+        Self::push(&mut self.undo,old.bytes);
+        self.redo.clear();
+    }
+    pub fn commit_undo(&mut self,next:State){
+        if self.undo.last()!=Some(&next.bytes){return;}
+        self.undo.pop();
+        let old=std::mem::replace(&mut self.state,next);
+        Self::push(&mut self.redo,old.bytes);
+    }
+    pub fn commit_redo(&mut self,next:State){
+        if self.redo.last()!=Some(&next.bytes){return;}
+        self.redo.pop();
+        let old=std::mem::replace(&mut self.state,next);
+        Self::push(&mut self.undo,old.bytes);
+    }
+    /// Rebuild once from the original archive to avoid accumulating dead
+    /// allocation pages on each insertion/deletion. All unrelated members
+    /// remain byte-identical.
+    fn rewrite(&self,a:&hpfs::Archive,changes:BTreeMap<Vec<u8>,Vec<u8>>)->crate::Result<State>{
+        let original=hpfs::read(&self.original)?;
+        let mut replacements=BTreeMap::new();
+        if original.files.keys().ne(a.files.keys()){return Err("Zmieniono katalog WMP".into());}
+        let allowed=["objects","header","tiles","kingdominfo"].map(|s|key(&self.state.grid,s));
+        for (k,m) in &a.files{
+            let value=changes.get(k).unwrap_or(&m.data);
+            if value!=&original.files[k].data{
+                if !allowed.contains(k){return Err("Zmieniono dane poza edytorem".into());}
+                replacements.insert(k.clone(),value.clone());
+            }
+        }
+        let bytes=hpfs::rewrite(&self.original,&replacements)?;
+        decode(bytes)
+    }
+    /// Cursor preview uses the same constructor and placement test as the
+    /// eventual transaction, without writing or decoding another archive.
+    pub fn placement_preview(&self,op:Edit,lib:&ObjectLibrary)->([usize;2],bool){
+        let s=&self.state;
+        let object=match op{
+            Edit::Place{owner,nation,class_id,cell,orientation}=>templates::create_oriented_for_nation(
+                lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed),
+            Edit::Neutral{class_id,cell,amount}=>templates::create_neutral(lib,&s.mission,class_id,cell,amount),
+            _=>return ([1,1],false),
+        };
+        let Ok((o,_))=object else{return ([1,1],false);};
+        let cell=[o.x,o.y];
+        let size=if o.class==class::FISHPATCH{[2,2]}
+            else if class::is_unit(o.class){world::unit_cells(o.class)}else{lib.cell_footprint(&o)};
+        let mut mission=s.mission.clone();
+        let i=mission.objects.len();mission.objects.push(o);
+        (size,crate::gameplay::editor_can_move(&s.grid,&mission,lib,i,cell))
+    }
+    pub fn propose(&self,op:Edit,lib:&ObjectLibrary)->crate::Result<Proposal>{
+        let s=&self.state;
+        let a=hpfs::read(&s.bytes)?;
+        no_scripts(s,&a)?;
+        let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
+        let kn=key(&s.grid,"kingdominfo");let tn=key(&s.grid,"tiles");
+        let header=data(&a,&hn)?;
+        let mut recs=records::decode(data(&a,&on)?,header)?;
+        let mut expected=s.mission.clone();
+        let mut grid=s.grid.clone();
+        let mut changes=BTreeMap::new();
+        let mut objects_changed=false;
+        let mut selected=None;
+        let mut king_expected=None;
+        match op{
+            Edit::Move{id,cell}=>{
+                let i=object_pos(s,id)?;
+                let o=&s.mission.objects[i];
+                if !o.selectable() || !o.name.is_empty() || o.flags!=0 ||
+                    !crate::gameplay::editor_can_move(&s.grid,&s.mission,lib,i,cell){
+                    return Err("Nieprawidlowe miejsce lub obiekt".into());
+                }
+                let r=recs.get_mut(i).ok_or("Obiekt nie jest rekordem WMP")?;
+                put_cell(&mut r.payload,cell);
+                let o=&mut expected.objects[i];o.x=cell[0];o.y=cell[1];put_cell(&mut o.data,cell);
+                selected=Some(id);objects_changed=true;
+            }
+            Edit::Place{owner,nation,class_id,cell,orientation}=>{
+                let (o,r)=templates::create_oriented_for_nation(lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed)?;
+                selected=Some(o.id);
+                let i=expected.objects.len();
+                expected.objects.push(o);
+                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
+                recs.push(r);objects_changed=true;
+            }
+            Edit::Neutral{class_id,cell,amount}=>{
+                let (o,r)=templates::create_neutral(lib,&s.mission,class_id,cell,amount)?;
+                selected=Some(o.id);
+                let i=expected.objects.len();expected.objects.push(o);
+                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
+                recs.push(r);objects_changed=true;
+            }
+            Edit::Delete{id}=>{
+                let i=object_pos(s,id)?;
+                if recs.iter().any(|r|!safe_remove(r)) || i>=recs.len() {
+                    return Err("Usuwanie zablokowane: nieznane odwolania obiektow".into());
+                }
+                recs.remove(i);expected.objects.remove(i);objects_changed=true;
+            }
+            Edit::Duplicate{id,cell}=>{
+                let i=object_pos(s,id)?;
+                let o=s.mission.objects.get(i).ok_or("Brak obiektu")?;
+                let mut r=recs.get(i).ok_or("Brak rekordu")?.clone();
+                if !safe_remove(&r)||!o.selectable(){return Err("Nieznany format kopiowanego obiektu".into());}
+                let used:std::collections::BTreeSet<_>=s.mission.objects.iter().map(|o|o.id).collect();
+                let first=used.iter().copied().filter(|&v|v<0xfc17).max().unwrap_or(0).saturating_add(1);
+                let id=(first..0xfc17).chain(1..first.min(0xfc17)).find(|v|!used.contains(v)).ok_or("Brak ID")?;
+                let mut o=o.clone();o.id=id;o.x=cell[0];o.y=cell[1];
+                put_word(&mut r.payload,14,id);put_cell(&mut r.payload,cell);
+                put_word(&mut o.data,14,id);put_cell(&mut o.data,cell);
+                let i=expected.objects.len();expected.objects.push(o);
+                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
+                recs.push(r);selected=Some(id);objects_changed=true;
+            }
+            Edit::Paint{cell,kind,radius}=>{
+                let changed=super::paint::surface(&mut grid,cell,kind,radius)?;
+                free_terrain(s,lib,&changed)?;
+            }
+            Edit::Tree{cell,image}=>{
+                let changed=super::paint::tree(&mut grid,cell,image)?;
+                free_terrain(s,lib,&changed)?;
+            }
+            Edit::Cliff{cell,frame}=>{
+                let changed=super::paint::cliff(&mut grid,cell,frame)?;
+                free_terrain(s,lib,&changed)?;
+            }
+            Edit::Player{owner,change}=>{
+                if !(1..=8).contains(&owner){return Err("Nieprawidlowy gracz".into());}
+                let mut bytes=data(&a,&kn)?.to_vec();
+                if bytes.len()!=8*152{return Err("Nieprawidlowe dane graczy".into());}
+                let p=&mut bytes[(owner as usize-1)*152..owner as usize*152];
+                let owns=s.mission.objects.iter().any(|o|o.owner==owner);
+                match change{
+                    PlayerEdit::Nation(n)=>{
+                        if !super::selectable_nations().contains(&n){return Err("Nacja niedostepna".into());}
+                        if owns&&p[88]!=n{return Err("Najpierw usun obiekty tego gracza".into());}
+                        p[88]=n;
+                    }
+                    PlayerEdit::Active(v)=>{
+                        if owns&&!v{return Err("Gracz ma obiekty".into());}
+                        p[64]=u8::from(v);
+                    }
+                    PlayerEdit::Color(v)=>{if !(1..=8).contains(&v){return Err("Nieprawidlowy kolor".into());}p[66]=v;}
+                    PlayerEdit::Team(v)=>{if v>4{return Err("Nieprawidlowa druzyna".into());}p[67]=v;}
+                    PlayerEdit::Computer(v)=>{p[122]=u8::from(v);p[121]=if v{3}else{0};}
+                    PlayerEdit::Resources(v)=>{for (i,n) in v.iter().enumerate(){p[68+4*i..72+4*i].copy_from_slice(&n.to_le_bytes());}}
+                    PlayerEdit::Start(cell)=>{
+                        if cell.iter().any(|&v|v==0||v as usize>=s.grid.side){return Err("Punkt startowy poza mapa".into());}
+                        put_word(p,84,cell[0]);put_word(p,86,cell[1]);
+                    }
+                }
+                if matches!(change,PlayerEdit::Active(_)){
+                    let n=bytes.chunks_exact(152).filter(|p|p[64]!=0).count()as u8;
+                    if n==0{return Err("Musi pozostac aktywny gracz".into());}
+                    let mut h=header.to_vec();h[0x4c]=n;h[0x4d]=n;
+                    changes.insert(hn.clone(),h);
+                }
+                king_expected=Some(bytes.clone());changes.insert(kn.clone(),bytes);
+            }
+            Edit::Blank=>{
+                // Same dimensions/terrain/players as the source; no new
+                // unverified header layout and no destructive disk overwrite.
+                recs.clear();expected.objects.clear();objects_changed=true;
+            }
+        }
+        if objects_changed{
+            // The game itself computes wall adjacency, not the editor.
+            let is_geometry=|o:&MapObject|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD);
+            let before_geometry=s.mission.objects.iter().filter(|o|is_geometry(o)).map(|o|(o.id,o.x,o.y,o.class,o.byte(56))).collect::<Vec<_>>();
+            let after_geometry=expected.objects.iter().filter(|o|is_geometry(o)).map(|o|(o.id,o.x,o.y,o.class,o.byte(56))).collect::<Vec<_>>();
+            if before_geometry!=after_geometry{
+                let mut old=s.mission.clone();old.refresh_walls(lib,s.grid.side);
+                let mut refreshed=expected.clone();refreshed.refresh_walls(lib,s.grid.side);
+                for ((r,o),new) in recs.iter_mut().zip(&mut expected.objects).zip(&refreshed.objects){
+                    if !matches!(o.class,class::WALL_STONE|class::WALL_WOOD){continue;}
+                    let unchanged=old.objects.iter().find(|p|p.id==o.id)
+                        .is_some_and(|p|p.word(56)==new.word(56)&&p.x==o.x&&p.y==o.y);
+                    if unchanged{continue;}
+                    if r.payload.len()<58 || new.data.len()<58{return Err("Niepelny rekord muru".into());}
+                    r.payload[16..18].copy_from_slice(&new.data[16..18]);
+                    r.payload[56..58].copy_from_slice(&new.data[56..58]);
+                    *o=new.clone();
+                }
+            }
+            let (o,h)=records::encode(&recs,header)?;
+            changes.insert(on,o);changes.insert(hn,h);
+        }
+        if grid.cells!=s.grid.cells{
+            changes.insert(tn,grid.cells.iter().flat_map(|v|v.to_le_bytes()).collect());
+        }
+        let next=self.rewrite(&a,changes)?;
+        if next.grid.side!=grid.side||next.grid.cells!=grid.cells||next.biome!=s.biome||
+            next.mission.objects.len()!=expected.objects.len() ||
+            next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Kontrola przez silnik wykryla roznice".into());
+        }
+        if let Some(k)=king_expected{
+            let check=hpfs::read(&next.bytes)?;
+            if data(&check,&kn)?!=k.as_slice(){return Err("Dane graczy nie zgadzaja sie".into());}
+        }
+        Ok(Proposal{state:next,selected})
+    }
+    pub fn save_as(&self,path:&Path)->crate::Result<()>{
+        let expected=&self.state;
+        save::save_new(path,&expected.bytes,|b|{
+            let checked=decode(b.to_vec()).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;
+            if checked.grid.cells!=expected.grid.cells || checked.grid.side!=expected.grid.side ||
+                checked.mission.objects.len()!=expected.mission.objects.len() ||
+                checked.mission.objects.iter().zip(&expected.mission.objects).any(|(a,b)|!same_object(a,b)){
+                return Err(io::Error::new(io::ErrorKind::InvalidData,"Kontrola zapisu nieudana"));
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+/// Do not paint through an object footprint (including neutral objects).
+fn free_terrain(s:&State,lib:&ObjectLibrary,changed:&[usize])->EditResult<()> {
+    let side=s.grid.side;
+    for o in &s.mission.objects{
+        if world::class::is_marker(o.class){continue;}
+        let [w,h]=if o.building()||matches!(o.class,class::RES_GOLD|class::RES_STONE){lib.cell_footprint(o)}
+            else if class::is_unit(o.class){world::unit_cells(o.class)}else if o.class==class::FISHPATCH{[2,2]}else{[1,1]};
+        if changed.iter().any(|&i|{
+            let (x,y)=(i%side,i/side);
+            x>=o.x as usize&&y>=o.y as usize&&x<(o.x as usize).saturating_add(w)&&y<(o.y as usize).saturating_add(h)
+        }){return Err("Nie maluj terenu pod obiektem");}
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn editor_workspace_history_bound(){
+        let mut h=Vec::new();
+        for i in 0..100u8{Workspace::push(&mut h,vec![i]);}
+        assert_eq!(h.len(),HISTORY_COUNT);
+        assert_eq!(h.last().unwrap(),&vec![99]);
+    }
+    #[test]
+    fn editor_workspace_plain_record_guard(){
+        let mut p=vec![0;56];
+        put_word(&mut p,0,56);put_word(&mut p,2,1);p[12]=1;p[13]=4;put_word(&mut p,14,1);
+        let mut r=records::Record{marker:0,code:2<<16,payload:p};
+        assert!(safe_remove(&r));
+        r.payload[30]=1;assert!(!safe_remove(&r));
+        r.payload[30]=0;r.payload.resize(88,0);assert!(!safe_remove(&r));
+    }
+}
