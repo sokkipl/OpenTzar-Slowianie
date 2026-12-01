@@ -90,7 +90,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         .map(|s|s.to_ascii_lowercase()).collect::<Vec<_>>();
     biomes.push("grass".into());biomes.sort();biomes.dedup();
     let biome_index=biomes.iter().position(|s|s==&edit.state.biome).unwrap_or(0);
-    let center=start_center(&edit.state)-Vec2::new(PANEL as f32/2.,-TOP as f32/2.);
+    let center=start_center(&edit.state)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.);
     let pending=Some(prepare(&assets,&edit.state,&stem)?);
     let e=Editor{
         assets,font,edit,opened:None,pending,camera:None,overlay:None,marker:None,
@@ -98,7 +98,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         selected:None,status:"Wybierz narzedzie. Esc: zaznaczanie. R: obrot.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:path.is_none(),page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
-        palette:vec![],expanded:[false,true,false,false,true],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
+        palette:vec![],expanded:[false,false,false,false,false],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
     let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV03)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
@@ -186,7 +186,7 @@ fn history(w:&mut World,e:&mut Editor,undo:bool){
 fn replace_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:bool)->Result<()>{
     let rendered=prepare(&e.assets,&doc.state,&stem)?;
     e.edit=doc;e.stem=stem;e.dirty=dirty;e.selected=None;e.brush=Brush::Select;
-    e.center=start_center(&e.edit.state)-Vec2::new(PANEL as f32/2.,-TOP as f32/2.);e.scale=1.;
+    e.center=start_center(&e.edit.state)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.);e.scale=1.;
     swap_scene(w,e,rendered);refresh_palette(e);e.page=Page::Objects;Ok(())
 }
 fn writable_dir(e:&Editor,parent:&Path)->Result<()>{
@@ -255,8 +255,8 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Undo=>history(w,e,true),Action::Redo=>history(w,e,false),
         Action::Fit=>{
             let side=e.edit.state.grid.side as f32*32.;
-            e.scale=(side/(size.x-PANEL as f32).min(size.y-TOP as f32).max(64.)).clamp(0.5,64.);
-            e.center=Vec2::new(side/2.,-side/2.)-Vec2::new(PANEL as f32/2.,-TOP as f32/2.)*e.scale;
+            e.scale=(side/(size.x-PANEL as f32-SCROLL as f32).min(size.y-TOP as f32-BOTTOM as f32).max(64.)).clamp(0.5,64.);
+            e.center=Vec2::new(side/2.,-side/2.)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.)*e.scale;
         }
         Action::Delete=>{if let Some(id)=e.selected{apply(w,e,Edit::Delete{id});e.brush=Brush::Select;}}
         Action::Copy=>{if let Some(id)=e.selected{e.brush=Brush::Duplicate(id);e.status="LPM: wstaw kopie obiektu".into();}}
@@ -363,15 +363,16 @@ fn update(w:&mut World){
             let cell=if in_map&&x>=0.&&y>=0.&&x<edge/32.&&y<edge/32.{Some([x as u16,y as u16])}else{None};
             if e.hover_cell!=cell{e.hover_cell=cell;e.ui_dirty=true;}
             let modal=matches!(e.page,Page::Players|Page::New|Page::Properties);
+            let mini_chrome=e.show_minimap&&e.mini.w>0&&Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28}.contains(p);
             if e.show_minimap&&e.mini.contains(p)&&held&&!modal&&e.popup.is_none(){
                 let uv=Vec2::new((p.x-e.mini.x as f32)/e.mini.w as f32,(p.y-e.mini.y as f32)/e.mini.h as f32);
-                e.center=Vec2::new(uv.x*edge,-uv.y*edge)-Vec2::new(PANEL as f32/2.,-TOP as f32/2.)*e.scale;
+                e.center=Vec2::new(uv.x*edge,-uv.y*edge)-Vec2::new((PANEL-SCROLL) as f32/2.,-(TOP-BOTTOM) as f32/2.)*e.scale;
                 e.ui_dirty=true;
             }else if left{
                 if let Some(a)=e.buttons.iter().rev().find(|(r,_)|r.contains(p)).map(|(_,a)|*a){
                     act(w,e,a,size);
                 }else if e.popup.is_some(){e.popup=None;e.ui_dirty=true;}
-                else if !modal&&in_map{
+                else if !modal&&!mini_chrome&&in_map{
                     if e.brush==Brush::Select&&(alt||ctrl){
                         click_map(w,e,p,size,true,false);
                         e.drag=e.selected.map(|id|(id,ctrl));
@@ -382,17 +383,17 @@ fn update(w:&mut World){
                 }
             }else if right{
                 if e.popup.is_some(){e.popup=None;e.ui_dirty=true;}
-                else if !modal&&in_map{click_map(w,e,p,size,false,true);}
+                else if !modal&&!mini_chrome&&in_map{click_map(w,e,p,size,false,true);}
             }
             if released{
                 if let Some((id,copy))=e.drag.take(){
-                    if let Some(cell)=cell.filter(|_|!modal&&e.popup.is_none()){
+                    if let Some(cell)=cell.filter(|_|!modal&&!mini_chrome&&e.popup.is_none()){
                         let op=if copy{Edit::Duplicate{id,cell}}else{Edit::Move{id,cell}};
                         apply(w,e,op);
                     }
                 }
             }
-            if held&&!modal&&e.popup.is_none()&&!e.show_minimap.then_some(e.mini).is_some_and(|r|r.contains(p)){
+            if held&&!modal&&e.popup.is_none()&&!mini_chrome{
                 if p.x>=size.x-SCROLL as f32&&p.y>=TOP as f32&&p.y<size.y-BOTTOM as f32{
                     let t=((p.y-TOP as f32)/(size.y-TOP as f32-BOTTOM as f32).max(1.)).clamp(0.,1.);
                     e.center.y=-edge*t;e.ui_dirty=true;
