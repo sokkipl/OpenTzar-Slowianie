@@ -73,6 +73,52 @@ impl SceneSession {
     pub fn render(&self, assets:&GameAssets, lib:&ObjectLibrary)->crate::Result<VisualScene> {
         lib.build(assets,&self.mission(),self.side)
     }
+    /// DEV02 candidate insertion. Does not mutate the current session, write
+    /// disk, or lose undo history on failure. The UI will decide when to
+    /// accept the returned candidate as a new editing session.
+    pub fn candidate_placement(&self, owner:u8, class_id:usize, cell:[u16;2],
+        grid:&MapGrid, lib:&ObjectLibrary, allowed:impl Fn(u8,usize)->bool)
+        -> EditResult<(Vec<u8>,u16)> {
+        if grid.side!=self.side { return Err("map dimensions changed"); }
+        let mut mission=self.mission();
+        if mission.campaign || !mission.script.events.is_empty() ||
+            !mission.script.actions.is_empty() || !mission.script.rules.is_empty() ||
+            !mission.conversations.is_empty() || !mission.sounds.is_empty() {
+            return Err("scripted missions or sound objects not supported for insertion");
+        }
+        let (object,record)=super::templates::create_candidate(lib,&mission,owner,class_id,cell,&allowed)?;
+        let id=object.id;
+        let nation=object.civilization;
+        let index=mission.objects.len();
+        mission.objects.push(object);
+        if !crate::gameplay::editor_can_move(grid,&mission,lib,index,cell) {
+            return Err("placement rejected by engine");
+        }
+        let raw=self.session.candidate()?;
+        let draft=super::draft::Draft {
+            side:self.side,nations:Default::default(),
+            placements:vec![super::draft::Placement{template:record,owner,cell,id}],
+        };
+        let next=super::draft::apply(&raw,&draft,
+            |n| n==nation, &allowed)?;
+        // Independently decode via the production reader, not the editor codec.
+        let container=crate::hpfs::Container::from_bytes(next.clone()).map_err(|_|"engine rejected archive")?;
+        let read_grid=MapGrid::read(&container,&format!("{}.header",grid.name))
+            .map_err(|_|"engine rejected terrain")?;
+        if read_grid.side!=grid.side || read_grid.cells!=grid.cells {
+            return Err("terrain differs after placement");
+        }
+        let decoded=MissionWorld::read_original(&container,&read_grid)
+            .map_err(|_|"engine rejected mission")?;
+        if decoded.objects.len()!=mission.objects.len() ||
+            decoded.objects.iter().zip(&mission.objects).any(|(a,b)|
+                (a.id,a.class,a.owner,a.civilization,a.x,a.y,a.health,a.max_health)
+                !=(b.id,b.class,b.owner,b.civilization,b.x,b.y,b.health,b.max_health) ||
+                a.data!=b.data) {
+            return Err("engine roundtrip mismatch");
+        }
+        Ok((next,id))
+    }
     pub fn candidate(&self)->EditResult<Vec<u8>> { self.session.candidate() }
     /// Save a new file only after independent verification. Never overwrite.
     pub fn save_as(&self,path:&Path,verify:impl FnOnce(&[u8])->io::Result<()>)->io::Result<()> {
