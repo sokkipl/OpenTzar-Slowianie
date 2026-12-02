@@ -1,9 +1,9 @@
 name: Native editor validation
 on:
   push:
-    branches: [dev/native-editor-classic-dev04]
+    branches: [dev/native-editor-classic-dev05]
   pull_request:
-    branches: [dev/core-editor-integration, dev/native-editor-classic]
+    branches: [dev/core-editor-integration, dev/native-editor-classic-dev04]
   workflow_dispatch:
 concurrency:
   group: native-editor-stage2-${{ github.ref }}
@@ -42,7 +42,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare identical engine source as TEST20.4
+      - name: Fetch exact published B3.2 worker patch
+        uses: actions/checkout@v4
+        with:
+          ref: 9440187d60bb23962d863a86149041029425d288
+          path: peon-source
+          persist-credentials: false
+          sparse-checkout: OpenTzar_Chlop_Slowian_kandydat.zip
+          sparse-checkout-cone-mode: false
+      - name: Prepare DEV04 engine plus published B3.2 worker fix
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -50,6 +58,15 @@ jobs:
           Expand-Archive OpenTzar_TEST19_CMD_ZRODLA.zip build19
           Expand-Archive fixes/test20-update.zip build19 -Force
           Copy-Item fixes/test20.1/src/* build19/src/src/ -Recurse -Force
+          $patch = 'peon-source/OpenTzar_Chlop_Slowian_kandydat.zip'
+          if ((Get-FileHash $patch).Hash -ne 'BA5BA09FF1A6DF10193B5BE5A7FA575E3E3CFCC8F02841C94F0FC4A521CB575C') { throw 'Unexpected B3.2 patch ZIP' }
+          Expand-Archive $patch peon
+          python peon/apply.py build19/src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python peon/apply.py build19/src --apply
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/verify_editor_worker.py build19/src peon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/install_native_editor.py build19/src
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
@@ -60,7 +77,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             build19/src/target
-          key: editor-stage2-rust-${{ hashFiles('build19/src/Cargo.lock','fixes/test20-update.zip','fixes/test20.1/**') }}
+          key: editor-stage2-rust-${{ hashFiles('build19/src/Cargo.lock','fixes/test20-update.zip','fixes/test20.1/**','peon-source/OpenTzar_Chlop_Slowian_kandydat.zip','scripts/verify_editor_worker.py') }}
       - name: Compile and run all native editor Rust tests
         working-directory: build19/src
         shell: pwsh
@@ -82,6 +99,13 @@ jobs:
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_classic_full_tabs_fit | Tee-Object -FilePath editor-tabs-test.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!(Select-String -Path editor-tabs-test.log -Pattern "test .*editor_classic_full_tabs_fit .*ok" -Quiet)) { throw "Editor tabs test not executed" }
+      - name: Test embedded B3.2 worker assets
+        working-directory: build19/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked editor_b32_peon_namespace | Tee-Object -FilePath editor-peon-test.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path editor-peon-test.log -Pattern "test .*editor_b32_peon_namespace .*ok" -Quiet)) { throw "Peon test not executed" }
       - name: Build native editor executable
         working-directory: build19/src
         env:
@@ -90,7 +114,7 @@ jobs:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
           CARGO_PROFILE_RELEASE_STRIP: 'symbols'
         run: cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
-      - name: Package classic DEV04 test build
+      - name: Package classic DEV05 test build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -100,11 +124,11 @@ jobs:
           if ($test.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) { throw "Asset check failed: $($test.ExitCode)" }
           Remove-Item player/runtime-art-v1.ok
           Copy-Item editor/nativewmp/START_EDYTOR.cmd player/
-          Copy-Item editor/nativewmp/CHECKLISTA_CLASSIC_DEV04.txt player/CHECKLISTA_EDYTOR.txt
-          Compress-Archive -Path player/* -DestinationPath OpenTzar_Editor_CLASSIC_DEV04_Windows_x64.zip -CompressionLevel Optimal
+          Copy-Item editor/nativewmp/CHECKLISTA_CLASSIC_DEV05.txt player/CHECKLISTA_EDYTOR.txt
+          Compress-Archive -Path player/* -DestinationPath OpenTzar_Editor_CLASSIC_DEV05_Windows_x64.zip -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar_Editor_CLASSIC_DEV04_Windows_x64
-          path: OpenTzar_Editor_CLASSIC_DEV04_Windows_x64.zip
+          name: OpenTzar_Editor_CLASSIC_DEV05_Windows_x64
+          path: OpenTzar_Editor_CLASSIC_DEV05_Windows_x64.zip
           if-no-files-found: error
           retention-days: 7
