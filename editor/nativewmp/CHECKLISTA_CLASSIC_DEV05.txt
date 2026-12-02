@@ -1,0 +1,12 @@
+CLASSIC DEV05 – poprawka grafiki chłopa
+
+DEV04 skompilowano przed integracją poprawki B3.2. DEV05 stosuje dokładnie tę samą zatwierdzoną paczkę B3.2, bez tworzenia nowych grafik. Nie zmieniono interfejsu ani zapisu map.
+
+1. Rozpakuj nowy ZIP do osobnego folderu i uruchom START_EDYTOR.cmd.
+2. Wskaż czystą instalację Tzara.
+3. Wstaw obok siebie wieśniaka Europy i chłopa Słowian w tym samym kolorze gracza.
+4. Porównaj ich wygląd i ID nacji (1 i 4 we właściwościach).
+5. Sprawdź również Arabów i Azję oraz zapis i ponowne otwarcie mapy.
+6. Nie aktualizuj publicznego launchera tym wydaniem.
+
+Automatyczny test kontroluje zasoby, ale wygląd jednostek wymaga sprawdzenia na komputerze testera. Pozostałe nowsze poprawki gry nie są w tym wydaniu integrowane.
