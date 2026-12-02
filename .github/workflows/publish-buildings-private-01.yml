@@ -1,0 +1,40 @@
+name: Publish isolated buildings private test download
+on:
+  push:
+    branches: ['test/buildings-private-01']
+    paths: ['.github/workflows/publish-buildings-private-01.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: buildings-private-01-download
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: buildings-private-01
+      FILE: OpenTzar_BUDYNKI_TEST_PRIVATE_01_Windows_x64.zip
+    steps:
+      - name: Download successful build without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 46859414839 --repo "$GITHUB_REPOSITORY" --name OpenTzar_BUDYNKI_TEST_PRIVATE_01_Windows_x64 --dir artifact
+          mapfile -d '' zips < <(find artifact -type f -iname '*.zip' -print0)
+          test "${#zips[@]}" -eq 1
+          cp "${zips[0]}" "$FILE"
+          unzip -tq "$FILE"
+          sha256sum "$FILE" > SHA256.txt
+      - name: Publish standalone prerelease without launcher update
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create "$TAG" "$FILE" SHA256.txt --repo "$GITHUB_REPOSITORY" --target 8165115b9a040e32959cc7135d4c6582f3bf3c95 --title 'OpenTzar – Budynki TEST PRIVATE 01' --notes 'Osobna wersja do ręcznych testów grafiki kasztelu, koszar i chramu Welesa. Nie aktualizuje kanału launchera. Publiczny link do pobrania, bez logowania.' --prerelease --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isPrerelease
