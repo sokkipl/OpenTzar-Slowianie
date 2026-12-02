@@ -1,0 +1,36 @@
+name: Build buildings TEST PRIVATE 01 (artifact only)
+on:
+  push:
+    branches: ['test/buildings-private-01']
+    paths:
+      - 'OpenTzar_Budynki_TEST_Prywatny_Kompilacja.zip'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract prepared building patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'OpenTzar_Budynki_TEST_Prywatny_Kompilacja.zip'
+          if (!(Test-Path $zip)) { throw 'Building patch ZIP not uploaded.' }
+          Expand-Archive $zip patch
+          if (!(Test-Path patch/Kompiluj.ps1)) { throw 'Missing build script.' }
+      - name: Compile and validate Windows game
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./patch/Kompiluj.ps1
+      - name: Upload test artifact without publishing releases
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar_BUDYNKI_TEST_PRIVATE_01_Windows_x64
+          path: patch/OpenTzar_BUDYNKI_TEST_PRIVATE_*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
