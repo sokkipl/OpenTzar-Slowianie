@@ -1,5 +1,5 @@
 //! HYBRID-TEST01: deterministic forced landing policy, independent of engine.
-pub const DURATION_MS: u64 = 60_000;
+pub const DURATION_MS: u64 = 30_000;
 pub const LANDING_RADIUS: i32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

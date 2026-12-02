@@ -1,9 +1,9 @@
 
-// HYBRID-TEST02: experimental flight on the existing footman sprite.
+// HYBRID-TEST03: experimental flight on the griffin.
 // Keep normal class, owner, HP, items, and selection; only the runtime layer changes.
 fn hybrid_log(message: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("hybrid-test02.log") {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("hybrid-test03.log") {
         let _ = writeln!(f, "{message}");
     }
 }
