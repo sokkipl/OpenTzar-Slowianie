@@ -1,0 +1,43 @@
+name: Share TEST3 FPS DIAG candidate
+on:
+  push:
+    branches: [diag/legacy-gpu-test3-fps-share]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  share:
+    if: github.repository == 'sokkipl/OpenTzar-Slowianie' && github.ref == 'refs/heads/diag/legacy-gpu-test3-fps-share'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: 8bda55ed998d39589cb1c5a9329e7a3737e92781
+      TAG: legacy-gpu-test3-fps-diag-candidate
+      ZIP: Legacy_GPU_TEST3_FPS_DIAG_x64.zip
+    steps:
+      - name: Confirm exact successful diagnostic build
+        shell: bash
+        run: |
+          gh api 'repos/'"$GH_REPO"'/actions/runs/46984693940' | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46984693940
+          name: OpenTzar-Legacy-GPU-TEST3-FPS-DIAG-x64
+          path: candidate
+      - name: Verify and share the existing artifact without rebuilding
+        shell: bash
+        run: |
+          test -s candidate/START_FPS_DIAG.cmd
+          test -s candidate/README.md
+          exe=candidate/OpenTzar_Legacy_FPS_DIAG.exe
+          test -s "$exe"
+          expected="$(grep -Eo '[[:xdigit:]]{64}' candidate/SHA256.txt | head -n 1)"
+          actual="$(sha256sum "$exe" | cut -d' ' -f1)"
+          test -n "$expected" && test "${expected,,}" = "$actual"
+          zip -q -j "$ZIP" candidate/*
+          unzip -tq "$ZIP"
+          gh release create "$TAG" "$ZIP" --target "$SOURCE_SHA" --prerelease --latest=false --title 'OpenTzar Legacy GPU TEST3 FPS DIAG (kandydat do testu)' --notes 'Paczka pomiarowa dla Windows x64, bez zmian mechaniki i bez aktualizacji launchera. Rozpakuj ZIP do kopii działającego Legacy GPU TEST3 i uruchom START_FPS_DIAG.cmd. Po testach na Małej, Średniej i Dużej mapie odeślij FPS_TEST3.log.'
+          gh release view "$TAG" --json isPrerelease,assets | jq -e --arg zip "$ZIP" '.isPrerelease and any(.assets[]; .name == $zip and .size > 0)'
