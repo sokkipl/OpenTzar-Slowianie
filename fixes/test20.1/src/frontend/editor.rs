@@ -103,7 +103,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         stem,dirty:path.is_none(),page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false,false,false,false,false],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV04)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic DEV05)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     let graphics=graphics_settings()?;
