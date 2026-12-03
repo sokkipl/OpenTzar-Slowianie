@@ -46,7 +46,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:OT_WMP_TEST_COPY = Join-Path $env:GITHUB_WORKSPACE 'Survey.wmp'
-          foreach ($test in @('editor_catalog::','editor_wmp_compat_manifest','editor_mod_wmp_roundtrip','editor_b32_peon_namespace','editor_system_font_polish','editor_classic_full_tabs_fit','editor_mouse_pan_scale_and_direction')) {
+          foreach ($test in @('editor_catalog::','editor_reference_scenario_roundtrip','editor_wmp_compat_manifest','editor_mod_wmp_roundtrip','editor_b32_peon_namespace','editor_system_font_polish','editor_classic_full_tabs_fit','editor_mouse_pan_scale_and_direction')) {
             cargo +1.99.0-x86_64-pc-windows-msvc test --locked $test | Tee-Object -FilePath editor-test.log
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             if (!(Select-String -Path editor-test.log -Pattern 'test result: ok\. [1-9][0-9]* passed' -Quiet)) { throw "No passing tests for $test" }

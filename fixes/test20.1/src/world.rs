@@ -720,7 +720,7 @@ pub fn slavic_fortifications_enabled() -> bool {
     !matches!(std::env::var("OPENTZAR_MOD_FORTIFICATIONS").as_deref(), Ok("0"))
 }
 pub fn legacy_civilization(code: u8) -> u8 {
-    if code == SLAVS { 1 } else { code }
+    if code == SLAVS { 1 } else { mod_objects::active().nations.get(&code).map_or(code, |n| n.ruleset) }
 }
 /// Section of the object INIs for a civilization code of the scenarios: 1
 /// European, 2 Arab, 3 Asian (byte 13 of the object records; the mosque and
@@ -959,7 +959,7 @@ impl MissionWorld {
                 k.name = name.clone();
                 k.leader.clear();
             }
-            if let Some(civ) = c.civilization.filter(|v| (1..=max_selectable_civilization()).contains(v)) {
+            if let Some(civ) = c.civilization.filter(|v| editor_catalog::selectable_nations().contains(v)) {
                 k.civilization = civ;
                 for o in self.objects.iter_mut().filter(|o| {
                     o.owner as usize == c.record + 1 && (crate::selection::unit(o) || o.building())
@@ -1071,7 +1071,7 @@ impl MissionWorld {
         if let Some(k) = owner
             .checked_sub(1)
             .and_then(|i| self.kingdoms.get(i as usize))
-            && (1..=SLAVS).contains(&k.civilization)
+            && (1..=3).contains(&legacy_civilization(k.civilization))
         {
             return legacy_civilization(k.civilization) as usize - 1;
         }
@@ -1370,6 +1370,18 @@ impl MissionWorld {
                     ai_mode: if p[122] == 2 { 0 } else { p[121] },
                     ai_script: string(&p[89..121]),
                 });
+            }
+        }
+        // Zero and 255 are native sentinels. Only playable objects and active
+        // kingdoms carry a required playable nation in old scenarios.
+        for nation in result.kingdoms.iter().filter(|k| k.active).map(|k|k.civilization)
+            .chain(result.objects.iter().filter(|o| (1..=8).contains(&o.owner)
+                && (class::is_unit(o.class) || o.building())).map(|o|o.civilization)) {
+            if nation == SLAVS && max_selectable_civilization() < SLAVS {
+                return Err("Mapa wymaga włączonej nacji Słowianie (ID 4)".into());
+            }
+            if (5..255).contains(&nation) && !mod_objects::active().nations.contains_key(&nation) {
+                return Err(format!("Brak moda definiującego nację o ID {nation}").into());
             }
         }
         Ok(result)

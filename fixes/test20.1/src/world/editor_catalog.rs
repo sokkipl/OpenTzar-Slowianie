@@ -59,7 +59,7 @@ pub fn class_catalog() -> Vec<ClassEntry> {
 /// This engine version still has a fixed civilization implementation; this
 /// function does not register arbitrary new nations by itself.
 pub fn selectable_nations() -> Vec<u8> {
-    (1..=super::max_selectable_civilization()).collect()
+    (1..=super::max_selectable_civilization()).chain(super::mod_objects::active().nations.keys().copied()).collect()
 }
 
 /// Build an in-memory preview using the engine's object constructor. The
@@ -100,6 +100,9 @@ mod tests {
             assert_eq!(entry.id, i);
             assert_eq!(entry.key, CLASSES[i]);
             assert_eq!(entry.stored_base, class::stored_base(i));
+        }
+        for (id, historic) in include_str!("editor_catalog/spell-ids-v1.txt").lines().enumerate() {
+            assert_eq!(super::super::spell_key(id as u8), Some(historic));
         }
         assert_eq!(catalog[86].kind, ClassKind::Reserved);
         assert_eq!(catalog[88].kind, ClassKind::Reserved);

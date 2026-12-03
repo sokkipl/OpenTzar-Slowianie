@@ -55,7 +55,8 @@ fn safe_remove(r:&records::Record)->bool{
     }
     if p.len()!=56 && !(p.len()==64 &&
         matches!(c,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD|class::BRIDGE)){return false;}
-    p[4..8]==[0;4] && p[28..56].iter().all(|&b|b==0) &&
+    u32::from_le_bytes(p[4..8].try_into().unwrap()) & !world::wmp_compat::DEFAULT_STATS == 0
+        && p[28..56].iter().all(|&b|b==0) &&
         (p.len()==56 || p[58..].iter().all(|&b|b==0))
 }
 fn object_pos(s:&State,id:u16)->EditResult<usize>{
@@ -186,7 +187,7 @@ impl Workspace{
             Edit::Move{id,cell}=>{
                 let i=object_pos(s,id)?;
                 let o=&s.mission.objects[i];
-                if !o.selectable() || !o.name.is_empty() || o.flags!=0 ||
+                if !o.selectable() || !o.name.is_empty() || o.flags & !world::wmp_compat::DEFAULT_STATS != 0 ||
                     !crate::gameplay::editor_can_move(&s.grid,&s.mission,lib,i,cell){
                     return Err("Nieprawidlowe miejsce lub obiekt".into());
                 }
@@ -329,7 +330,7 @@ impl Workspace{
         let container = Container::from_bytes(expected.bytes.clone())?;
         let registry = world::mod_objects::active();
         let requirements = world::wmp_compat::Requirements::read(&container, registry)?;
-        let manifest = requirements.with_objects(&expected.mission.objects, registry)?;
+        let manifest = requirements.with_objects(&expected.mission, registry)?;
         let bytes = hpfs::set_root_member(&expected.bytes, world::wmp_compat::MEMBER, manifest)?;
         save::save_new(path,&bytes,|b|{
             let checked=decode(b.to_vec()).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;

@@ -1,1 +1,25 @@
-{"id":"survey","objects":[{"id":"marker","label":"Znacznik pomiarowy","hotspot":[8,18]}]}
+{
+  "id": "survey",
+  "objects": [
+    {
+      "id": "marker",
+      "label": "Znacznik pomiarowy",
+      "hotspot": [
+        8,
+        18
+      ]
+    }
+  ],
+  "nations": [
+    {
+      "id": "surveyors",
+      "slot": 17,
+      "label": "Kartografowie",
+      "ruleset": 1,
+      "classes": [
+        "peon",
+        "castle"
+      ]
+    }
+  ]
+}

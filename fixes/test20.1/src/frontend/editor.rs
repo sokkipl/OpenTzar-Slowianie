@@ -52,7 +52,7 @@ struct Editor{
     pan_mode:bool,pan_drag:Option<(Vec2,bool)>,toolbar_hint:Option<&'static str>,
     output:PathBuf,source_root:PathBuf,stem:String,dirty:bool,
     page:Page,brush:Brush,owner:u8,category:u8,scroll:usize,
-    palette:Vec<(u8,usize,String)>,expanded:[bool;5],terrain_groups:[bool;4],popup:Option<u8>,show_minimap:bool,hover_cell:Option<[u16;2]>,drag:Option<(u16,bool)>,last_paint:Option<[u16;2]>,orientation:u8,radius:u8,tree:u8,cliff:u8,amount:u32,
+    palette:Vec<(u8,usize,String)>,expanded:[bool;256],terrain_groups:[bool;4],popup:Option<u8>,show_minimap:bool,hover_cell:Option<[u16;2]>,drag:Option<(u16,bool)>,last_paint:Option<[u16;2]>,orientation:u8,radius:u8,tree:u8,cliff:u8,amount:u32,
     size_index:usize,biomes:Vec<String>,biome_index:usize,
 }
 fn prepare(assets:&GameAssets,state:&State,stem:&str)->Result<scene::PreparedScene>{
@@ -105,7 +105,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
-        palette:vec![],expanded:[false,false,false,false,false],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
+        palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
     let mut window=Window{title:"OpenTzar - Edytor map (WMP TEST03)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
@@ -259,7 +259,7 @@ fn save_map(e:&Editor,dialog:bool,owner:isize)->Result<Option<PathBuf>>{
     writable_dir(e,target.parent().ok_or("Brak katalogu")?)?;
     e.edit.save_as(&target)?;Ok(Some(target))
 }
-fn race(n:u8)->&'static str{match n{1=>"Europa",2=>"Arabowie",3=>"Azja",4=>"Słowianie",_=>"Nieznana"}}
+fn race(n:u8)->&'static str{match n{1=>"Europa",2=>"Arabowie",3=>"Azja",4=>"Słowianie",_=>world::mod_objects::active().nations.get(&n).map_or("Nieznana",|nation|nation.label.as_str())}}
 fn next_nation(n:u8)->u8{
     let ns=world::editor_catalog::selectable_nations();
     ns.iter().position(|&x|x==n).and_then(|i|ns.get((i+1)%ns.len())).copied().unwrap_or(1)

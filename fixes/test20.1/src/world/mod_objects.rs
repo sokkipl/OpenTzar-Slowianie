@@ -4,7 +4,23 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, sync::OnceLock};
 
 #[derive(Deserialize)]
-struct Manifest { id: String, #[serde(default = "first_epoch")] data_epoch: u32, objects: Vec<Definition> }
+struct Manifest { id: String, #[serde(default = "first_epoch")] data_epoch: u32, #[serde(default)] objects: Vec<Definition>, #[serde(default)] nations: Vec<NationDef> }
+#[derive(Deserialize)]
+struct NationDef {
+    id: String,
+    slot: u8,
+    label: String,
+    // The mod explicitly selects an existing ruleset and the native classes it supports.
+    ruleset: u8,
+    classes: Vec<String>,
+}
+pub struct Nation {
+    pub key: String,
+    pub mod_id: String,
+    pub label: String,
+    pub ruleset: u8,
+    pub classes: std::collections::BTreeSet<usize>,
+}
 fn first_epoch() -> u32 { 1 }
 #[derive(Deserialize)]
 struct Definition { id: String, label: String, hotspot: [i32; 2] }
@@ -16,7 +32,7 @@ pub struct Object {
     bitmap: Vec<u8>,
 }
 #[derive(Default)]
-pub struct Registry { pub(super) epochs: BTreeMap<String, u32>, pub objects: Vec<Object>, indices: BTreeMap<String,usize> }
+pub struct Registry { pub nations: BTreeMap<u8,Nation>, pub(super) epochs: BTreeMap<String, u32>, pub objects: Vec<Object>, indices: BTreeMap<String,usize> }
 static ACTIVE: OnceLock<Registry> = OnceLock::new();
 
 pub fn active()-> &'static Registry {
@@ -47,6 +63,26 @@ pub fn initialize(root:&Path)->Result<()> {
         if !token(&manifest.id){return Err(format!("Niepoprawny ID moda: {}",manifest.id).into());}
         if manifest.data_epoch == 0 || registry.epochs.insert(manifest.id.clone(), manifest.data_epoch).is_some() {
             return Err(format!("Powtórzony identyfikator moda lub niepoprawna wersja danych: {}", manifest.id).into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for nation in manifest.nations {
+            let key = format!("{}:{}", manifest.id, nation.id);
+            if !token(&nation.id) || !ids.insert(key.clone()) || !(5..255).contains(&nation.slot)
+                || !(1..=3).contains(&nation.ruleset) || nation.label.trim().is_empty() || nation.classes.is_empty() {
+                return Err(format!("Nieprawidłowa definicja nacji: {key}").into());
+            }
+            let mut classes = std::collections::BTreeSet::new();
+            for name in nation.classes {
+                let id = super::CLASSES.iter().position(|s| *s == name)
+                    .ok_or_else(||format!("Nieznana klasa {name} nacji {key}"))?;
+                if !classes.insert(id) || name.starts_with("not used") || id == super::class::NONE {
+                    return Err(format!("Powtórzona lub zastrzeżona klasa {name} nacji {key}").into());
+                }
+            }
+            if registry.nations.insert(nation.slot, Nation { key, mod_id: manifest.id.clone(),
+                label: nation.label, ruleset: nation.ruleset, classes }).is_some() {
+                return Err(format!("Konflikt identyfikatora WMP nacji: {}", nation.slot).into());
+            }
         }
         for def in manifest.objects{
             let key=format!("otm_{}_{}",manifest.id,def.id);
@@ -100,10 +136,11 @@ mod tests{
             initialize(&path).unwrap();
             let map_path=path.join("editor-maps/Survey.wmp");
             let raw=fs::read(&map_path).unwrap();
+            let failure = std::env::var("OT_EXPECT_MOD_ERROR").unwrap_or_default();
             // Exercise retries in one process before the game loads the same file.
             for _ in 0..2 {
                 let reopened=Workspace::open(raw.clone());
-                if path.join("Mods/Survey").exists(){
+                if failure.is_empty(){
                     assert_eq!(reopened.unwrap().state.mission.objects[0].custom_image,KEY);
                 }else{
                     assert!(reopened.err().unwrap().to_string().contains("survey"));
@@ -117,13 +154,16 @@ mod tests{
             let assets=GameAssets::open(&path.join("fixture-source")).unwrap();
             let selected=Selection::Scenario{campaign:None,mission:0};
             let opened=game::open(&assets,&selected,catalog.missions.pop(),None);
-            if path.join("Mods/Survey").exists(){
+            if failure.is_empty(){
                 let editor=editor.unwrap();
                 let game=opened.unwrap();
                 for mission in [&editor.state.mission,&game.mission]{
-                    assert_eq!(mission.objects.len(),6);
+                    assert_eq!(mission.objects.len(),7);
+                    assert_eq!(mission.objects[6].civilization,17);
                     for (i,nation) in [1u8,2,3,4].into_iter().enumerate(){
                         let worker=&mission.objects[i+1];
+                        assert_eq!(worker.flags & super::super::wmp_compat::DEFAULT_STATS, super::super::wmp_compat::DEFAULT_STATS);
+                        assert_eq!(worker.data[26],255);
                         assert_eq!((worker.class,worker.owner,worker.civilization,worker.data[13]),(crate::world::class::PEON,1,nation,nation));
                     }
                     let castle=&mission.objects[5];
@@ -135,7 +175,7 @@ mod tests{
             }else{
                 for error in [editor.err().unwrap(),opened.err().unwrap()]{
                     assert!(error.to_string().contains("survey"),"{error}");
-                    assert!(error.to_string().contains("Brak moda"),"{error}");
+                    assert!(error.to_string().contains(&failure),"{error}");
                 }
             }
             assert_eq!(raw,fs::read(map_path).unwrap());
@@ -177,18 +217,31 @@ mod tests{
         }
         let castle=map.propose(Edit::Place{owner:1,nation:4,class_id:crate::world::class::CASTLE,cell:[20,21],orientation:0},&lib).unwrap();
         map.commit(castle.state);
+        assert!(crate::world::editor_catalog::selectable_nations().contains(&17));
+        let surveyor=map.propose(Edit::Place{owner:1,nation:17,class_id:crate::world::class::PEON,cell:[30,28],orientation:0},&lib).unwrap();
+        map.commit(surveyor.state);
         let file=path.join("editor-maps/Survey.wmp");
         map.save_as(&file).unwrap();
-        for mode in ["installed","missing","restored"]{
+        let manifest_path = mods.join("scenery.json");
+        let original_manifest = fs::read(&manifest_path).unwrap();
+        for (mode,failure) in [("installed",""),("incompatible","Niezgodny mod"),("missing","Brak moda"),("restored","")]{
             let outside=path.join("disabled-survey");
             match mode{
+                "incompatible"=>{
+                    let mut updated: serde_json::Value=serde_json::from_slice(&original_manifest).unwrap();
+                    updated["data_epoch"]=2.into();
+                    fs::write(&manifest_path,serde_json::to_vec(&updated).unwrap()).unwrap();
+                }
                 "missing"=>fs::rename(&mods,&outside).unwrap(),
-                "restored"=>fs::rename(&outside,&mods).unwrap(),
+                "restored"=>{
+                    fs::rename(&outside,&mods).unwrap();
+                    fs::write(&manifest_path,&original_manifest).unwrap();
+                }
                 _=>(),
             }
             let result=std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact","world::mod_objects::tests::editor_mod_wmp_roundtrip"])
-                .env("OT_WMP_TEST_PROFILE",&path).output().unwrap();
+                .env("OT_WMP_TEST_PROFILE",&path).env("OT_EXPECT_MOD_ERROR",failure).output().unwrap();
             assert!(result.status.success(),"{} {}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
             println!("{mode}: editor and game scenario reader OK");
         }

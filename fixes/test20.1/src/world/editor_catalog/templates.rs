@@ -19,6 +19,9 @@ pub fn supported_layout(c: usize) -> bool {
 /// must not leak into the other nations through the shared attribute table.
 pub fn nation_class_allowed(nation: u8, c: usize) -> bool {
     if !selectable_nations().contains(&nation) || !supported_layout(c) { return false; }
+    if let Some(n) = world::mod_objects::active().nations.get(&nation) {
+        return n.classes.contains(&c);
+    }
     if (class::HEN..=class::WATCHER).contains(&c) { return nation == world::SLAVS; }
     if nation == world::SLAVS && [3,4,5,6,7,8,11,14,35].contains(&c) { return false; }
     true
@@ -105,6 +108,9 @@ fn original_catalog_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
     has_picture("comm") && !["euro","arab","asia"].iter().any(|s|has_picture(s))
 }
 fn palette_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
+    if let Some(n) = world::mod_objects::active().nations.get(&nation) {
+        return n.classes.contains(&c);
+    }
     if nation==world::SLAVS{slavic_catalog_class(c)}else{original_catalog_class(lib,nation,c)}
 }
 /// Constructor-backed candidates, not an unrestricted mod registry.
@@ -157,7 +163,13 @@ pub fn create_oriented_for_nation(lib:&ObjectLibrary,mission:&MissionWorld,owner
     if !lib.attributes.lists(&o) || (!has_geometry(o.class) && lib.final_image(&o).is_none()){
         return Err("missing class attributes or image definition");
     }
-    let r=from_runtime(&o)?;
+    let mut r=from_runtime(&o)?;
+    // Newly placed map objects inherit HP, maximum HP, attack, defence and mana
+    // at scenario start. Retain constructor values for the editor preview.
+    o.flags |= super::super::wmp_compat::DEFAULT_STATS;
+    o.data[4..8].copy_from_slice(&o.flags.to_le_bytes());
+    o.data[26] = 255; // native "use current sight" sentinel
+    r.payload.clone_from(&o.data);
     if o.civilization!=nation || r.payload[13]!=nation || o.owner!=owner {return Err("object nation/owner mismatch");}
     if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
     Ok((o,r))

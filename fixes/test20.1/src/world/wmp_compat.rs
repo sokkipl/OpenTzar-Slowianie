@@ -2,8 +2,9 @@
 use crate::{Result, hpfs::Container};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::{MapObject, mod_objects::Registry};
+use super::{MissionWorld, mod_objects::Registry};
 
+pub const DEFAULT_STATS: u32 = 0x40 | 0x80 | 0x100 | 0x200 | 0x800;
 pub const MEMBER: &str = "opentzar.compat.json";
 
 #[derive(Serialize, Deserialize)]
@@ -12,12 +13,14 @@ pub struct Requirements {
     format: u32,
     // Data epochs change only when existing content becomes incompatible.
     required_mods: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    nations: BTreeMap<u8,String>,
 }
 impl Requirements {
     pub fn read(container: &Container, registry: &Registry) -> Result<Self> {
         let mut entries = container.entries.iter().filter(|e| e.name.eq_ignore_ascii_case(MEMBER));
         let Some(entry) = entries.next() else {
-            return Ok(Self { format: 1, required_mods: BTreeMap::new() });
+            return Ok(Self { format: 1, required_mods: BTreeMap::new(), nations: BTreeMap::new() });
         };
         if entries.next().is_some() || entry.size > 65536 {
             return Err("Nieprawidłowy manifest zgodności mapy".into());
@@ -36,10 +39,22 @@ impl Requirements {
                 _ => (),
             }
         }
+        for (slot, key) in &manifest.nations {
+            if registry.nations.get(slot).is_none_or(|n| &n.key != key) {
+                return Err(format!("Mapa wymaga nacji {key} pod ID {slot}").into());
+            }
+        }
         Ok(manifest)
     }
-    pub fn with_objects(mut self, objects: &[MapObject], registry: &Registry) -> Result<Vec<u8>> {
-        for object in objects {
+    pub fn with_objects(mut self, mission: &MissionWorld, registry: &Registry) -> Result<Vec<u8>> {
+        for slot in mission.kingdoms.iter().map(|k|k.civilization)
+            .chain(mission.objects.iter().map(|o|o.civilization)) {
+            if let Some(nation) = registry.nations.get(&slot) {
+                self.nations.insert(slot, nation.key.clone());
+                self.required_mods.insert(nation.mod_id.clone(), registry.epochs[&nation.mod_id]);
+            }
+        }
+        for object in &mission.objects {
             if let Some(key) = object.custom_image.strip_prefix("otm_") {
                 registry.validate(&object.custom_image)?;
                 let (id, _) = key.split_once('_').ok_or("Nieprawidłowy klucz scenerii")?;
@@ -75,5 +90,39 @@ mod tests {
         assert!(Requirements::read(&container(copy.clone()), &registry).is_ok());
         let future = set_root_member(&copy, MEMBER, br#"{"format":2,"required_mods":{}}"#.to_vec()).unwrap();
         assert!(error(future, &registry).contains("wersja"));
+    }
+}
+
+#[cfg(test)]
+mod reference {
+    use super::*;
+    use crate::world::{class, editor_catalog::{hpfs, workspace::Workspace}};
+    use std::fs;
+    #[test]
+    fn editor_reference_scenario_roundtrip() {
+        let input = include_bytes!("editor_catalog/fixtures/legacy-scenario-v0.wmp").to_vec();
+        let workspace = Workspace::open(input.clone()).unwrap();
+        let mission = &workspace.state.mission;
+        assert_eq!((mission.script.events.len(),mission.script.actions.len(),mission.script.rules.len()),(1,1,1));
+        let worker = mission.objects.iter().find(|o|o.class==class::PEON).unwrap();
+        assert_eq!((worker.health,worker.max_health,worker.word(22),worker.word(24),worker.byte(26)),(13,71,35,6,9));
+        let dir = std::env::temp_dir().join(format!("ot-compat-{}",std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path=dir.join("scenario.wmp");
+        workspace.save_as(&path).unwrap();
+        let saved=fs::read(&path).unwrap();
+        let after=hpfs::read(&saved).unwrap();
+        for (name,entry) in hpfs::read(&input).unwrap().files {
+            assert_eq!(after.files[&name].data,entry.data);
+        }
+        let reopened=Workspace::open(saved.clone()).unwrap();
+        assert_eq!(reopened.state.mission.objects.len(), mission.objects.len());
+        let campaign=Container::from_bytes(hpfs::fixture(&[(b"chapter.wmp",&saved)])).unwrap();
+        let chapter=campaign.open_nested("chapter.wmp").unwrap();
+        let grid=crate::map::MapGrid::read(&chapter,"MAPS/opentzar.header").unwrap();
+        let nested=MissionWorld::read_original(&chapter,&grid).unwrap();
+        assert_eq!(nested.script.rules.len(),1);
+        assert_eq!(nested.objects.len(),mission.objects.len());
+        fs::remove_dir_all(dir).unwrap();
     }
 }
