@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(crate) mod starting;
 mod walls;
+pub mod editor_catalog;
+pub mod mod_objects;
+pub mod wmp_compat;
 
 pub const CLASSES: [&str; 158] = [
     "none",
@@ -1195,6 +1198,7 @@ impl MissionWorld {
     }
     /// [`Self::read`] with the texts as the map writes them.
     pub fn read_original(c: &Container, grid: &MapGrid) -> Result<Self> {
+        wmp_compat::Requirements::read(c, mod_objects::active())?;
         let header = c.get(&format!("{}.header", grid.name))?;
         let data = c.get(&format!("{}.objects", grid.name))?;
         let mut result = Self {
@@ -1274,7 +1278,9 @@ impl MissionWorld {
                 control: [0; 8],
                 sight: [0; 8],
             });
-            result.objects.last_mut().unwrap().data[12] = owner;
+            let object = result.objects.last_mut().unwrap();
+            mod_objects::active().validate(&object.custom_image)?;
+            object.data[12] = owner;
             if matches!(class, class::GATE_WOOD | class::GATE_STONE) {
                 automatic_gate(result.objects.last_mut().unwrap());
             }
@@ -1623,6 +1629,7 @@ impl ObjectLibrary {
             objects.insert(name.into(),Ini::parse(ini.as_bytes()));
         }
         for &(name,data) in crate::army::UNITS {objects.insert(name.into(),Ini::parse(data));}
+        mod_objects::active().register_images(&mut images)?;
         let tree_counts: Vec<Option<u8>> = a
             .get(&format!("IMAGES/TERRAIN/{biome}.TERRAIN.INI"))
             .ok()
