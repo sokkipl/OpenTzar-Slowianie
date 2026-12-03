@@ -32,6 +32,10 @@ edit(frontend, "        scene::animate(&time, scene, &mut materials, &mut meshes
             )
         });
         scene::animate(&time, scene, &mut materials, &mut meshes, &mut sprites, coast_view);""")
+edit(scene, """        &mut sprites,
+    );""", """        &mut sprites,
+        None, // Initial visual refresh is not restricted to the camera.
+    );""")
 edit(scene, "use super::gpu_image;", "use super::{coast_window::{Bounds, needs_tick}, gpu_image};")
 edit(scene, "    pub tiles: Vec<scene::WaterTile>,", """    pub tiles: Vec<scene::WaterTile>,
     bounds: Bounds,
