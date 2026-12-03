@@ -1,0 +1,32 @@
+name: Share verified Legacy GPU scenery candidate
+on:
+  push:
+    branches: [share/legacy-gpu-test3-scenery]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  share:
+    if: github.repository == 'sokkipl/OpenTzar-Slowianie' && github.ref == 'refs/heads/share/legacy-gpu-test3-scenery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: d97690eb1501bb6529ae4321b480245ecea5662a
+      TAG: legacy-gpu-test3-scenery-fix-candidate
+      ZIP: Legacy_GPU_TEST3_SCENERY_FIX_x64.zip
+    steps:
+      - name: Verify the original build and publish its exact ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "/repos/$GH_REPO/actions/runs/47161684662" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success"'
+          gh api "/repos/$GH_REPO/actions/artifacts/15755921120/zip" > "$ZIP"
+          echo "0c59b714d7aacbfb81c7ee301211d56fcec2200603426ffdae084d1263560cbf  $ZIP" | sha256sum -c
+          unzip -tq "$ZIP"
+          for file in START_SCENERY_FIX.cmd OpenTzar_Legacy_SCENERY_FIX.exe README.md LICENSE.txt; do
+            unzip -Z1 "$ZIP" | grep -Fx "$file"
+          done
+          gh release create "$TAG" "$ZIP" --target "$SOURCE_SHA" --prerelease --latest=false --title 'OpenTzar Legacy GPU TEST3 Scenery Fix (kandydat do testu)' --notes 'Osobny kandydat Windows x64 na mapę Prawdziwy świat. Porównaj z Coast Fix w tym samym ujęciu i zoomie. Wpływ na FPS nie jest jeszcze potwierdzony. Nie zmienia launchera ani głównego wydania.'
+          gh release view "$TAG" --json isPrerelease,assets | jq -e --arg zip "$ZIP" '.isPrerelease and any(.assets[]; .name == $zip and .size > 0)'
