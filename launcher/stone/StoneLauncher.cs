@@ -40,7 +40,7 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.9";
+ const string LauncherVersion="0.10";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -293,7 +293,19 @@ class StoneLauncher : Form {
  void VerifyAssets(){if(!ExistsGame())throw new IOException("Najpierw zainstaluj grę.");Verify(Game,ReadState(Game));using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--ot-check-assets"){WorkingDirectory=Game,UseShellExecute=false,CreateNoWindow=true})){p.WaitForExit();if(p.ExitCode!=0)throw new IOException("Kontrola zasobów nie powiodła się.");}Say("Zasoby gry sprawne.");}
  void SaveGameSettings(){Directory.CreateDirectory(UserData);var p=Path.Combine(UserData,"settings.json");var old=Path.Combine(Game,"settings.json");if(!File.Exists(p)&&File.Exists(old))File.Copy(old,p);Dictionary<string,object> d;try{d=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(p));}catch{d=new Dictionary<string,object>();}if(d==null)d=new Dictionary<string,object>();d.Remove("resolution");d["window"]=new int[]{Res[prefs.resolution,0],Res[prefs.resolution,1]};d["fullscreen"]=prefs.fullscreen;d["language"]=prefs.language;d["sound"]=prefs.volume;d["music"]=prefs.volume;d["opentzar_language_migrated"]=true;d["original_folder"]=prefs.path;AtomicWrite(p,Json.Serialize(d));}
  void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};Process.Start(p);Say("Uruchomiono grę.");}
- void Editor(bool campaign){string exe=Path.Combine(prefs.path,campaign?"TzarCampaign.exe":"TzarEdit.exe");if(!File.Exists(exe)){Dialog("Nie znaleziono edytora w folderze gry. Sprawdź ścieżkę w Ustawieniach.",false);return;}try{Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});}catch(Exception e){Dialog("Nie udało się uruchomić edytora: "+e.Message,false);}}
+ const string EditorCapability="Edytor/WMP-KOMPAT.md";
+ bool NativeEditorAvailable(){return local!=null&&local.files!=null&&local.files.ContainsKey(EditorCapability);}
+ void Editor(bool campaign){
+  if(!campaign&&NativeEditorAvailable()){
+   EnsureClosed();
+   if(!Original(prefs.path))throw new IOException("Wskaż folder oryginalnego Tzara w ustawieniach.");
+   VerifyAssets();
+   Directory.CreateDirectory(UserData);
+   var args="--root \""+UserData+"\" --source \""+prefs.path.TrimEnd('\\')+"\" --editor";
+   Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),args){WorkingDirectory=Game,UseShellExecute=false});
+   Say("Uruchomiono edytor map OpenTzara.");return;
+  }
+  string exe=Path.Combine(prefs.path,campaign?"TzarCampaign.exe":"TzarEdit.exe");if(!File.Exists(exe)){Dialog("Nie znaleziono edytora w folderze gry. Sprawdź ścieżkę w Ustawieniach.",false);return;}try{Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});}catch(Exception e){Dialog("Nie udało się uruchomić edytora: "+e.Message,false);}}
  void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();ApplyWindowMode();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
  void ChoosePath(){using(var d=new FolderBrowserDialog()){d.Description="Wskaż folder oryginalnego Tzara";if(Directory.Exists(prefs.path))d.SelectedPath=prefs.path;if(d.ShowDialog(this)==DialogResult.OK){prefs.path=d.SelectedPath;pathBox.Text=prefs.path;dirty=true;Invalidate();}}}
  bool Dialog(string message,bool confirm){using(var f=new Form()){f.Text="OpenTzar";f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.ClientSize=new Size(520,175);f.BackColor=Stone;f.ForeColor=Gold;f.Font=new Font("Georgia",11);f.MaximizeBox=false;f.MinimizeBox=false;var l=new Label{Text=message,AutoSize=false,Bounds=new Rectangle(16,12,488,100),ForeColor=Gold};f.Controls.Add(l);var ok=new Button{Text=confirm?"POTWIERDŹ":"OK",DialogResult=DialogResult.OK,Bounds=new Rectangle(130,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};ok.FlatAppearance.BorderColor=Rim;ok.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);ok.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(ok);f.AcceptButton=ok;if(confirm){var no=new Button{Text="ANULUJ",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(265,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};no.FlatAppearance.BorderColor=Rim;no.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);no.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(no);f.CancelButton=no;}return f.ShowDialog(this)==DialogResult.OK;}}
@@ -370,7 +382,7 @@ class StoneLauncher : Form {
    P(g,1019,548,210,61,ExistsGame()&&Original(prefs.path)?"Gra gotowa do\nuruchomienia":"Wymaga instalacji\nlub ścieżki",20,true);
    if(ExistsGame())B(542,635,567,64,RunPlay,"Uruchom grę");
    else{P(g,582,645,490,40,"ZAINSTALUJ GRĘ",30,true);B(542,635,567,64,()=>RunInstall(false),"Zainstaluj grę");}
-   if(File.Exists(Path.Combine(prefs.path,"TzarEdit.exe")))B(432,712,380,56,()=>Editor(false),"Edytor map");else P(g,428,707,385,64,"",18);if(File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");else P(g,832,707,390,64,"",18);
+   if(NativeEditorAvailable()||File.Exists(Path.Combine(prefs.path,"TzarEdit.exe")))B(432,712,380,56,()=>Editor(false),"Edytor map");else P(g,428,707,385,64,"",18);if(File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");else P(g,832,707,390,64,"",18);
    B(432,793,380,47,RunVerify,"Sprawdź zasoby");B(836,793,381,47,()=>{Directory.CreateDirectory(Game);Process.Start("explorer.exe",Game);},"Otwórz folder gry");
   }else if(tab==1){
    CleanButton(g,R(600,440,448,65),launcherPage?"AKTUALIZUJ LAUNCHER  ▼":"AKTUALIZUJ GRĘ  ▼",25,launcherPage?NewLauncher():NewGame());
