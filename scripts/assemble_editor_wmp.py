@@ -34,3 +34,18 @@ for args in [
     [repo / "scripts/install_native_editor.py", engine],
 ]:
     subprocess.run([sys.executable, *args], check=True)
+
+
+# Pin the published animation overlay used by Astra TEST02. Applying it only to
+# the packaged files would leave the executable's fallback assets on TEST20.1.
+b3 = repo / "release-b3/B3_Studio.zip"
+if hashlib.sha256(b3.read_bytes()).hexdigest() != "d3c9190e13698e4aadccef62b8b8d71afc9d49b55b691d3a6cc7afa87064606c":
+    raise ValueError("Unexpected B3 animation archive")
+with zipfile.ZipFile(b3) as archive:
+    for entry in archive.infolist():
+        if not entry.filename.startswith("files/") or entry.is_dir():
+            continue
+        asset = engine / entry.filename.removeprefix("files/")
+        if not asset.is_file() or not asset.resolve().is_relative_to(engine):
+            raise ValueError(f"Missing registered B3 resource: {entry.filename}")
+        asset.write_bytes(archive.read(entry))

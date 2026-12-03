@@ -68,7 +68,7 @@ jobs:
             if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
             throw 'Runtime asset validation failed'
           }
-          Remove-Item player/runtime-art-v1.ok
+          Remove-Item player/runtime-art-v1.ok,player/START_SLOWIANIE.cmd,player/CZYTAJ.txt
           New-Item -ItemType Directory -Force output/skin | Out-Null
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           Add-Type -AssemblyName System.Drawing
@@ -114,9 +114,30 @@ jobs:
             $hashes[[IO.Path]::GetRelativePath($game, $_.FullName).Replace('\','/')] = (Get-FileHash $_.FullName).Hash.ToLowerInvariant()
           }
           $hashes | ConvertTo-Json | Set-Content -Encoding utf8NoBOM output/editor-test-files.json
+          Copy-Item editor/WMP-KOMPAT.md output/
           Compress-Archive -Path output/* -DestinationPath OpenTzar_WMP_KOMPAT_TEST01_x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: OpenTzar_WMP_KOMPAT_TEST01_x64
           path: OpenTzar_WMP_KOMPAT_TEST01_x64.zip
           if-no-files-found: error
+  test-download:
+    needs: windows
+    if: github.ref == 'refs/heads/test/wmp-compat-01' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenTzar_WMP_KOMPAT_TEST01_x64
+      - name: Publish only the separately downloadable test ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="wmp-kompat-test01-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" OpenTzar_WMP_KOMPAT_TEST01_x64.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Edytor WMP – test zgodności 01" \
+            --notes "Osobna paczka testowa Windows x64. Rozpakuj do nowego folderu i uruchom OpenTzarLauncher.exe → Edytor map. Kanał aktualizacji gry jest osobny."

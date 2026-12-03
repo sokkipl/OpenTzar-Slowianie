@@ -28,6 +28,6 @@ Nowe jednostki i budynki wstawione narzędziem edytora zapisują natywne flagi d
 
 ## Warunek wydania
 
-Uruchomić workflow wmp-compat, testy edytora na Windows, mapę referencyjną z niestandardowymi statystykami, skryptami, regułą i dodatkowym nieznanym plikiem, odczyt rozdziału z kontenera kampanii oraz test Survey z brakującym i niezgodnym modem. Przed promocją na główny kanał sprawdzić również na czystej instalacji GOG działanie paska i start mapy oraz rzeczywistej kampanii. Publiczna promocja wymaga akceptacji. Workflow testowy tworzy jeden ZIP x64 i ma wyłącznie odczytowe uprawnienia do repozytorium.
+Uruchomić workflow wmp-compat, testy edytora na Windows, mapę referencyjną z niestandardowymi statystykami, skryptami, regułą i dodatkowym nieznanym plikiem, odczyt rozdziału z kontenera kampanii oraz test Survey z brakującym i niezgodnym modem. Przed promocją na główny kanał sprawdzić również na czystej instalacji GOG działanie paska i start mapy oraz rzeczywistej kampanii. Publiczna promocja wymaga akceptacji. Zadanie kompilacji ma wyłącznie odczyt. Po przejściu testów osobne zadanie udostępnia jeden ZIP x64 jako testowe prerelease z własnym tagiem, poza kanałami launchera.
 
 Archiwum legacy-scenario-v0.wmp jest syntetycznym, zamrożonym WMP testowym z tej gałęzi. Służy do sprawdzania danych, a nie do rozgrywki. Survey.wmp w paczce służy do testu w grze.
