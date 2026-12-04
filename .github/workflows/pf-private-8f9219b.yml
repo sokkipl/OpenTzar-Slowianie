@@ -1,0 +1,131 @@
+name: Private pathfinding Windows x64 build
+on:
+  push:
+    branches: [test/pf-private-8f9219b]
+    paths: ['.github/workflows/pf-private-8f9219b.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/pf-private-8f9219b'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '8f9219bd45f4d51440b26a2c76c7a44c58c9d175'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned Astra source and install toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '8f9219bd45f4d51440b26a2c76c7a44c58c9d175') { throw 'Wrong source commit' }
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: editor-wmp-test03-pf-8f9219b-${{ hashFiles('build-editor/src/Cargo.lock') }}
+          restore-keys: |
+            editor-wmp-test03-
+      - name: Compile Windows engine and test ground pathing
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib gameplay::pathing::tests:: | Tee-Object -FilePath path-tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path path-tests.txt -Pattern 'test result: ok\. [1-9][0-9]* passed' -Quiet)) { throw 'No passing pathing tests' }
+      - name: Verify the executable and prepare a private overlay ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package_test20_1.py build-editor/src build-editor/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path player/OpenTzar.exe).Path
+          $p = Start-Process $exe -WorkingDirectory (Resolve-Path player).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'Runtime asset validation failed'
+          }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe out/OpenTzar_PATHFINDING_TEST01.exe
+          Copy-Item player/LICENSE.txt out/LICENSE.txt
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          if not exist "OpenTzar.exe" (
+            echo Rozpakuj paczke do osobnej kopii folderu gry OpenTzar WMP-1.
+            pause
+            exit /b 1
+          )
+          start "" /wait "%~dp0OpenTzar_PATHFINDING_TEST01.exe" --root "%~dp0." --skip-intro
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii out/START_PATHFINDING_TEST.cmd
+          @'
+          OpenTzar WMP-1: Pathfinding TEST01, Windows x64, prywatny test.
+          Rozpakuj ZIP do osobnej kopii folderu gry WMP-1 (nie do oryginalnego Tzara).
+          Uruchom START_PATHFINDING_TEST.cmd, nie launcher. Oryginalny OpenTzar.exe zostaje nietkniety.
+          Zacznij nowa gre. Nie wczytuj ani nie nadpisuj normalnych zapisow.
+          Trzech wiesniakow: jeden rozkaz za lasem, potem ruch po pustym polu.
+          Sprawdz ciasne przejscie, STOP i kolejke rekrutacji. Nie ma nowych szykow.
+          Testy algorytmu i kontrola zasobow na Windows; test gry z archiwami GOG niewykonany w CI.
+          Kod zrodlowy i skrypt skladania: https://github.com/sokkipl/OpenTzar-Slowianie/tree/8f9219bd45f4d51440b26a2c76c7a44c58c9d175
+          '@ | Set-Content -Encoding ascii out/CZYTAJ.txt
+          (Get-FileHash out/OpenTzar_PATHFINDING_TEST01.exe).Hash.ToLowerInvariant() | Set-Content -Encoding ascii out/SHA256-EXE.txt
+          Compress-Archive -Path out/* -DestinationPath OpenTzar_Pathfinding_TEST01_Windows_x64.zip -CompressionLevel Optimal
+      - name: Encrypt the ZIP before any upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENTCCAp2gAwIBAgIUTcF6v5psViLCpFOMv1ZcTVxEnQMwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfT3BlblR6YXIgcHJpdmF0ZSBidWlsZCB0cmFuc2ZlcjAe
+          Fw0yNjEyMDQwODQwMDlaFw0yNjEyMTEwODQwMDlaMCoxKDAmBgNVBAMMH09wZW5U
+          emFyIHByaXZhdGUgYnVpbGQgdHJhbnNmZXIwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDUlYidkwoEWSq0sEDmPNn3zIzG/5KyTv4FsgeyOmKemz4UM47s
+          i80y7BHb6KyU3nLCardJrPYhCxbdT3PyXaCKUT9nP6vq6YkaJYMftMC/dGSXBl0o
+          8us0UxcY8gWNLbZo+HsvXTQUYmowSM13dQGMNml6/5BQEPpHhG2o0aV96EmOsnGX
+          Y6l42I8/oZfApAK/atjWzHB+7ryWiuVZaV4fF+hyBeYRugpEg9yLO2PT/M1xeYj1
+          hVhYZsS1ajjzgh+UPsLAifyEAW5D8/llmo8GZ8BblRxKHv/2iYH91RipAhTm7FqA
+          wA/DtRP83P6kJY0NJZ9vIiiDmbe9fJkRca07paDK5hr00sgQYdkUKFFN9PmUJxkz
+          D+w8PKfUvEMuum/X+twH+Q2n1abZS1WxI/NUOLPE167kBKUaPkl02bzlh6bORhVf
+          kcE1ZUlaqHjO6NxW41uvR5lCJxsLHs6bXOZdofBYFwuWYKnZmoAoAXT27WzovwLU
+          hPQ6re1z+xyeXxMCAwEAAaNTMFEwHQYDVR0OBBYEFCpZxqh3L/HZ4BEWjVvbh3G7
+          Zz5mMB8GA1UdIwQYMBaAFCpZxqh3L/HZ4BEWjVvbh3G7Zz5mMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAKXvgb0zVv+B9oJj8Lhzafa9VSc+ahMp
+          6XpidNqhH3jByMYnoazkJCiCiFGsKqHTlmPuNYEEDQburcDlq8uSTPUz368pUsDa
+          Frz5Y5jhpEZLfNCOxQ87rBRUuPwOCr7jF3octBRYm1m49BfxDQR5qWCffsM+oBBi
+          KFwWc4LgZBCFeaMZgdjEGRW14OlnDCUug0FQ/c30LzJlo1m5Rp4Fc82wdTipGKOR
+          ZvMR1toQcm2pKLfsCcrk1DAme5F0NAMpDVGNn5BO9Vc2rpkKGLlVyn6P486QXDbG
+          IVyx9VuVOnsztP/1y0L0qlLGaiyh4+k2QZCsxU7k1dNhG1PMu5GyJnPH1gFWUWog
+          h8k1F/a37TdpdS17fHVcxpI7T8+RCB9yQNJ3JAGCyEFeEO95G/4A/38s8+Jw/HTl
+          V5Da9F4QSRToXS4T8SQEb2aESN2nxLOeF6EdJIcMkoHcGJvhsqmQKt6y1j2axIE8
+          FKcDXslYnHh02uLpdxucvmZ5mrLVYyPSkg==
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in OpenTzar_Pathfinding_TEST01_Windows_x64.zip -out Pathfinding_TEST01.cms recipient.pem
+          test -s Pathfinding_TEST01.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentzar-pf-8f9219b-encrypted
+          path: Pathfinding_TEST01.cms
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
