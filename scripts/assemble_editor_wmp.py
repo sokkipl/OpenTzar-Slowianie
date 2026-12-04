@@ -49,3 +49,10 @@ with zipfile.ZipFile(b3) as archive:
         if not asset.is_file() or not asset.resolve().is_relative_to(engine):
             raise ValueError(f"Missing registered B3 resource: {entry.filename}")
         asset.write_bytes(archive.read(entry))
+
+# Apply the movement changes to the assembled engine, after the source overlays.
+movement = repo / "fixes/pathfinding"
+subprocess.run(["git", "apply", "--no-index", str(movement / "ground-movement.patch")],
+               cwd=engine, check=True)
+for module in ("ground_move.rs", "villagers_regression.rs"):
+    shutil.copyfile(movement / module, engine / "src/gameplay" / module)

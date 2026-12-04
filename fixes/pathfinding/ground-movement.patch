@@ -1,0 +1,142 @@
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 0b950a3..d7e09a3 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -1367,6 +1367,7 @@ impl Runtime {
+             && self.groups.values().all(|x| {
+                 x.members.len() <= n
+                     && x.members.iter().all(|&k| k < n)
++                    && x.slots.iter().all(|(&i,&p)| i < n && cell(p))
+                     && x.paths.len() <= 4096
+                     && x.paths
+                         .iter()
+@@ -4596,9 +4597,14 @@ fn issue_as(
+         for &i in &movers {
+             sim.gameplay.actors[i].group = Some(id);
+         }
++        let slots = if let Some(p) = req.cell.filter(|_| req.target.is_none()) {
++            movement::ensure(sim,m,g,lib);
++            ground_move::assign(sim,m,lib,&movers,p)
++        } else { BTreeMap::new() };
+         sim.gameplay.groups.insert(
+             id,
+             Group {
++                slots,
+                 members: movers,
+                 paths: Vec::new(),
+             },
+@@ -18348,3 +18354,7 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod villagers_regression;
++mod ground_move;
+diff --git a/src/gameplay/ai/war.rs b/src/gameplay/ai/war.rs
+index 0047fb9..780868f 100644
+--- a/src/gameplay/ai/war.rs
++++ b/src/gameplay/ai/war.rs
+@@ -411,7 +411,7 @@ impl Player {
+             id,
+             movement::Group {
+                 members,
+-                paths: Vec::new(),
++                ..Default::default()
+             },
+         );
+         let used: BTreeSet<u32> = w
+diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
+index 75925ea..279d497 100644
+--- a/src/gameplay/movement.rs
++++ b/src/gameplay/movement.rs
+@@ -66,6 +66,8 @@ pub struct Movement {
+ pub struct Group {
+     pub members: Vec<usize>,
+     pub paths: Vec<GroupPath>,
++    #[serde(default)]
++    pub slots: BTreeMap<usize,[u16;2]>,
+ }
+ /// A path searched from a point of the group (0x451efd): its start, the
+ /// rect it leads to (grown by the range), the followed object and the range
+@@ -109,6 +111,11 @@ pub(super) fn edge_cell(rect: [i32; 4], p: [i32; 2], n: i32) -> [i32; 2] {
+     }
+     [x, y]
+ }
++fn point_slot(sim:&Simulation,i:usize)->Option<[u16;2]> {
++    let a=&sim.gameplay.actors[i];
++    if !matches!(a.intent,Some(Intent::Move(_))) || a.move_target.is_some(){return None;}
++    sim.gameplay.groups.get(&a.group?)?.slots.get(&i).copied()
++}
+ /// 0x451cc0: the group's path found from a unit within ten cells, or a new
+ /// one searched from the unit averaged in turn with every member within ten
+ /// cells of the running centre, shifted by the unit's offset from that
+@@ -126,6 +133,10 @@ fn group_path(
+     range: u32,
+     target: Option<usize>,
+ ) -> Option<(VecDeque<[u16; 2]>, Option<[i32; 4]>)> {
++    if target.is_none() && range == 0 && let Some(slot) = point_slot(sim,i) {
++        let [x,y]=at(slot);
++        return Some((VecDeque::new(),Some([x,y,x,y])));
++    }
+     let id = sim.gameplay.actors[i].group?;
+     let o = &m.objects[i];
+     let here = [o.x as i32, o.y as i32];
+@@ -869,7 +880,7 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
+     }
+     sim.gameplay.pathing.cells = cells;
+ }
+-fn ensure(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib: &ObjectLibrary) {
++pub(super) fn ensure(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib: &ObjectLibrary) {
+     if sim.gameplay.pathing.cells.side != g.side {
+         refresh(sim, m, g, lib);
+     }
+@@ -985,6 +996,10 @@ fn request(
+     repath: bool,
+ ) -> Option<VecDeque<[u16; 2]>> {
+     let o = &m.objects[i];
++    if let Some(slot) = point_slot(sim,i)
++        && range==0 && rect == [i32::from(slot[0]), i32::from(slot[1]), i32::from(slot[0]), i32::from(slot[1])] {
++        return super::ground_move::route(&sim.gameplay.pathing.cells, at([o.x,o.y]), at(slot), repath);
++    }
+     let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
+     let p = &mut sim.gameplay.pathing;
+     let path = pathing::search(&p.cells, &mut p.regions, &q);
+diff --git a/src/gameplay/pathing.rs b/src/gameplay/pathing.rs
+index 4a6033e..8b6d1c1 100644
+--- a/src/gameplay/pathing.rs
++++ b/src/gameplay/pathing.rs
+@@ -148,6 +148,12 @@ impl Cells {
+         from: Option<[i32; 2]>,
+         to: [i32; 2],
+     ) -> Option<u32> {
++        if q.cost == Cost::Land && let Some(p) = from && p[0]!=to[0] && p[1]!=to[1] {
++            for y in 0..q.size[1] { for x in 0..q.size[0] {
++                let a=[p[0]+x,p[1]+y]; let b=[to[0]+x,to[1]+y];
++                if !self.inside(a) || !super::ground_move::step_clear(self,a,b) {return None;}
++            }}
++        }
+         if q.size != [1, 1] && matches!(q.cost, Cost::Land | Cost::Water | Cost::Air) {
+             return self.large_cost(q, from, to);
+         }
+@@ -1319,16 +1325,17 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn straight_and_diagonal_paths_cut_corners() {
++    fn straight_paths_and_land_corner_clearance() {
+         let mut cells = open(16);
+         let mut regions = Regions::default();
+         let path = search(&cells, &mut regions, &query([2, 2], [6, 2])).unwrap();
+         assert_eq!(path, [[3, 2], [4, 2], [5, 2], [6, 2]]);
+-        // Two trees touching at a corner do not stop a diagonal step.
++        // Two trees touching at a corner force a detour.
+         cells.set([5, 5], 31 << 11, true);
+         cells.set([6, 6], 31 << 11, true);
+         let path = search(&cells, &mut regions, &query([5, 6], [6, 5])).unwrap();
+-        assert_eq!(path, [[6, 5]]);
++        assert!(path.len()>1);
++        assert_eq!(path.last(),Some(&[6,5]));
+     }
+ 
+     #[test]
