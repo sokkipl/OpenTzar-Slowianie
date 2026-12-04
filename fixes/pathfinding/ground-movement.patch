@@ -53,19 +53,21 @@ index 0047fb9..780868f 100644
          );
          let used: BTreeSet<u32> = w
 diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
-index 75925ea..d90d63b 100644
+index 75925ea..33dbf43 100644
 --- a/src/gameplay/movement.rs
 +++ b/src/gameplay/movement.rs
-@@ -53,6 +53,8 @@ pub struct Movement {
+@@ -53,6 +53,10 @@ pub struct Movement {
      pub target: Option<usize>,
      pub state: u8,
      pub waits: u8,
 +    #[serde(default)]
 +    pub congestion_retries: u8,
++    #[serde(default)]
++    used_alternative: bool,
      pub due_ms: u64,
      pub failed: bool,
      /// The program ran the op during this tick (see [`settle`]).
-@@ -66,6 +68,10 @@ pub struct Movement {
+@@ -66,6 +70,10 @@ pub struct Movement {
  pub struct Group {
      pub members: Vec<usize>,
      pub paths: Vec<GroupPath>,
@@ -76,7 +78,16 @@ index 75925ea..d90d63b 100644
  }
  /// A path searched from a point of the group (0x451efd): its start, the
  /// rect it leads to (grown by the range), the followed object and the range
-@@ -109,6 +115,11 @@ pub(super) fn edge_cell(rect: [i32; 4], p: [i32; 2], n: i32) -> [i32; 2] {
+@@ -83,7 +91,7 @@ pub struct GroupPath {
+     pub taken: Vec<([i32; 2], usize)>,
+ }
+ /// Chebyshev distance (0x454dc0).
+-fn chebyshev(a: [i32; 2], b: [i32; 2]) -> i32 {
++pub(super) fn chebyshev(a: [i32; 2], b: [i32; 2]) -> i32 {
+     (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
+ }
+ /// 0x451b40: the `n`th cell of the edge of `rect` from `p`, alternately
+@@ -109,6 +117,11 @@ pub(super) fn edge_cell(rect: [i32; 4], p: [i32; 2], n: i32) -> [i32; 2] {
      }
      [x, y]
  }
@@ -88,7 +99,7 @@ index 75925ea..d90d63b 100644
  /// 0x451cc0: the group's path found from a unit within ten cells, or a new
  /// one searched from the unit averaged in turn with every member within ten
  /// cells of the running centre, shifted by the unit's offset from that
-@@ -126,6 +137,12 @@ fn group_path(
+@@ -126,6 +139,12 @@ fn group_path(
      range: u32,
      target: Option<usize>,
  ) -> Option<(VecDeque<[u16; 2]>, Option<[i32; 4]>)> {
@@ -101,7 +112,7 @@ index 75925ea..d90d63b 100644
      let id = sim.gameplay.actors[i].group?;
      let o = &m.objects[i];
      let here = [o.x as i32, o.y as i32];
-@@ -869,7 +886,7 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
+@@ -869,7 +888,7 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
      }
      sim.gameplay.pathing.cells = cells;
  }
@@ -110,7 +121,7 @@ index 75925ea..d90d63b 100644
      if sim.gameplay.pathing.cells.side != g.side {
          refresh(sim, m, g, lib);
      }
-@@ -985,6 +1002,10 @@ fn request(
+@@ -985,6 +1004,10 @@ fn request(
      repath: bool,
  ) -> Option<VecDeque<[u16; 2]>> {
      let o = &m.objects[i];
@@ -121,7 +132,63 @@ index 75925ea..d90d63b 100644
      let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
      let p = &mut sim.gameplay.pathing;
      let path = pathing::search(&p.cells, &mut p.regions, &q);
-@@ -1511,6 +1532,40 @@ pub(super) fn walk(
+@@ -1103,6 +1126,14 @@ fn occupant(
+             && unit_block(lib, o).any(|c| c == at(p))
+     })
+ }
++fn queued_member(sim: &Simulation, m: &MissionWorld, i: usize, next: [u16; 2]) -> Option<usize> {
++    let group = sim.gameplay.actors[i].group?;
++    sim.gameplay.groups.get(&group)?.members.iter().copied().find(|&j| {
++        let actor = &sim.gameplay.actors[j];
++        j != i && actor.group == Some(group) && matches!(actor.intent, Some(Intent::Move(_)))
++            && [m.objects[j].x, m.objects[j].y] == next
++    })
++}
+ fn clear_transit(sim: &mut Simulation, m: &MissionWorld, lib: &ObjectLibrary, i: usize) {
+     if std::mem::take(&mut sim.gameplay.actors[i].transit) {
+         let o = &m.objects[i];
+@@ -1193,6 +1224,28 @@ fn begin(
+     if enters(cells, lib, &m.objects[i], next) {
+         return step(sim, m, lib, i, next, t, jump);
+     }
++    if point_slot(sim, i).is_some() && let Some(j) = queued_member(sim, m, i, next) {
++        if sim.gameplay.actors[j].waiting_for != Some(here) {
++            let actor = &mut sim.gameplay.actors[i];
++            actor.waiting_for = Some(next);
++            actor.movement.as_mut().unwrap().state = 2;
++            return Begin::Wait;
++        }
++        // Take an open side tile from which the original next step stays valid.
++        for dx in -1..=1 {
++            for dy in -1..=1 {
++                let q = [i32::from(here[0]) + dx, i32::from(here[1]) + dy];
++                if chebyshev(q, at(next)) == 1
++                    && super::ground_move::step_clear(cells, at(here), q)
++                    && super::ground_move::step_clear(cells, q, at(next))
++                    && cells.free(layer, q) {
++                    let side = q.map(|v| v as u16);
++                    sim.gameplay.actors[i].path.push_front(side);
++                    return step(sim, m, lib, i, side, t, false);
++                }
++            }
++        }
++    }
+     // 0x4dec92: a unit entering one of the cells (a large unit looks at
+     // each cell of its rect there) is waited for.
+     let entering = block(next, footprint(lib, &m.objects[i]))
+@@ -1400,6 +1453,11 @@ fn op(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary, i: usize,
+                 if enters(cells, lib, &m.objects[i], next) {
+                     return begun(begin(sim, m, lib, i, t));
+                 }
++                if waits < 10 && sim.gameplay.actors[i].waiting_for == Some(next)
++                    && let Some(j) = queued_member(sim, m, i, next)
++                    && sim.gameplay.actors[j].waiting_for != Some(here) {
++                    return Op::Again(WAIT_MS);
++                }
+                 // 0x4df043: a gate's cells keep the unit waiting too.
+                 if waits < 10
+                     && block(next, footprint(lib, &m.objects[i]))
+@@ -1511,6 +1569,57 @@ pub(super) fn walk(
              }
              Op::End(done) => {
                  clear_transit(sim, m, lib, i);
@@ -142,6 +209,23 @@ index 75925ea..d90d63b 100644
 +                        a.path.clear();
 +                        a.waiting_for = None;
 +                        return None;
++                    }
++                    if !mv.used_alternative && let Some(Intent::Move(click)) = a.intent {
++                        mv.used_alternative = true;
++                        if let Some((new_slot, path)) = super::ground_move::alternative(
++                            &sim.gameplay.pathing.cells, here, at(slot), at(click),
++                            &sim.gameplay.groups[&group_id],
++                        ) {
++                            sim.gameplay.groups.get_mut(&group_id)?.slots.insert(i, new_slot);
++                            a.goal = Some(new_slot);
++                            a.path = path;
++                            a.waiting_for = None;
++                            let [x, y] = at(new_slot);
++                            mv.rect = [x, y, x, y];
++                            mv.state = 0;
++                            mv.due_ms = due + 1;
++                            return None;
++                        }
 +                    }
 +                    #[cfg(test)]
 +                    if std::env::var_os("OT_PATH_TRACE").is_some() {
@@ -201,10 +285,10 @@ index 4a6033e..8b6d1c1 100644
  
      #[test]
 diff --git a/src/gameplay/pathing_stress_tests.rs b/src/gameplay/pathing_stress_tests.rs
-index 32c3bb2..bd3f3ca 100644
+index 32c3bb2..f47614e 100644
 --- a/src/gameplay/pathing_stress_tests.rs
 +++ b/src/gameplay/pathing_stress_tests.rs
-@@ -376,3 +376,55 @@ fn an_army_marches_twice_across_random_maps() {
+@@ -376,3 +376,60 @@ fn an_army_marches_twice_across_random_maps() {
      }
      assert!(failures.is_empty(), "{}", failures.join("\n"));
  }
@@ -239,7 +323,10 @@ index 32c3bb2..bd3f3ca 100644
 +    issue(&mut map.sim,&mut map.m,&map.g,&map.lib,&map.c,&req).unwrap();
 +    let mut goals=vec![to;ids.len()];
 +    let mut ends=BTreeMap::new();
++    let march_start = std::time::Instant::now();
++    let mut frames = 0u32;
 +    for _ in 0..6000 {
++        frames += 1;
 +        advance(&mut map.sim,&mut map.m,&mut map.g,&map.lib,&map.c,tick,10,false);
 +        for (k,&i) in ids.iter().enumerate() {
 +            let a=&map.sim.gameplay.actors[i];
@@ -253,7 +340,9 @@ index 32c3bb2..bd3f3ca 100644
 +        if ends.len()==ids.len(){break;}
 +    }
 +    let ok=ends.values().filter(|(p,q)|p==q).count();
-+    eprintln!("fixed-click arrived={ok}/40");
++    let micros = march_start.elapsed().as_micros();
++    eprintln!("fixed-click arrived={ok}/40 march_ticks={frames} mean_tick_us={}", micros / u128::from(frames));
++    assert!(ends.values().all(|(_, q)| q[0].abs_diff(to[0]).max(q[1].abs_diff(to[1])) <= 7));
 +    for (&i,(p,q)) in &ends {if p!=q {
 +        eprintln!("miss id={} cell={p:?} assigned={q:?}",map.m.objects[i].id);
 +    }}

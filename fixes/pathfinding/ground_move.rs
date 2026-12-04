@@ -168,3 +168,37 @@ pub(super) fn route(
     }
     None
 }
+
+// Search once at the end of bounded retries. Only reachable, unreserved end
+// cells near both the original slot and the click can replace a sealed slot.
+pub(super) fn alternative(
+    cells: &Cells, start: [i32; 2], slot: [i32; 2], click: [i32; 2],
+    group: &movement::Group,
+) -> Option<([u16; 2], VecDeque<[u16; 2]>)> {
+    let radius = (group.slots.len() as u32).isqrt() as i32 + 1;
+    let mut queue = VecDeque::from([start]);
+    let mut previous = vec![usize::MAX; cells.word.len()];
+    previous[cells.index(start)] = cells.index(start);
+    while let Some(p) = queue.pop_front() {
+        let pos = p.map(|v| v as u16);
+        if movement::chebyshev(p, slot) <= 2 && movement::chebyshev(p, click) <= radius
+            && !group.slots.values().any(|&taken| taken == pos) {
+            let mut path = VecDeque::new();
+            let mut q = p;
+            while q != start {
+                path.push_front(q.map(|v| v as u16));
+                let k = previous[cells.index(q)];
+                q = [(k % cells.side) as i32, (k / cells.side) as i32];
+            }
+            return Some((pos, path));
+        }
+        for d in DIRECTIONS {
+            let q = adjacent(p,d);
+            if step_clear(cells,p,q) && cells.free(1,q) && previous[cells.index(q)] == usize::MAX {
+                previous[cells.index(q)] = cells.index(p);
+                queue.push_back(q);
+            }
+        }
+    }
+    None
+}
