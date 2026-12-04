@@ -38,7 +38,7 @@ pub(super) fn assign(
     lib: &ObjectLibrary,
     ids: &[usize],
     click: [u16; 2],
-) -> BTreeMap<usize, [u16; 2]> {
+) -> movement::Group {
     let cells = &sim.gameplay.pathing.cells;
     let target = click.map(i32::from);
     let units: Vec<_> = ids
@@ -54,15 +54,16 @@ pub(super) fn assign(
                 && footprint(lib, o) == [1, 1]
         })
         .collect();
-    let mut slots = BTreeMap::new();
+    let mut group = movement::Group::default();
     if units.len() < 2 || !cells.inside(target) || !cells.passable(target) {
-        return slots;
+        return group;
     }
     let start = |i: usize| [i32::from(m.objects[i].x), i32::from(m.objects[i].y)];
     let starts: HashSet<_> = units.iter().map(|&i| start(i)).collect();
     let mut missing = starts.clone();
     let mut queue = VecDeque::from([target]);
-    let mut seen = HashSet::from([target]);
+    let mut depth = vec![u32::MAX; cells.side*cells.side];
+    depth[cells.index(target)] = 0;
     let mut free = Vec::new();
     let radius = (units.len() as u32).isqrt() as i32 + 1;
     while let Some(p) = queue.pop_front() {
@@ -75,7 +76,8 @@ pub(super) fn assign(
         }
         for d in DIRECTIONS {
             let q = adjacent(p, d);
-            if step_clear(cells, p, q) && seen.insert(q) {
+            if cells.inside(q) && depth[cells.index(q)] == u32::MAX && step_clear(cells,p,q) {
+                depth[cells.index(q)] = depth[cells.index(p)] + 1;
                 queue.push_back(q);
             }
         }
@@ -104,9 +106,23 @@ pub(super) fn assign(
                 .0;
             free.swap_remove(k)
         };
-        slots.insert(i, end.map(|v| v as u16));
+        group.slots.insert(i, end.map(|v| v as u16));
+        // Descend the terrain distances already computed for this command.
+        // The last few cells are planned from the unit's actual position.
+        let mut cursor = p;
+        let mut prefix = VecDeque::new();
+        while depth[cells.index(cursor)] != u32::MAX
+            && depth[cells.index(cursor)] > radius as u32 + 2 && distance(cursor,end) > 30 {
+            let next = DIRECTIONS.iter().map(|&d| adjacent(cursor,d))
+                .filter(|&q| step_clear(cells,cursor,q) && depth[cells.index(q)] < depth[cells.index(cursor)])
+                .min_by_key(|&q|(cells.at(q)&OCCUPIED[1]!=0, distance(q,end),distance(cursor,q),q));
+            let Some(q) = next else {break;};
+            prefix.push_back(q.map(|v| v as u16));
+            cursor=q;
+        }
+        if !prefix.is_empty(){group.approaches.insert(i,prefix);}
     }
-    slots
+    group
 }
 
 /// Search the actual unit's lane. Entering cells are a soft cost on the

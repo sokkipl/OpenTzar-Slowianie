@@ -52,7 +52,13 @@ with zipfile.ZipFile(b3) as archive:
 
 # Apply the movement changes to the assembled engine, after the source overlays.
 movement = repo / "fixes/pathfinding"
-subprocess.run(["git", "apply", "--no-index", str(movement / "ground-movement.patch")],
-               cwd=engine, check=True)
-for module in ("ground_move.rs", "villagers_regression.rs"):
-    shutil.copyfile(movement / module, engine / "src/gameplay" / module)
+baseline = sys.argv[2:] == ["--pathfinding-baseline"]
+args = ["git", "apply", "--no-index"]
+if baseline:
+    args.append("--include=src/gameplay/pathing_stress_tests.rs")
+    with (engine / "src/gameplay.rs").open("a", encoding="utf-8") as source:
+        source.write("\n#[cfg(test)]\nmod villagers_regression;\n")
+else:
+    shutil.copyfile(movement / "ground_move.rs", engine / "src/gameplay/ground_move.rs")
+subprocess.run([*args, str(movement / "ground-movement.patch")], cwd=engine, check=True)
+shutil.copyfile(movement / "villagers_regression.rs", engine / "src/gameplay/villagers_regression.rs")

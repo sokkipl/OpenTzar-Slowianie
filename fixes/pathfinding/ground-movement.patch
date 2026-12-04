@@ -1,31 +1,37 @@
 diff --git a/src/gameplay.rs b/src/gameplay.rs
-index 0b950a3..d7e09a3 100644
+index 0b950a3..7828dc3 100644
 --- a/src/gameplay.rs
 +++ b/src/gameplay.rs
-@@ -1367,6 +1367,7 @@ impl Runtime {
+@@ -1367,6 +1367,8 @@ impl Runtime {
              && self.groups.values().all(|x| {
                  x.members.len() <= n
                      && x.members.iter().all(|&k| k < n)
 +                    && x.slots.iter().all(|(&i,&p)| i < n && cell(p))
++                    && x.approaches.iter().all(|(&i,p)| i < n && p.len() <= side*side && p.iter().copied().all(cell))
                      && x.paths.len() <= 4096
                      && x.paths
                          .iter()
-@@ -4596,9 +4597,14 @@ fn issue_as(
+@@ -4596,13 +4598,12 @@ fn issue_as(
          for &i in &movers {
              sim.gameplay.actors[i].group = Some(id);
          }
-+        let slots = if let Some(p) = req.cell.filter(|_| req.target.is_none()) {
-+            movement::ensure(sim,m,g,lib);
-+            ground_move::assign(sim,m,lib,&movers,p)
-+        } else { BTreeMap::new() };
-         sim.gameplay.groups.insert(
-             id,
-             Group {
-+                slots,
-                 members: movers,
-                 paths: Vec::new(),
-             },
-@@ -18348,3 +18354,7 @@ mod tests {
+-        sim.gameplay.groups.insert(
+-            id,
+-            Group {
+-                members: movers,
+-                paths: Vec::new(),
+-            },
+-        );
++        let mut group = if let Some(p) = req.cell.filter(|_| req.target.is_none()) {
++            movement::ensure(sim, m, g, lib);
++            ground_move::assign(sim, m, lib, &movers, p)
++        } else { Group::default() };
++        group.members = movers;
++        sim.gameplay.groups.insert(id, group);
+     }
+     let used: BTreeSet<u32> = sim.gameplay.actors.iter().filter_map(|a| a.group).collect();
+     sim.gameplay.groups.retain(|k, _| used.contains(k));
+@@ -18348,3 +18349,7 @@ mod tests {
          );
      }
  }
@@ -47,19 +53,30 @@ index 0047fb9..780868f 100644
          );
          let used: BTreeSet<u32> = w
 diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
-index 75925ea..279d497 100644
+index 75925ea..5cdd01e 100644
 --- a/src/gameplay/movement.rs
 +++ b/src/gameplay/movement.rs
-@@ -66,6 +66,8 @@ pub struct Movement {
+@@ -53,6 +53,8 @@ pub struct Movement {
+     pub target: Option<usize>,
+     pub state: u8,
+     pub waits: u8,
++    #[serde(default)]
++    pub congestion_retries: u8,
+     pub due_ms: u64,
+     pub failed: bool,
+     /// The program ran the op during this tick (see [`settle`]).
+@@ -66,6 +68,10 @@ pub struct Movement {
  pub struct Group {
      pub members: Vec<usize>,
      pub paths: Vec<GroupPath>,
 +    #[serde(default)]
 +    pub slots: BTreeMap<usize,[u16;2]>,
++    #[serde(default)]
++    pub approaches: BTreeMap<usize,VecDeque<[u16;2]>>,
  }
  /// A path searched from a point of the group (0x451efd): its start, the
  /// rect it leads to (grown by the range), the followed object and the range
-@@ -109,6 +111,11 @@ pub(super) fn edge_cell(rect: [i32; 4], p: [i32; 2], n: i32) -> [i32; 2] {
+@@ -109,6 +115,11 @@ pub(super) fn edge_cell(rect: [i32; 4], p: [i32; 2], n: i32) -> [i32; 2] {
      }
      [x, y]
  }
@@ -71,18 +88,20 @@ index 75925ea..279d497 100644
  /// 0x451cc0: the group's path found from a unit within ten cells, or a new
  /// one searched from the unit averaged in turn with every member within ten
  /// cells of the running centre, shifted by the unit's offset from that
-@@ -126,6 +133,10 @@ fn group_path(
+@@ -126,6 +137,12 @@ fn group_path(
      range: u32,
      target: Option<usize>,
  ) -> Option<(VecDeque<[u16; 2]>, Option<[i32; 4]>)> {
 +    if target.is_none() && range == 0 && let Some(slot) = point_slot(sim,i) {
 +        let [x,y]=at(slot);
-+        return Some((VecDeque::new(),Some([x,y,x,y])));
++        let id = sim.gameplay.actors[i].group?;
++        let path = sim.gameplay.groups.get_mut(&id)?.approaches.remove(&i).unwrap_or_default();
++        return Some((path, Some([x,y,x,y])));
 +    }
      let id = sim.gameplay.actors[i].group?;
      let o = &m.objects[i];
      let here = [o.x as i32, o.y as i32];
-@@ -869,7 +880,7 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
+@@ -869,7 +886,7 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
      }
      sim.gameplay.pathing.cells = cells;
  }
@@ -91,7 +110,7 @@ index 75925ea..279d497 100644
      if sim.gameplay.pathing.cells.side != g.side {
          refresh(sim, m, g, lib);
      }
-@@ -985,6 +996,10 @@ fn request(
+@@ -985,6 +1002,10 @@ fn request(
      repath: bool,
  ) -> Option<VecDeque<[u16; 2]>> {
      let o = &m.objects[i];
@@ -102,6 +121,38 @@ index 75925ea..279d497 100644
      let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
      let p = &mut sim.gameplay.pathing;
      let path = pathing::search(&p.cells, &mut p.regions, &q);
+@@ -1511,6 +1532,31 @@ pub(super) fn walk(
+             }
+             Op::End(done) => {
+                 clear_transit(sim, m, lib, i);
++                if !done && let Some(slot) = point_slot(sim,i) {
++                    let group_id = sim.gameplay.actors[i].group?;
++                    let here = at([m.objects[i].x,m.objects[i].y]);
++                    let moving_neighbour = sim.gameplay.groups[&group_id].members.iter().any(|&j| {
++                        j != i && sim.gameplay.actors[j].group == Some(group_id)
++                            && sim.gameplay.actors[j].intent.is_some()
++                            && chebyshev(here,at([m.objects[j].x,m.objects[j].y])) <= 5
++                    });
++                    let a = &mut sim.gameplay.actors[i];
++                    let mv = a.movement.as_mut()?;
++                    if moving_neighbour && mv.congestion_retries < 6 {
++                        mv.congestion_retries += 1;
++                        mv.state = 0;
++                        mv.due_ms = due + (400 + (i%5) as u64 * 67) * u64::from(mv.congestion_retries);
++                        a.path.clear();
++                        a.waiting_for = None;
++                        return None;
++                    }
++                    #[cfg(test)]
++                    if std::env::var_os("OT_PATH_TRACE").is_some() {
++                        eprintln!("blocked id={} tick={} cell={here:?} slot={slot:?} retries={}",
++                            m.objects[i].id,sim.ticks,mv.congestion_retries);
++                    }
++                    let _ = slot;
++                }
+                 let a = &mut sim.gameplay.actors[i];
+                 a.path.clear();
+                 a.waiting_for = None;
 diff --git a/src/gameplay/pathing.rs b/src/gameplay/pathing.rs
 index 4a6033e..8b6d1c1 100644
 --- a/src/gameplay/pathing.rs
@@ -140,3 +191,63 @@ index 4a6033e..8b6d1c1 100644
      }
  
      #[test]
+diff --git a/src/gameplay/pathing_stress_tests.rs b/src/gameplay/pathing_stress_tests.rs
+index 32c3bb2..bd3f3ca 100644
+--- a/src/gameplay/pathing_stress_tests.rs
++++ b/src/gameplay/pathing_stress_tests.rs
+@@ -376,3 +376,55 @@ fn an_army_marches_twice_across_random_maps() {
+     }
+     assert!(failures.is_empty(), "{}", failures.join("\n"));
+ }
++
++/// One command on a fixed random map, with the same deployment on both
++/// engines. Check each order on completion, before idle behaviour resumes.
++#[test]
++#[ignore = "Requires original game archives"]
++fn forty_footmen_fixed_click() {
++    let mut map = open_random(128,7);
++    let to = [120,10];
++    let mut points: Vec<_> = (64..=86).flat_map(|y| (58..=82).map(move |x| [x,y]))
++        .filter(|&p| map.sim.gameplay.pathing.cells.free(1,p))
++        .collect();
++    points.sort_by_key(|p| ((p[0]-70).pow(2)+(p[1]-75).pow(2), p[1],p[0]));
++    let ids: Vec<_> = points.into_iter().take(40).map(|p|walker(&mut map,p).unwrap()).collect();
++    assert_eq!(ids.len(),40);
++    movement::refresh(&mut map.sim,&map.m,&map.g,&map.lib);
++    let req=request("move",ids.clone(),to,None);
++    let tick=Duration::from_millis(TICK_MS);
++    let mut samples=Vec::new();
++    for _ in 0..7 {
++        let (mut sim,mut m,mut g)=(map.sim.clone(),map.m.clone(),map.g.clone());
++        let start=std::time::Instant::now();
++        issue(&mut sim,&mut m,&g,&map.lib,&map.c,&req).unwrap();
++        for _ in 0..4 {advance(&mut sim,&mut m,&mut g,&map.lib,&map.c,tick,10,false);}
++        samples.push(start.elapsed().as_micros());
++    }
++    samples.sort_unstable();
++    eprintln!("fixed-click start={:?} median_us={} samples={samples:?}",
++        ids.iter().map(|&i|[map.m.objects[i].x,map.m.objects[i].y]).collect::<Vec<_>>(),samples[3]);
++    issue(&mut map.sim,&mut map.m,&map.g,&map.lib,&map.c,&req).unwrap();
++    let mut goals=vec![to;ids.len()];
++    let mut ends=BTreeMap::new();
++    for _ in 0..6000 {
++        advance(&mut map.sim,&mut map.m,&mut map.g,&map.lib,&map.c,tick,10,false);
++        for (k,&i) in ids.iter().enumerate() {
++            let a=&map.sim.gameplay.actors[i];
++            if ends.contains_key(&i){continue;}
++            if let Some(goal)=a.goal {goals[k]=goal;}
++            if !matches!(a.intent,Some(Intent::Move(_))) {
++                let o=&map.m.objects[i];
++                ends.insert(i,([o.x,o.y],goals[k]));
++            }
++        }
++        if ends.len()==ids.len(){break;}
++    }
++    let ok=ends.values().filter(|(p,q)|p==q).count();
++    eprintln!("fixed-click arrived={ok}/40");
++    for (&i,(p,q)) in &ends {if p!=q {
++        eprintln!("miss id={} cell={p:?} assigned={q:?}",map.m.objects[i].id);
++    }}
++    assert_eq!(ok,40);
++    assert_eq!(ends.values().map(|(p,_)|p).collect::<BTreeSet<_>>().len(),40);
++}
