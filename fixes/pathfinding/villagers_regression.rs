@@ -31,7 +31,12 @@ fn run(case: &str) {
     }
     movement::refresh(&mut sim, &m, &g, &lib);
     let order = |name, p| request(name, vec![1, 2, 3], p, None);
-    issue(&mut sim, &mut m, &g, &lib, &c, &order("context", [34, 20])).unwrap();
+    let destination = match case {
+        "southeast" => [34, 34],
+        "southwest" => [4, 34],
+        _ => [34, 20],
+    };
+    issue(&mut sim, &mut m, &g, &lib, &c, &order("context", destination)).unwrap();
     let mut stood = Vec::new();
     let mut seen = [false; 3];
     let mut bad = Vec::new();
@@ -109,9 +114,9 @@ fn run(case: &str) {
         "sealed" => assert!(!near([34, 20])),
         "stop" => assert_eq!(ends, stood),
         "replace" => assert!(near([12, 28])),
-        _ => assert!(near([34, 20])),
+        _ => assert!(near(destination)),
     }
-    if case == "open" {
+    if matches!(case, "open" | "southeast" | "southwest") {
         assert!(spread <= 3);
     }
 }
@@ -119,7 +124,7 @@ fn run(case: &str) {
 macro_rules! movement_cases { ($($case:ident),*) => { $(
     #[test] #[ignore="Requires original game archives"] fn $case(){run(stringify!($case));}
 )* }; }
-movement_cases!(open, forest, passage, stationary, sealed, stop, replace);
+movement_cases!(open, southeast, southwest, forest, passage, stationary, sealed, stop, replace);
 
 #[test]
 #[ignore = "Requires original game archives"]

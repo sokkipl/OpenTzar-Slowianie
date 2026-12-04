@@ -285,10 +285,38 @@ index 4a6033e..8b6d1c1 100644
  
      #[test]
 diff --git a/src/gameplay/pathing_stress_tests.rs b/src/gameplay/pathing_stress_tests.rs
-index 32c3bb2..f47614e 100644
+index 32c3bb2..5d4e88f 100644
 --- a/src/gameplay/pathing_stress_tests.rs
 +++ b/src/gameplay/pathing_stress_tests.rs
-@@ -376,3 +376,60 @@ fn an_army_marches_twice_across_random_maps() {
+@@ -267,7 +267,7 @@ fn walkers(side: usize, seed: u64, count: usize) -> Outcome {
+ 
+ /// An army camped two cells apart, sent to a far place, then from there
+ /// all together to another far place: the two marches.
+-fn army(side: usize, seed: u64, count: usize) -> [Outcome; 2] {
++fn army(side: usize, seed: u64, count: usize, exact: bool) -> [Outcome; 2] {
+     let mut map = open_random(side, seed);
+     let ring = |c: [i32; 2]| {
+         (-7..=7)
+@@ -300,6 +300,9 @@ fn army(side: usize, seed: u64, count: usize) -> [Outcome; 2] {
+         let to = [to[0] as u16, to[1] as u16];
+         let req = request("move", units.clone(), to, None);
+         issue(&mut map.sim, &mut map.m, &map.g, &map.lib, &map.c, &req).unwrap();
++        if exact {
++            return completed_orders(map, &units, to);
++        }
+         let starts: Vec<[u16; 2]> = units
+             .iter()
+             .map(|&u| [map.m.objects[u].x, map.m.objects[u].y])
+@@ -363,7 +366,7 @@ fn walkers_cross_random_maps_on_open_ground() {
+ fn an_army_marches_twice_across_random_maps() {
+     let mut failures = Vec::new();
+     for (side, seed) in [(128, 7), (256, 8), (256, 9)] {
+-        for (k, out) in army(side, seed, 40).into_iter().enumerate() {
++        for (k, out) in army(side, seed, 40, false).into_iter().enumerate() {
+             eprintln!("ESERCITO {side}/{seed} marcia {}: {out:?}", k + 1);
+             // Units of the array whose place is out of reach stop as near as
+             // they can; a few more stop in a narrow pass the others crowd,
+@@ -376,3 +379,103 @@ fn an_army_marches_twice_across_random_maps() {
      }
      assert!(failures.is_empty(), "{}", failures.join("\n"));
  }
@@ -337,7 +365,7 @@ index 32c3bb2..f47614e 100644
 +                ends.insert(i,([o.x,o.y],goals[k]));
 +            }
 +        }
-+        if ends.len()==ids.len(){break;}
++        if frames >= 2000 && ends.len() == ids.len() { break; }
 +    }
 +    let ok=ends.values().filter(|(p,q)|p==q).count();
 +    let micros = march_start.elapsed().as_micros();
@@ -348,4 +376,47 @@ index 32c3bb2..f47614e 100644
 +    }}
 +    assert_eq!(ok,40);
 +    assert_eq!(ends.values().map(|(p,_)|p).collect::<BTreeSet<_>>().len(),40);
++}
++
++/// Record the final assigned cell while the order is active. Idle movement
++/// after completion and a slot reassigned during the march do not affect it.
++fn completed_orders(map: &mut Map, ids: &[usize], click: [u16; 2]) -> Outcome {
++    let mut goals = vec![click; ids.len()];
++    let mut finished = vec![false; ids.len()];
++    let mut result = Outcome { walkers: ids.len(), ..Default::default() };
++    for _ in 0..12000 {
++        advance(&mut map.sim, &mut map.m, &mut map.g, &map.lib, &map.c,
++            Duration::from_millis(TICK_MS), 10, false);
++        for (k, &i) in ids.iter().enumerate() {
++            if finished[k] { continue; }
++            let a = &map.sim.gameplay.actors[i];
++            if let Some(q) = a.goal { goals[k] = q; }
++            if matches!(a.intent, Some(Intent::Move(_))) { continue; }
++            finished[k] = true;
++            let unit = &map.m.objects[i];
++            let p = [unit.x,unit.y];
++            let near = [0,1].iter().all(|&axis| p[axis].abs_diff(click[axis]) <= 7);
++            if p == goals[k] && near {
++                result.arrived += 1;
++            } else {
++                result.stuck.push(format!("id={} end={p:?} slot={:?} click={click:?} tick={} intent={:?}",
++                    unit.id, goals[k], map.sim.ticks, a.intent));
++            }
++        }
++        if finished.iter().all(|&done| done) { break; }
++    }
++    result
++}
++
++#[test]
++#[ignore = "Requires original game archives"]
++fn two_exact_army_orders() {
++    let mut misses = Vec::new();
++    for (side, seed) in [(128,7),(256,8),(256,9)] {
++        for (k, out) in army(side, seed, 40, true).into_iter().enumerate() {
++            eprintln!("exact {side}/{seed} order={} arrived={} misses={:?}", k+1, out.arrived, out.stuck);
++            if out.arrived != 40 { misses.push((side,seed,k+1,out.arrived)); }
++        }
++    }
++    assert!(misses.is_empty(), "{misses:?}");
 +}

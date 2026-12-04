@@ -2,7 +2,7 @@
 use super::pathing::{Cells, OCCUPIED, TRANSIT};
 use super::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap};
 
 fn adjacent(p: [i32; 2], d: [i32; 2]) -> [i32; 2] {
     [p[0] + d[0], p[1] + d[1]]
@@ -59,19 +59,29 @@ pub(super) fn assign(
         return group;
     }
     let start = |i: usize| [i32::from(m.objects[i].x), i32::from(m.objects[i].y)];
-    let starts: HashSet<_> = units.iter().map(|&i| start(i)).collect();
-    let mut missing = starts.clone();
+    let mut starts = vec![false; cells.word.len()];
+    let mut missing = 0;
+    for &i in &units {
+        let index = cells.index(start(i));
+        if !starts[index] {
+            starts[index] = true;
+            missing += 1;
+        }
+    }
     let mut queue = VecDeque::from([target]);
     let mut depth = vec![u32::MAX; cells.side*cells.side];
     depth[cells.index(target)] = 0;
     let mut free = Vec::new();
     let radius = (units.len() as u32).isqrt() as i32 + 1;
     while let Some(p) = queue.pop_front() {
-        missing.remove(&p);
-        if free.len() < units.len() * 3 && (cells.free(1, p) || starts.contains(&p)) {
+        let index = cells.index(p);
+        if starts[index] {
+            missing -= 1;
+        }
+        if free.len() < units.len() * 3 && (cells.free(1, p) || starts[index]) {
             free.push(p);
         }
-        if missing.is_empty() && free.len() >= units.len() * 3 {
+        if missing == 0 && free.len() >= units.len() * 3 {
             break;
         }
         for d in DIRECTIONS {
@@ -93,7 +103,7 @@ pub(super) fn assign(
     });
     for i in units {
         let p = start(i);
-        let end = if missing.contains(&p) || free.is_empty() {
+        let end = if depth[cells.index(p)] == u32::MAX || free.is_empty() {
             p
         } else {
             let ideal =
@@ -101,7 +111,7 @@ pub(super) fn assign(
             let k = free
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, q)| (distance(**q, ideal), distance(**q, target), **q))
+                .min_by_key(|(_, q)| (movement::chebyshev(**q, target) > radius, distance(**q, ideal), distance(**q, target), **q))
                 .unwrap()
                 .0;
             free.swap_remove(k)
@@ -134,18 +144,20 @@ pub(super) fn route(
     repath: bool,
 ) -> Option<VecDeque<[u16; 2]>> {
     let mut open = BinaryHeap::from([Reverse((distance(start, end), 0u32, start))]);
-    let mut visited = HashMap::from([(start, (0u32, start))]);
+    let mut cost_to = vec![u32::MAX; cells.word.len()];
+    let mut parent = vec![[0u16; 2]; cells.word.len()];
+    cost_to[cells.index(start)] = 0;
     while let Some(Reverse((_, cost, p))) = open.pop() {
         if p == end {
             let mut path = VecDeque::new();
             let mut cursor = p;
             while cursor != start {
                 path.push_front(cursor.map(|v| v as u16));
-                cursor = visited[&cursor].1;
+                cursor = parent[cells.index(cursor)].map(i32::from);
             }
             return Some(path);
         }
-        if visited[&p].0 != cost {
+        if cost_to[cells.index(p)] != cost {
             continue;
         }
         for d in DIRECTIONS {
@@ -159,10 +171,11 @@ pub(super) fn route(
                 continue;
             }
             let next = cost + distance(p, q) + if occupied { 20 } else { 0 };
-            if visited.get(&q).is_some_and(|&(old, _)| old <= next) {
+            if cost_to[cells.index(q)] <= next {
                 continue;
             }
-            visited.insert(q, (next, p));
+            cost_to[cells.index(q)] = next;
+            parent[cells.index(q)] = p.map(|v| v as u16);
             open.push(Reverse((next + distance(q, end), next, q)));
         }
     }

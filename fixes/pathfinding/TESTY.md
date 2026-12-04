@@ -47,3 +47,26 @@ W próbie armii ośmiu żołnierzy kończy rozkaz w wierszach 32–33. Żołnier
 - Jedno kliknięcie za lasem, potem na pustym polu. Obserwuj pierwszą zmianę kierunku i rozstaw trzech wieśniaków.
 - Wyślij trójkę przez wąskie przejście. Za przejściem policz jednostki i wolne pola między nimi.
 - Podczas marszu wydaj STOP, potem wskaż nowy cel. W zamku zamów trzech wieśniaków pod rząd.
+
+## Kolejna próba ruchu na tej samej bazie
+
+Jednostka zachowuje trasę, gdy następne pole zajmuje maszerujący członek grupy. Przy wzajemnej blokadzie może zrobić krok w bok, jeśli oba kroki są legalne. Po wyczerpaniu prób dojścia do przydzielonego miejsca jednorazowe wyszukanie sprawdza wolne, niezarezerwowane pola w odległości do dwóch pól od tego miejsca. Przy pierwszym przydziale pól pierwszeństwo mają miejsca w promieniu grupy od kliknięcia.
+
+| Próba | WMP-1 | Obecna gałąź |
+|---|---|---|
+| Trzech wieśniaków za lasem | NIE OK | OK, wszystkie pierwsze trasy bez wejścia na drzewo i bez cięcia narożników |
+| Puste pole poziomo i po dwóch przekątnych | OK | OK, maksymalny rozstaw 2 pola we wszystkich trzech próbach |
+| Przejście szerokości jednego pola | NIE OK, dochodzi 2/3 | OK, dochodzi 3/3 |
+| Trzy jednostki stojące w przejściu | NIE OK, pierwsza trasa prowadzi przez blokadę terenu | OK, zatrzymują się na (23,20), (22,20), (21,21) |
+| Odcięty cel, STOP, zmiana rozkazu | OK | OK |
+| Trzy kolejne rekrutacje, trzech wieśniaków z gotowej WMP | OK | OK |
+| Jeden rozkaz dla 40 piechurów, mapa 128, ziarno 7 | NIE OK, 13/40 | OK, 40/40 na osobnych polach |
+| Dwa rozkazy, mapa 128, ziarno 7 | NIE OK, 22/40 i 8/40 | OK, dwa razy 40/40 |
+| Dwa rozkazy, mapa 256, ziarno 8 | NIE OK, 33/40 i 29/40 | OK, dwa razy 40/40 |
+| Dwa rozkazy, mapa 256, ziarno 9 | NIE OK, 16/40 i 20/40 | OK, dwa razy 40/40 |
+| Koszt symulacji na mapie 128 z ziarnem 7 | 0,257 ms/tick | NIE OK, 0,306 ms/tick (+19%) |
+| Walka z pierwszą linią i próba Windows x64 | NIEWYKONANO | NIEWYKONANO |
+
+Dodatkowy test `two_exact_army_orders` uruchamia się tak samo jak `forty_footmen_fixed_click`. Oba silniki dostają te same mapy, początkowe rozmieszczenie i rozkazy. Drugi marsz zaczyna się w pozycjach wynikających z pierwszego. Test zapamiętuje przydzielone pole przed wygaśnięciem rozkazu. Wymaga dotarcia dokładnie na to pole i odległości do siedmiu pól od kliknięcia dla grupy 40. Odczyt w chwili zakończenia pozwala odróżnić ruch z rozkazu od późniejszej aktywności jednostki.
+
+Pomiar czasu obejmuje 2000 ticków, również po zakończeniu rozkazu. W zwykłym profilu testowym (pełne kontrole spójności w każdym ticku) mediany z trzech przebiegów wyniosły 1,131 ms/tick przed zmianą i 1,214 po zmianie. W drugim pomiarze zastosowano na obu kopiach zwykłą ścieżkę odświeżania siatki gry. W tym celu wyłączono wyłącznie dwa bloki warunkowe testu w `movement::refresh` (kopia regionów i dwie asercje porównujące pełną odbudowę). Siedem naprzemiennych par, bez renderera i bez wypisywania śladu. Mediana średnich czasów ticka wyniosła 0,257 i 0,306 ms. Mediany dla wydania rozkazu i pierwszych czterech ticków wyniosły 1,466 i 1,690 ms. Są to czasy rzeczywiste symulacji na Linux x64. W obu wersjach log potwierdza identyczny zestaw pozycji początkowych.
