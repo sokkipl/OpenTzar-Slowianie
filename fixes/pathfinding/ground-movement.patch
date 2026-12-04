@@ -53,7 +53,7 @@ index 0047fb9..780868f 100644
          );
          let used: BTreeSet<u32> = w
 diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
-index 75925ea..5cdd01e 100644
+index 75925ea..d90d63b 100644
 --- a/src/gameplay/movement.rs
 +++ b/src/gameplay/movement.rs
 @@ -53,6 +53,8 @@ pub struct Movement {
@@ -121,7 +121,7 @@ index 75925ea..5cdd01e 100644
      let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
      let p = &mut sim.gameplay.pathing;
      let path = pathing::search(&p.cells, &mut p.regions, &q);
-@@ -1511,6 +1532,31 @@ pub(super) fn walk(
+@@ -1511,6 +1532,40 @@ pub(super) fn walk(
              }
              Op::End(done) => {
                  clear_transit(sim, m, lib, i);
@@ -145,8 +145,17 @@ index 75925ea..5cdd01e 100644
 +                    }
 +                    #[cfg(test)]
 +                    if std::env::var_os("OT_PATH_TRACE").is_some() {
-+                        eprintln!("blocked id={} tick={} cell={here:?} slot={slot:?} retries={}",
-+                            m.objects[i].id,sim.ticks,mv.congestion_retries);
++                        let retries = mv.congestion_retries;
++                        let static_route = super::ground_move::route(
++                            &sim.gameplay.pathing.fixed.cells, here, at(slot), false);
++                        let live_route = super::ground_move::route(
++                            &sim.gameplay.pathing.cells, here, at(slot), true);
++                        let blocker = static_route.as_ref().and_then(|path| path.iter().find_map(|&q| {
++                            occupant(sim,m,lib,1,q,i).map(|j|(q,m.objects[j].id,
++                                m.objects[j].owner,sim.gameplay.actors[j].intent.clone()))
++                        }));
++                        eprintln!("blocked id={} tick={} cell={here:?} slot={slot:?} retries={retries} static_steps={:?} live_steps={:?} first_occupant={blocker:?}",
++                            m.objects[i].id,sim.ticks,static_route.as_ref().map(VecDeque::len),live_route.as_ref().map(VecDeque::len));
 +                    }
 +                    let _ = slot;
 +                }
