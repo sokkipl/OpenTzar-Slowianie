@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -320,7 +320,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -370,6 +370,29 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 }
                 native_dialog::Dialog::Unavailable=>{e.page=Page::New;e.brush=Brush::Select;}
                 native_dialog::Dialog::Cancelled=>{}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
+        Action::InitialDiplomacy=>{
+            let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8).filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
+            let owner=file_dialog::owner(w);
+            match e.edit.initial_diplomacy(){
+                Ok(matrix)=>match native_dialog::initial_diplomacy(owner,&players,&matrix){
+                    native_dialog::Dialog::Accepted(value)=>{
+                        let result=(||->Result<_>{
+                            let next=e.edit.propose_initial_diplomacy(value)?;
+                            let rendered=prepare(&e.assets,&next,&e.stem)?;
+                            Ok((next,rendered))
+                        })();
+                        match result{
+                            Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono dyplomację początkową.".into();}
+                            Err(err)=>{e.status=format!("Odrzucono zmianę: {err}");file_dialog::error(owner,&e.status);}
+                        }
+                    }
+                    native_dialog::Dialog::Cancelled=>{},
+                    _=>{e.status="Potrzebne dwa aktywne królestwa i natywne okno.".into();file_dialog::error(owner,&e.status);}
+                },
+                Err(err)=>{e.status=format!("Dyplomacja niedostępna: {err}");file_dialog::error(owner,&e.status);}
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
