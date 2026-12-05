@@ -36,10 +36,12 @@ replace('''        return super::ai::breach::path(sim, m, lib, i, &q, path).map(
         { return Some(preferred); }
         return chosen.map(VecDeque::from);''')
 replace('''            let path = search_from(sim, lib, o, centre, grown, 0, false)?;
-            if path.is_empty() {''','''            let path = search_from(sim, lib, o, centre, grown, 0, false)?;
-            let q = query(lib, o, centre, grown, 0, false);
-            let path: Vec<_> = if target.is_none() && pf_mod::enabled() {
-                ai_march_route(sim,m,lib,i,&q,&path).unwrap_or(path).into_iter().collect()
-            } else { path.into_iter().collect() };
+            if path.is_empty() {''','''            let mut path = search_from(sim, lib, o, centre, grown, 0, false)?;
+            if target.is_none() && pf_mod::enabled() {
+                let q = query(lib, o, centre, grown, 0, false);
+                if let Some(improved) = ai_march_route(sim,m,lib,i,&q,path.make_contiguous()) {
+                    path = improved;
+                }
+            }
             if path.is_empty() {''')
 p.write_text(s,encoding='utf-8')

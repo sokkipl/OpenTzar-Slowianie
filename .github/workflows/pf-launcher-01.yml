@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -27,7 +27,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse 'HEAD^') -ne '9212e1093c8479a3b782b608dbcc1a200f9adce5') { throw 'Wrong diagnostic parent' }
+          git merge-base --is-ancestor 9212e1093c8479a3b782b608dbcc1a200f9adce5 HEAD
+          if ($LASTEXITCODE) { throw 'Wrong diagnostic base' }
           # git apply from the nested checkout can silently skip the engine patch.
           $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
           python diagnostics/pathfinding/assemble_for_trace.py $assembled
