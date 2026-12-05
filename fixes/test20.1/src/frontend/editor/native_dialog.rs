@@ -143,6 +143,8 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
         when.push(format!("Wszystkie {group_count} jednostek w obszarze"));
     }
     if spawn&&!players.is_empty(){when.push("Cyklicznie (tylko posiłki)".into());}
+    if let Some(id)=selected{when.push(format!("Obiekt #{id} istnieje"));}
+    for (id,name) in players{when.push(format!("Porażka G{id} {name}"));when.push(format!("Zwycięstwo G{id} {name}"));}
     f.add(5100,[110,29,177,100],"",Kind::Combo(when,0));
     f.label([12,54,90,10],"Akcja:");
     let mut actions=vec!["Wyświetl komunikat".into()];
@@ -160,6 +162,9 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
     if quests{actions.push("Zakończ cel misji".into());}
     if players.len()>1{actions.push("Zmień relację dyplomatyczną".into());}
     actions.push("Przejdź do następnej misji (WCM)".into());
+    if !players.is_empty(){actions.push("Zmień status zwycięstwa/porażki".into());}
+    if ownership{actions.push("Zniszcz zaznaczone obiekty".into());}
+    if movement{actions.push("Zablokuj zaznaczone jednostki".into());actions.push("Odblokuj zaznaczone jednostki".into());}
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
     f.label([12,77,190,10],"Czas / odstęp (sekundy, 1–86400):");
     f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
@@ -241,6 +246,20 @@ fn move_values(v:&[u32],ids:&[u16],side:u16)->Option<TriggerAction>{
     if v.len()!=4||ids.is_empty()||v.iter().any(|&n|n>=u32::from(side))||v[0]>v[2]||v[1]>v[3]{return None;}
     Some(TriggerAction::Move{ids:ids.to_vec(),rect:[v[0]as u16,v[1]as u16,v[2]as u16,v[3]as u16]})
 }
+fn status_form(players:&[(u8,String)])->Form{
+    let mut f=Form{title:"Status gracza w scenariuszu".into(),w:320,h:128,controls:vec![]};
+    f.label([8,10,110,10],"Królestwo:");
+    f.add(6500,[120,7,192,100],"",Kind::Combo(players.iter().map(|(id,name)|format!("G{id} {name}")).collect(),0));
+    f.label([8,35,110,10],"Nie może wygrać:");
+    f.add(6501,[120,32,192,50],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],1));
+    f.label([8,60,110,10],"Nie może przegrać:");
+    f.add(6502,[120,57,192,50],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],0));
+    f.buttons([202,106,50,14],[262,106,50,14]);f
+}
+fn status_values(v:&[u32],players:&[(u8,String)])->Option<TriggerAction>{
+    if v.len()!=3||v[1]>1||v[2]>1{return None;}
+    Some(TriggerAction::Status{kingdom:players.get(v[0]as usize)?.0,cannot_win:v[1]==1,cannot_lose:v[2]==1})
+}
 fn diplomacy_form(players:&[(u8,String)])->Form{
     let mut f=Form{title:"Zmień relację dyplomatyczną".into(),w:320,h:148,controls:vec![]};
     let names=players.iter().map(|(id,name)|format!("G{id} {name}")).collect::<Vec<_>>();
@@ -311,10 +330,21 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let quest_index=owner_index+if ownership{players.len()}else{0};
     let diplomacy_index=quest_index+1+usize::from(!quests.is_empty());
     let transition_index=diplomacy_index+usize::from(players.len()>1);
+    let status_index=transition_index+1;
+    let destroy_index=status_index+usize::from(!players.is_empty());
+    let lock_index=destroy_index+usize::from(ownership);
     let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
+    let exists_index=repeat_index+usize::from(spawn);
+    let outcome_index=exists_index+usize::from(selected.is_some());
     match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty())){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
+                n if n as usize>=outcome_index=>{
+                    let offset=n as usize-outcome_index;
+                    let Some((player,_))=players.get(offset/2)else{return Dialog::Unavailable;};
+                    TriggerWhen::KingdomOutcome{player:*player,won:offset%2==1}
+                }
+                n if selected.is_some()&&n as usize==exists_index=>TriggerWhen::Exists(selected.unwrap()),
                 n if spawn&&n as usize==repeat_index=>{
                     if v[1]as usize!=1+players.len()*2||!(MIN_WAVE_SECONDS..=MAX_DELAY_SECONDS).contains(&v[2]){return Dialog::Unavailable;}
                     TriggerWhen::Every(v[2])
@@ -343,6 +373,15 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                     Dialog::Cancelled=>return Dialog::Cancelled,
                     _=>return Dialog::Unavailable,
                 }
+            }else if !players.is_empty()&&v[1]as usize==status_index{
+                match show(owner,status_form(players)){
+                    Dialog::Accepted(values)=>match status_values(&values,players){Some(action)=>action,None=>return Dialog::Unavailable},
+                    Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+                }
+            }else if ownership&&v[1]as usize==destroy_index{
+                TriggerAction::Destroy{ids:ownership_ids.to_vec()}
+            }else if movement&&(v[1]as usize==lock_index||v[1]as usize==lock_index+1){
+                TriggerAction::Lock{ids:movers.clone(),unlock:v[1]as usize==lock_index+1}
             }else if v[1]as usize==transition_index{
                 match campaign_text(owner,"Przejście do następnej misji","Wpisz nazwę pliku WMP bez rozszerzenia. Musi odpowiadać nazwie misji w WCM.","",false){
                     Dialog::Accepted(name) if retzar::world::editor_catalog::triggers::valid_mission_name(&name)=>TriggerAction::LoadMap(name),
@@ -887,6 +926,13 @@ mod trigger_dialog_tests{
         assert_eq!(vals,[12,5,6,40,41]);
     }
     #[test]
+    fn editor_trigger_status_dialog(){
+        let players=vec![(2,"Gracz".into())];
+        assert_eq!(status_values(&[0,1,0],&players),Some(TriggerAction::Status{kingdom:2,cannot_win:true,cannot_lose:false}));
+        assert!(status_values(&[0,2,0],&players).is_none());
+        assert!(!template(&status_form(&players)).is_empty());
+    }
+    #[test]
     fn editor_scenario_initial_diplomacy_dialog(){
         let f=initial_diplomacy_form(1,2,0x47,8);
         assert!(!template(&f).is_empty());
@@ -943,7 +989,7 @@ mod trigger_dialog_tests{
         let players=vec![(2,"Sojusznik".into()),(5,"Przeciwnik".into())];
         let f=trigger_form(Some(123),&players,true,false,0,true,true,false,false);
         let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
-        assert_eq!(actions.len(),13);
+        assert_eq!(actions.len(),17);
         assert!(actions[8].contains("G2"));
         assert!(actions[9].contains("G5"));
     }
@@ -965,9 +1011,9 @@ mod trigger_dialog_tests{
     fn editor_trigger_dialog_choices(){
         let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())],false,false,0,false,false,false,false);
         let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
-        assert_eq!(lists,[3,8]);assert!(!template(&f).is_empty());
+        assert_eq!(lists,[8,9]);assert!(!template(&f).is_empty());
         let area=trigger_form(Some(123),&[],false,true,0,false,false,false,false);
-        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[4,3]);
+        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[5,3]);
         assert_eq!(trigger_form(None,&[],false,false,0,false,false,false,false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,3]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
         let group=trigger_form(None,&[],false,false,3,false,false,false,false);
