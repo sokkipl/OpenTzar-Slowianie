@@ -60,6 +60,7 @@ class StoneLauncher : Form {
  Dictionary<string,bool> modStates=new Dictionary<string,bool>();
  int modPage;
  readonly bool previewLayout;
+ Bitmap playStatusStone;
  static readonly string[] SkinNames={"play.png","update.png","settings.png","about.png"};
  static readonly int[] PanelStarts={440,440,398,398,440};
  static readonly string[] Languages={"English","Italiano","Français","Deutsch","Español","Polski","Português","Chinese"};
@@ -387,6 +388,20 @@ class StoneLauncher : Form {
   }
   using(var brush=new SolidBrush(Color.FromArgb((int)(255*shade),10,10,8)))g.FillRectangle(brush,r);
  }
+ void DrawPlayStatusStone(Graphics g,RectangleF r){
+  if(playStatusStone==null){
+   int w=849,h=135;
+   playStatusStone=new Bitmap(w,h,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+   using(var fill=Graphics.FromImage(playStatusStone))DarkStone(fill,R(0,0,w,h),.33f);
+   // Feather only the seam, beyond the old status cards. The three cards themselves are fully covered.
+   const int edge=7;
+   for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+    int d=Math.Min(Math.Min(x,w-1-x),Math.Min(y,h-1-y));
+    if(d<edge){var c=playStatusStone.GetPixel(x,y);playStatusStone.SetPixel(x,y,Color.FromArgb(d*255/edge,c));}
+   }
+  }
+  g.DrawImage(playStatusStone,r);
+ }
  void ActionButton(Graphics g,float x,float y,float w,float h,string label,float size,Action action,bool glow=false){
   var r=L(x,y,w,h);CleanButton(g,r,label,size,glow);
   if(action!=null)Add(r,action,label);
@@ -464,7 +479,7 @@ class StoneLauncher : Form {
   if(NewGame()||NewLauncher()){var r=R(634,216,380,46);using(var p=new Pen(Color.FromArgb(240,175,55),2))g.DrawRectangle(p,r.X+4,r.Y+4,r.Width-8,r.Height-8);PaintText(g,R(976,218,32,40),"!",27,true,Color.FromArgb(255,207,95));}
   if(tab==0){
    // Play action artwork below y=619 remains exactly as shipped in the original skin.
-   DarkStone(g,L(404,500,827,117),.34f);
+   DrawPlayStatusStone(g,L(396,493,849,135));
    bool installed=ExistsGame()||previewLayout,original=Original(prefs.path)||previewLayout;
    string[] titles={"Wersja gry","Gra bazowa","Gotowość"};
    string[] values={installed?Display(local):"Do zainstalowania",original?"Oryginalny Tzar wykryty":"Nie znaleziono Tzar.exe",installed&&original?"Gra gotowa do uruchomienia":"Wymaga instalacji lub ścieżki"};
@@ -472,8 +487,7 @@ class StoneLauncher : Form {
    if(installed)B(542,635,567,64,RunPlay,"Uruchom grę");
    else{CleanButton(g,L(542,635,567,64),"ZAINSTALUJ GRĘ",29,true);B(542,635,567,64,()=>RunInstall(false),"Zainstaluj grę");}
    B(432,712,380,56,()=>Editor(false),"EDYTOR MAP");
-   if(previewLayout||File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");
-   else CleanButton(g,L(836,712,381,56),"EDYTOR KAMPANII · NIEDOSTĘPNY",17,false);
+   B(836,712,381,56,()=>Editor(true),"Edytor kampanii");
    B(432,793,380,47,RunVerify,"Sprawdź zasoby");B(836,793,381,47,()=>{Directory.CreateDirectory(Game);Process.Start("explorer.exe",Game);},"Otwórz folder gry");
   }else if(tab==1){
    CleanButton(g,R(600,440,448,65),launcherPage?"AKTUALIZUJ LAUNCHER  ▼":"AKTUALIZUJ GRĘ  ▼",25,launcherPage?NewLauncher():NewGame());
@@ -491,7 +505,7 @@ class StoneLauncher : Form {
    }
    if(launcherPage)Add(main,RunLauncherUpdate,action);else Add(main,NewGame()?(Action)StartInstall:StartCheck,action);
    // The old single wide action is split into two actual buttons, in the same stone style.
-   DarkStone(g,L(517,779,618,64),.33f);
+   DarkStone(g,L(513,777,623,72),.34f);
    CleanButton(g,L(522,786,300,56),"LISTA ZMIAN GRY",20,false);
    B(522,786,300,56,()=>Dialog(remote==null?"Brak listy zmian.":remote.notes,false),"Pełna lista zmian");
    CleanButton(g,L(830,786,302,56),launcherPage?"SPRAWDŹ GRĘ":"SPRAWDŹ LAUNCHER",18,launcherPage?NewGame():NewLauncher());
@@ -540,7 +554,7 @@ class StoneLauncher : Form {
  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(busy||e.Button!=MouseButtons.Left)return;var p=Logical(e.Location);if(tab==2&&L(795,568,380,36).Contains(p)){dragVolume=true;Capture=true;OnMouseMove(e);return;}var h=hits.FirstOrDefault(x=>x.r.Contains(p));if(h!=null){try{h.action();}catch(Exception ex){Dialog(ex.Message,false);}}}
  protected override void OnMouseUp(MouseEventArgs e){dragVolume=false;Capture=false;base.OnMouseUp(e);}
  protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){try{hits[focus].action();}catch(Exception ex){Dialog(ex.Message,false);}return true;}if(key==Keys.Escape&&updateMenuOpen){updateMenuOpen=false;Invalidate();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
- protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();neutralStone.Dispose();footerArt.Dispose();tip.Dispose();}base.Dispose(disposing);}
+ protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();neutralStone.Dispose();footerArt.Dispose();if(playStatusStone!=null)playStatusStone.Dispose();tip.Dispose();}base.Dispose(disposing);}
  static bool InstallFirstRun(){
   var p=LoadPrefs();
   if(p.desktopShortcut.HasValue)return true;
