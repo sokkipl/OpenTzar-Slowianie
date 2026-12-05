@@ -129,7 +129,7 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     !matches!(show(owner,f),Dialog::Unavailable)
 }
 use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message,MAX_DELAY_SECONDS};
-fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
+fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool)->Form{
     let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:218,controls:vec![]};
     f.label([8,8,284,10],"Zdarzenie → akcja → reguła (jednorazowa)");
     f.label([12,32,90,10],"Warunek:");
@@ -142,6 +142,7 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
         actions.push(format!("Zwycięstwo – G{id} {name}"));
         actions.push(format!("Porażka – G{id} {name}"));
     }
+    if spawn&&!players.is_empty(){actions.push("Utwórz jednostki / posiłki".into());}
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
     f.label([12,77,190,10],"Czas od startu (sekundy, 1–86400):");
     f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
@@ -161,8 +162,32 @@ fn trigger_message_error(values:&[u32])->Option<String>{
         Err(_)=>Some("Nieprawidłowa treść komunikatu".into()),
     }
 }
-pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->Dialog<Trigger>{
-    match show(owner,trigger_form(selected,players)){
+fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Form{
+    let mut f=Form{title:"Utwórz jednostki / posiłki".into(),w:320,h:198,controls:vec![]};
+    let max=u32::from(side.saturating_sub(1));let centre=max/2;
+    f.label([8,8,304,10],"Jednostka i nacja (z aktywnego katalogu gry):");
+    f.add(5500,[8,21,304,130],"",Kind::Combo(units.iter().map(|(_,_,label)|label.clone()).collect(),0));
+    f.label([8,43,120,10],"Królestwo:");
+    f.add(5501,[130,40,182,100],"",Kind::Combo(players.iter().map(|(id,name)|format!("G{id} {name}")).collect(),0));
+    f.label([8,65,120,10],"Liczba jednostek (1–1000):");
+    f.add(5502,[130,62,70,13],"",Kind::Bounded(5,1000));
+    f.label([8,85,304,10],&format!("Obszar pojawienia się: współrzędne 0–{max} (włącznie)"));
+    for (i,label) in ["X1","Y1","X2","Y2"].into_iter().enumerate(){
+        let x=8+i as i16*76;
+        f.label([x,103,23,10],label);
+        f.add(5503+i as u16,[x,116,68,13],"",Kind::Bounded(if i<2{centre.saturating_sub(2)}else{(centre+2).min(max)},max));
+    }
+    f.label([8,137,304,28],"Silnik losuje pola w tym prostokącie. Zostaw wolny teren; zajęte pola mogą ograniczyć liczbę utworzonych jednostek.");
+    f.buttons([202,176,50,14],[262,176,50,14]);f
+}
+fn spawn_values(v:&[u32],players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Option<TriggerAction>{
+    if v.len()!=7||!(1..=1000).contains(&v[2])||v[3..].iter().any(|&n|n>=u32::from(side))||v[3]>v[5]||v[4]>v[6]{return None;}
+    let &(nation,class,_)=units.get(v[0]as usize)?;
+    let owner=players.get(v[1]as usize)?.0;
+    Some(TriggerAction::Spawn{class,count:v[2]as u16,owner,nation,rect:[v[3]as u16,v[4]as u16,v[5]as u16,v[6]as u16]})
+}
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Dialog<Trigger>{
+    match show(owner,trigger_form(selected,players,!units.is_empty()&&side>0)){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
                 0=>TriggerWhen::Start,
@@ -174,6 +199,12 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->
                 let units=v[4..].iter().map(|&u|u as u16).collect::<Vec<_>>();
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
                 TriggerAction::Message(message)
+            }else if v[1]as usize==1+players.len()*2&&!players.is_empty()&&!units.is_empty()&&side>0{
+                match show(owner,spawn_form(players,units,side)){
+                    Dialog::Accepted(values)=>match spawn_values(&values,players,units,side){Some(action)=>action,None=>return Dialog::Unavailable},
+                    Dialog::Cancelled=>return Dialog::Cancelled,
+                    Dialog::Unavailable=>return Dialog::Unavailable,
+                }
             }else{
                 let n=v[1]as usize-1;
                 let Some((id,_))=players.get(n/2)else{return Dialog::Unavailable;};
@@ -445,11 +476,21 @@ mod trigger_dialog_tests{
         assert!(trigger_message_error(&[1,2,0]).is_none());
     }
     #[test]
+    fn editor_trigger_spawn_dialog(){
+        let players=vec![(2,"Gracz".into())];
+        let units=vec![(4,3,"Słowianie: jednostka".into())];
+        assert_eq!(spawn_values(&[0,0,5,0,1,62,63],&players,&units,64),Some(TriggerAction::Spawn{class:3,count:5,owner:2,nation:4,rect:[0,1,62,63]}));
+        for v in [[0,0,0,0,1,62,63],[0,0,5,0,1,64,63],[0,0,5,62,1,0,63],[1,0,5,0,1,62,63]]{
+            assert!(spawn_values(&v,&players,&units,64).is_none());
+        }
+        assert!(!template(&spawn_form(&players,&units,64)).is_empty());
+    }
+    #[test]
     fn editor_trigger_dialog_choices(){
-        let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())]);
+        let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())],false);
         let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
         assert_eq!(lists,[3,5]);assert!(!template(&f).is_empty());
-        assert_eq!(trigger_form(None,&[]).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,1]);
+        assert_eq!(trigger_form(None,&[],false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,1]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
     }
 }
