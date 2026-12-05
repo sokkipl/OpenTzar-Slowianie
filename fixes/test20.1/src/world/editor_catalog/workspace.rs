@@ -665,6 +665,7 @@ impl Workspace{
         save::save_new(path,&bytes,|b|{
             let checked=decode(b.to_vec()).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;
             if checked.grid.cells!=expected.grid.cells || checked.grid.side!=expected.grid.side ||
+                checked.mission.script!=expected.mission.script ||
                 checked.mission.objects.len()!=expected.mission.objects.len() ||
                 checked.mission.objects.iter().zip(&expected.mission.objects).any(|(a,b)|!same_object(a,b)){
                 return Err(io::Error::new(io::ErrorKind::InvalidData,"Kontrola zapisu nieudana"));
