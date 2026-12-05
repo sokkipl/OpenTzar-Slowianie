@@ -352,8 +352,8 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Open=>begin_open(w,e),
         Action::CampaignEditor=>{
             let owner=file_dialog::owner(w);
-            let result=fs::create_dir_all(&e.campaign_folder).map_err(|err|->Box<dyn std::error::Error+Send+Sync>{Box::new(err)});
-            match result.and_then(|_|native_dialog::campaign_editor(owner,&e.campaign_folder)){
+            let result=(||->Result<()>{fs::create_dir_all(&e.campaign_folder)?;native_dialog::campaign_editor(owner,&e.campaign_folder)})();
+            match result{
                 Ok(())=>e.status="Zamknięto edytor kampanii; mapa bez zmian.".into(),
                 Err(err)=>{e.status=format!("Edytor kampanii: {err}");file_dialog::error(owner,&e.status);}
             }
