@@ -479,6 +479,26 @@ pub fn quest_choices(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<V
 fn quest_referenced(script:&Script,name:&str)->bool{
     script.actions.iter().any(|a|matches!(&a.value,Action::RemoveQuest(target) if target.eq_ignore_ascii_case(name)))
 }
+pub fn transition_choices(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],player:u8)->Res<Vec<(String,String)>>{
+    if !(1..=8).contains(&player){return Err("Brak lokalnego gracza misji".into());}
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let choices=canonical_removals(header,events,actions,rules)?;
+    Ok(choices.into_iter().filter(|r|parsed.actions.iter().any(|a|a.name==r.action&&matches!(&a.value,Action::Win(mask,extra) if *mask==1u16<<(player-1)&&extra.is_empty()))).map(|r|(r.rule,r.label)).collect())
+}
+pub fn replace_win_with_transition(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,player:u8,target:&str)->Res<Members>{
+    if !transition_choices(header,events,actions,rules,player)?.iter().any(|(n,_)|n==rule){return Err("Wymagany własny wyzwalacz zwycięstwa lokalnego gracza".into());}
+    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak reguły")?;
+    let (body,value)=load_map_record(target)?;
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    expected.actions.iter_mut().find(|a|a.name==choice.action).ok_or("Brak akcji")?.value=value;
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.actions.splice(raw_range(actions,&choice.action).ok_or("Brak rekordu")?,record(&choice.action,11,&body)?);
+    let mut counts=script::counts(header);
+    counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
+    result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Kontrola przejścia nieudana".into());}
+    Ok(result)
+}
 pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
     let parsed=parsed_members(header,events,actions,rules)?;
     Ok(canonical_removals(header,events,actions,rules)?.into_iter().filter(|r|!quest_referenced(&parsed,&r.action)).map(|r|(r.rule,r.label)).collect())
@@ -526,6 +546,18 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_campaign_link_existing_win(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(15),action:TriggerAction::Win(1)}).unwrap();
+        assert_eq!(transition_choices(&a.header,&a.events,&a.actions,&a.rules,1).unwrap().len(),1);
+        assert!(transition_choices(&a.header,&a.events,&a.actions,&a.rules,2).unwrap().is_empty());
+        let b=replace_win_with_transition(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",1,"02 Obrona").unwrap();
+        assert_eq!(b.events,a.events);assert_eq!(b.rules,a.rules);
+        let parsed=Script::parse(script::counts(&b.header),&b.events,&b.actions,&b.rules).unwrap();
+        assert_eq!(parsed.actions[0].value,Action::Delay("15000".into()));
+        assert_eq!(parsed.actions[1].value,Action::LoadMap("MAPS\\02 Obrona.wmp".into()));
     }
     #[test]
     fn editor_trigger_campaign_transition(){
