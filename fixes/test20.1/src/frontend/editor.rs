@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -317,7 +317,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -447,6 +447,34 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                     native_dialog::Dialog::Cancelled=>{}
                 },
                 Err(err)=>{e.status=format!("Nie można odczytać wyzwalaczy czasowych: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
+        Action::EditTriggerSpawn=>{
+            let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8)
+                .filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
+            let units=e.palette.iter().filter(|(_,class,_)|world::class::is_unit(*class))
+                .filter_map(|(nation,class,label)|u16::try_from(*class).ok().map(|id|(*nation,id,format!("{}: {label}",race(*nation))))).collect::<Vec<_>>();
+            match e.edit.editable_trigger_spawns(){
+                Ok(choices) if choices.is_empty()=>{e.status="Brak posiłków do edycji.".into();file_dialog::error(file_dialog::owner(w),&e.status);}
+                Ok(choices)=>match native_dialog::edit_trigger_spawn(file_dialog::owner(w),&choices,&players,&units,e.edit.state.grid.side as u16){
+                    native_dialog::Dialog::Accepted((name,action))=>{
+                        if !choices.iter().any(|(n,a)|n==&name&&a==&action){
+                            let result=(||->Result<_>{
+                                let next=e.edit.propose_trigger_spawn(&name,&action)?;
+                                let rendered=prepare(&e.assets,&next,&e.stem)?;
+                                Ok((next,rendered))
+                            })();
+                            match result{
+                                Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono posiłki; warunek pozostał bez zmian.".into();}
+                                Err(err)=>{e.status=format!("Odrzucono edycję posiłków: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
+                            }
+                        }
+                    }
+                    native_dialog::Dialog::Unavailable=>{e.status="Nie można edytować posiłków: brak dostępnej klasy, nacji, królestwa lub okna.".into();file_dialog::error(file_dialog::owner(w),&e.status);}
+                    native_dialog::Dialog::Cancelled=>{}
+                },
+                Err(err)=>{e.status=format!("Nie można odczytać posiłków: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
