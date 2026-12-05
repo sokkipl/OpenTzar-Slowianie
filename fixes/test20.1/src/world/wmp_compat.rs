@@ -46,13 +46,26 @@ impl Requirements {
         }
         Ok(manifest)
     }
+    // Scripted reinforcements can reference a nation that has no initial
+    // kingdom or object on the map. Preserve that dependency as well.
+    fn require_nation(&mut self, slot: u8, registry: &Registry) -> Result<()> {
+        if let Some(nation) = registry.nations.get(&slot) {
+            let epoch = registry.epochs.get(&nation.mod_id).ok_or("Brak wersji danych moda nacji")?;
+            self.nations.insert(slot, nation.key.clone());
+            self.required_mods.insert(nation.mod_id.clone(), *epoch);
+        }
+        Ok(())
+    }
     pub fn with_objects(mut self, mission: &MissionWorld, registry: &Registry) -> Result<Vec<u8>> {
         for slot in mission.kingdoms.iter().map(|k|k.civilization)
-            .chain(mission.objects.iter().map(|o|o.civilization)) {
-            if let Some(nation) = registry.nations.get(&slot) {
-                self.nations.insert(slot, nation.key.clone());
-                self.required_mods.insert(nation.mod_id.clone(), registry.epochs[&nation.mod_id]);
-            }
+            .chain(mission.objects.iter().map(|o|o.civilization))
+            .chain(mission.script.actions.iter().filter_map(|action| {
+                match &action.value {
+                    crate::script::Action::Spawn { civilization, .. } => Some(*civilization),
+                    _ => None,
+                }
+            })) {
+            self.require_nation(slot, registry)?;
         }
         for object in &mission.objects {
             if let Some(key) = object.custom_image.strip_prefix("otm_") {
@@ -69,6 +82,30 @@ impl Requirements {
 mod tests {
     use super::*;
     use crate::world::editor_catalog::hpfs::{fixture, read, set_root_member};
+
+    #[test]
+    fn editor_trigger_spawn_dependency_manifest() {
+        let mut registry = Registry::default();
+        registry.epochs.insert("survey".into(), 2);
+        registry.nations.insert(17, super::super::mod_objects::Nation {
+            key: "survey.nation".into(), mod_id: "survey".into(), label: "Survey".into(),
+            ruleset: 1, classes: [crate::world::class::PEON].into_iter().collect(),
+        });
+        let source = fixture(&[(b"unknown", &[0,255,37])]);
+        let container = Container::from_bytes(source.clone()).unwrap();
+        let mut requirements = Requirements::read(&container, &registry).unwrap();
+        requirements.require_nation(17, &registry).unwrap();
+        requirements.require_nation(1, &registry).unwrap();
+        assert_eq!(requirements.nations.len(), 1);
+        assert_eq!(requirements.nations[&17], "survey.nation");
+        assert_eq!(requirements.required_mods["survey"], 2);
+        let saved = set_root_member(&source, MEMBER, serde_json::to_vec(&requirements).unwrap()).unwrap();
+        let saved = Container::from_bytes(saved).unwrap();
+        assert!(Requirements::read(&saved, &registry).is_ok());
+        assert!(Requirements::read(&saved, &Registry::default()).is_err());
+        registry.epochs.insert("survey".into(), 3);
+        assert!(Requirements::read(&saved, &registry).is_err());
+    }
 
     #[test]
     fn editor_wmp_compat_manifest() {
