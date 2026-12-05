@@ -195,16 +195,31 @@ impl Workspace{
     fn rewrite(&self,a:&hpfs::Archive,changes:BTreeMap<Vec<u8>,Vec<u8>>)->crate::Result<State>{
         let original=hpfs::read(&self.original)?;
         let mut replacements=BTreeMap::new();
-        if original.files.keys().ne(a.files.keys()){return Err("Zmieniono katalog WMP".into());}
-        let allowed=["objects","header","tiles","kingdominfo"].map(|s|key(&self.state.grid,s));
-        for (k,m) in &a.files{
-            let value=changes.get(k).unwrap_or(&m.data);
-            if value!=&original.files[k].data{
+        let hn=key(&self.state.grid,"header");
+        let scripts=["events","actions","rules"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","events","actions","rules"].map(|s|key(&self.state.grid,s));
+        if original.files.keys().any(|k|!a.files.contains_key(k))||
+            a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k))||
+            changes.keys().any(|k|!allowed.contains(k)){
+            return Err("Zmieniono katalog WMP poza obsługiwanymi rekordami".into());
+        }
+        let mut additions=BTreeMap::new();
+        for (k,m) in &original.files{
+            let value=changes.get(k).or_else(||a.files.get(k).map(|v|&v.data)).ok_or("Brak członu")?;
+            if value!=&m.data{
                 if !allowed.contains(k){return Err("Zmieniono dane poza edytorem".into());}
                 replacements.insert(k.clone(),value.clone());
             }
         }
+        for k in scripts{
+            if !original.files.contains_key(&k){
+                if let Some(value)=changes.get(&k).or_else(||a.files.get(&k).map(|m|&m.data)){
+                    additions.insert(k,value.clone());
+                }
+            }
+        }
         let bytes=hpfs::rewrite(&self.original,&replacements)?;
+        let bytes=hpfs::add_script_members(&bytes,&hn,&additions)?;
         decode(bytes)
     }
     /// Cursor preview uses the same constructor and placement test as the
@@ -408,13 +423,43 @@ impl Workspace{
     }
     /// Parse through the same interpreter as the game. Do not silently use the
     /// empty fallback script installed by the map loader on a malformed member.
+    pub fn propose_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
+        use super::triggers::{self,TriggerWhen,TriggerAction};
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        if let TriggerWhen::Destroyed(id)=trigger.when{
+            let i=object_pos(s,id)?;
+            if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
+        }
+        if let TriggerAction::Win(p)|TriggerAction::Lose(p)=&trigger.action{
+            if *p==0||!s.mission.kingdoms.get(*p as usize-1).is_some_and(|k|k.active){
+                return Err("Wybierz aktywne królestwo".into());
+            }
+        }
+        let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
+        let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
+        let changes=BTreeMap::from([(hn,result.header),(en,result.events),(an,result.actions),(rn,result.rules)]);
+        let next=self.rewrite(&archive,changes.clone())?;
+        let check=hpfs::read(&next.bytes)?;
+        if archive.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
+            changes.iter().any(|(k,m)|check.files.get(k).map(|v|&v.data)!=Some(m))||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Naruszono dane mapy przy zapisie wyzwalacza".into());
+        }
+        let counts=crate::script::counts(&changes[&key(&s.grid,"header")]);
+        if next.mission.script.rules.len()!=counts[0]as usize||next.mission.script.actions.len()!=counts[1]as usize||
+            next.mission.script.events.len()!=counts[2]as usize{return Err("Silnik nie wczytał wyzwalacza".into());}
+        Ok(next)
+    }
     pub fn scenario_report(&self)->crate::Result<String>{
         use std::fmt::Write as _;
         let s=&self.state;let a=hpfs::read(&s.bytes)?;
         let h=data(&a,&key(&s.grid,"header"))?;
         let counts=crate::script::counts(h);
         let member=|suffix:&str|a.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
-        let mut report=format!("ZDARZENIA: {} | AKCJE: {} | REGUŁY: {}\n",counts[0],counts[1],counts[2]);
+        let mut report=format!("ZDARZENIA: {} | AKCJE: {} | REGUŁY: {}\n",counts[2],counts[1],counts[0]);
         for suffix in ["events","actions","rules"]{
             let _=writeln!(report,".{suffix}: {} bajtów",member(suffix).len());
         }
@@ -775,5 +820,35 @@ mod scenario_editor_tests{
     fn editor_scenario_legacy_header_noop(){
         let mut h=vec![0;0x132];h[0x4e]=7;h[0x4f]=2;put_word(&mut h,0x128,200);
         let old=h.clone();ScenarioSettings::read(&h).unwrap().patch(&mut h).unwrap();assert_eq!(h,old);
+    }
+}
+
+#[cfg(test)]
+mod trigger_workspace_tests{
+    use super::*;
+    use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_workspace_roundtrip_and_undo(){
+        let original=super::super::newmap::create(64,"grass").unwrap();
+        let mut doc=Workspace::open(original.clone()).unwrap();
+        let trigger=Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())};
+        let next=doc.propose_trigger(&trigger).unwrap();
+        doc.commit(next);
+        assert_eq!(doc.state.mission.script.rules.len(),1);
+        assert_eq!(doc.state.mission.script.events.len(),0);
+        let first=doc.state.bytes.clone();
+        let old=doc.scenario_settings().unwrap();
+        let next=doc.propose_scenario_settings(ScenarioSettings{no_fog:!old.no_fog,..old}).unwrap();
+        doc.commit(next);
+        assert_eq!(doc.state.mission.script.rules.len(),1);
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Win(1)}).unwrap();
+        doc.commit(next);
+        assert_eq!(doc.state.mission.script.rules.len(),2);
+        assert!(doc.propose_trigger(&Trigger{when:TriggerWhen::Destroyed(123),action:TriggerAction::Lose(1)}).is_err());
+        assert!(doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Win(8)}).is_err());
+        for _ in 0..2{let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);}
+        assert_eq!(doc.state.bytes,first);
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);assert_eq!(doc.state.bytes,original);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);assert_eq!(doc.state.bytes,first);
     }
 }
