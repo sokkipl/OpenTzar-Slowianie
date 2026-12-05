@@ -435,6 +435,17 @@ impl Workspace{
                 return Err("Wybierz aktywne królestwo".into());
             }
         }
+        if let TriggerAction::Spawn{class,count:_,owner,nation,rect}=&trigger.action{
+            if *owner==0||!s.mission.kingdoms.get(*owner as usize-1).is_some_and(|k|k.active){
+                return Err("Wybierz aktywne królestwo".into());
+            }
+            if !super::templates::nation_class_allowed(*nation,*class as usize)||!world::class::is_unit(*class as usize){
+                return Err("Klasa jednostki niedostępna dla wybranej nacji".into());
+            }
+            if rect.iter().any(|&v|v as usize>=s.grid.side as usize){
+                return Err("Obszar posiłków poza mapą".into());
+            }
+        }
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
@@ -865,6 +876,22 @@ mod scenario_editor_tests{
 mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_spawn_workspace(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let original=doc.state.bytes.clone();
+        let action=TriggerAction::Spawn{class:class::PEON as u16,count:5,owner:1,nation:1,rect:[10,10,20,20]};
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::After(5),action:action.clone()}).unwrap();
+        doc.commit(next);
+        let reopened=Workspace::open(doc.state.bytes.clone()).unwrap();
+        assert_eq!(reopened.state.mission.script,doc.state.mission.script);
+        assert!(matches!(&reopened.state.mission.script.actions[1].value,crate::script::Action::Spawn{civilization:1,..}));
+        for (owner,rect) in [(0,[10,10,20,20]),(1,[10,10,64,20])]{
+            let bad=TriggerAction::Spawn{class:class::PEON as u16,count:5,owner,nation:1,rect};
+            assert!(doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:bad}).is_err());
+        }
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);assert_eq!(doc.state.bytes,original);
+    }
     #[test]
     fn editor_trigger_edit_timer_workspace(){
         let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
