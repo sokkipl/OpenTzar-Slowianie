@@ -11,6 +11,7 @@ pub mod templates;
 pub mod paint;
 pub mod workspace;
 pub mod newmap;
+pub mod triggers;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
