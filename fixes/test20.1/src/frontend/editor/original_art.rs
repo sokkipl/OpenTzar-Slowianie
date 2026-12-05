@@ -149,6 +149,7 @@ pub fn load(root:&Path)->OriginalArt{
     let path=root.join("TzarEdit.exe");
     if !path.is_file(){out.report="Brak TzarEdit.exe; bezpieczne ikony zastępcze.".into();return out;}
     if path.metadata().map_or(true,|m|m.len()>64*1024*1024){out.report="Nieobsługiwany rozmiar TzarEdit.exe.".into();return out;}
+    let Ok(path)=path.canonicalize()else{out.report="Nie można ustalić pełnej ścieżki TzarEdit.exe.".into();return out;};
     let wide:Vec<_>=path.as_os_str().encode_wide().chain([0]).collect();
     let m=Module(unsafe{LoadLibraryExW(wide.as_ptr(),null_mut(),0x22)});
     if m.0.is_null(){out.report="Nie można odczytać zasobów TzarEdit.exe.".into();return out;}
@@ -157,7 +158,7 @@ pub fn load(root:&Path)->OriginalArt{
         let menu=Menu(unsafe{LoadMenuW(m.0,ptr(n))});
         if !menu.0.is_null(){walk(menu.0,0,&mut commands);}
     }
-    let mut ambiguous=BTreeSet::new();let mut mappings=Vec::new();
+    let mut ambiguous=BTreeSet::new();let mut mappings=BTreeMap::new();
     for name in &bars{
         let Some((w,h,ids))=resource(m.0,name,241).as_deref().and_then(toolbar)else{continue;};
         let Some(strip)=resource(m.0,name,2).as_deref().and_then(dib)else{continue;};
@@ -171,12 +172,12 @@ pub fn load(root:&Path)->OriginalArt{
             let Some(icon)=crop(&strip,index,w,h)else{continue;};
             if let Some(previous)=out.icons.get(&a){
                 if previous.width!=icon.width||previous.height!=icon.height||previous.rgba!=icon.rgba{
-                    out.icons.remove(&a);ambiguous.insert(a);
+                    out.icons.remove(&a);mappings.remove(&a);ambiguous.insert(a);
                 }
-            }else{out.icons.insert(a,icon);mappings.push(format!("polecenie {id} -> funkcja {a}"));}
+            }else{out.icons.insert(a,icon);mappings.insert(a,id);}
         }
     }
-    out.report=format!("TzarEdit.exe: menu={}, RT_TOOLBAR={}, potwierdzone ikony={}/14\n{}\nNieznane, niejednoznaczne lub nieobsługiwane zasoby: ikony zastępcze.\n",menus.len(),bars.len(),out.icons.len(),mappings.join("\n"));
+    out.report=format!("TzarEdit.exe: menu={}, RT_TOOLBAR={}, potwierdzone ikony={}/14\n{}\nNieznane, niejednoznaczne lub nieobsługiwane zasoby: ikony zastępcze.\n",menus.len(),bars.len(),out.icons.len(),mappings.iter().map(|(a,id)|format!("polecenie {id} -> funkcja {a}")).collect::<Vec<_>>().join("\n"));
     out
 }
 #[cfg(test)]
@@ -196,6 +197,19 @@ mod tests{
         assert_eq!(crop(&bmp,1,2,1).unwrap().rgba,vec![0,255,0,255,255,0,0,255]);
         assert!(crop(&bmp,2,2,1).is_none());
         assert!(dib(&d[..d.len()-1]).is_none());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn editor_original_resource_module_fixture(){
+        let Some(root)=std::env::var_os("OT_EDITOR_ART_FIXTURE")else{return;};
+        let art=load(Path::new(&root));
+        assert_eq!(art.icons.len(),2,"{}",art.report);
+        let new=art.icon(0).expect("New icon");
+        let open=art.icon(1).expect("Open icon");
+        assert_eq!((new.width,new.height),(16,16));
+        assert!(new.rgba.chunks_exact(4).all(|p|p==[255,0,0,255]));
+        assert!(open.rgba.chunks_exact(4).all(|p|p==[0,255,0,255]));
+        assert!(art.icon(2).is_none());
     }
     #[test]
     fn editor_original_toolbar_no_guessed_commands(){
