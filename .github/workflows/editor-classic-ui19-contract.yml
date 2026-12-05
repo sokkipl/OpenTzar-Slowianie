@@ -1,0 +1,47 @@
+name: OpenTzar UI19 - native ownership contract
+on:
+  push:
+    branches: [dev/editor-original-ui-19]
+    paths:
+      - '.github/workflows/editor-classic-ui19-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect native action parser and ownership runtime
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for name, patterns, before, after in [
+              ("script.rs", [r"pub enum Action", r"^fn action\("], 2, 100),
+              ("gameplay/scripting.rs", [r"Action::\w*(Owner|Capture|Kingdom|Transfer|Change|Give|Convert|Rescue)", r"fn order\(", r"fn select\(", r"\.owner\s*=", r"change_owner", r"capture\("], 12, 45),
+          ]:
+              lines = (root / name).read_text(encoding="utf-8").splitlines()
+              hits = set()
+              for i, line in enumerate(lines):
+                  if any(re.search(p, line, re.I) for p in patterns):
+                      hits.update(range(max(0,i-before),min(len(lines),i+after)))
+              print(f"--- {name} ---")
+              for i in sorted(hits):
+                  print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
