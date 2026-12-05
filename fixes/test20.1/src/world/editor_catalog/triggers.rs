@@ -8,7 +8,7 @@ pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),InArea{id:u16,re
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation}}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation},LoadMap(String)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum DiplomaticRelation{Enemy,Neutral,Ally}
 impl DiplomaticRelation{
@@ -73,6 +73,14 @@ fn group_area_event(ids:&[u16],all:bool,rect:[u16;4])->Res<(Vec<u8>,Event)>{
     let (mut body,selector)=explicit_selector(ids,all)?;
     body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);
     Ok((body,Event::InArea(selector,Area{rect:rect.map(|v|v as i16),..Default::default()})))
+}
+pub fn valid_mission_name(name:&str)->bool{
+    !name.is_empty()&&name.len()<=80&&name.trim()==name&&name.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b' '|b'_'|b'-'|b'.'))&&name!="."&&name!=".."&&!name.ends_with('.')
+}
+fn load_map_record(name:&str)->Res<(Vec<u8>,Action)>{
+    if !valid_mission_name(name){return Err("Nazwa misji: litery ASCII, cyfry, spacje, kropki, myślniki i podkreślenia".into());}
+    let path=format!("MAPS\\{name}.wmp");
+    Ok((text(&path)?,Action::LoadMap(path)))
 }
 fn diplomacy_record(from:u8,to:u8,relation:DiplomaticRelation)->Res<(Vec<u8>,Action)>{
     if !(1..=8).contains(&from)||!(1..=8).contains(&to)||from==to{return Err("Wybierz dwa różne królestwa".into());}
@@ -172,6 +180,9 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         TriggerAction::RemoveQuest(name)=>{
             if !quest_choices(header,events,actions,rules)?.iter().any(|(n,_)|n==name){return Err("Brak dostępnego celu misji".into());}
             (1,text(name)?,Action::RemoveQuest(name.clone()))
+        }
+        TriggerAction::LoadMap(name)=>{
+            let (body,action)=load_map_record(name)?;(11,body,action)
         }
         TriggerAction::Diplomacy{from,to,relation}=>{
             let (body,action)=diplomacy_record(*from,*to,*relation)?;(2,body,action)
@@ -352,6 +363,12 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 if target.name==an{return Err(reject().into());}
                 (record(&an,1,&text(name)?)?,format!("Zakończ cel {name}"))
             }
+            Action::LoadMap(path)=>{
+                let name=path.strip_prefix("MAPS\\").and_then(|s|s.strip_suffix(".wmp")).ok_or_else(reject)?;
+                let (body,value)=load_map_record(name)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,11,&body)?,format!("Następna misja: {name}"))
+            }
             Action::Diplomacy{from,to,flags}=>{
                 let relation=DiplomaticRelation::from_flags(*flags).ok_or_else(reject)?;
                 let (body,value)=diplomacy_record(*from,*to,relation)?;
@@ -509,6 +526,15 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_campaign_transition(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(10),action:TriggerAction::LoadMap("02 Obrona".into())}).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.actions[1].value,Action::LoadMap("MAPS\\02 Obrona.wmp".into()));
+        assert_eq!(removable_triggers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        for name in ["","../bad","a/b","a\\b","bad=1","bad\nname",".."," bad"]{assert!(load_map_record(name).is_err());}
     }
     #[test]
     fn editor_trigger_diplomacy_roundtrip(){
