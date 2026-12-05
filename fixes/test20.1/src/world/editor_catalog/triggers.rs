@@ -4,11 +4,11 @@ use crate::script::{self,Action,Event,Named,Rule,Script,Selector,Area};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
+pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),KingdomOutcome{player:u8,won:bool},Exists(u16),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation},LoadMap(String)}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation},LoadMap(String),Status{kingdom:u8,cannot_win:bool,cannot_lose:bool},Destroy{ids:Vec<u16>},Lock{ids:Vec<u16>,unlock:bool}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum DiplomaticRelation{Enemy,Neutral,Ally}
 impl DiplomaticRelation{
@@ -92,6 +92,23 @@ fn diplomacy_record(from:u8,to:u8,relation:DiplomaticRelation)->Res<(Vec<u8>,Act
     let mut body=vec![from,to];body.extend(flags.to_le_bytes());
     Ok((body,Action::Diplomacy{from,to,flags}))
 }
+fn status_record(kingdom:u8,cannot_win:bool,cannot_lose:bool)->Res<(Vec<u8>,Action)>{
+    if !(1..=8).contains(&kingdom){return Err("Nieprawidłowe królestwo".into());}
+    Ok((vec![kingdom,u8::from(cannot_win),u8::from(cannot_lose)],Action::Status{kingdom,cannot_win,cannot_lose}))
+}
+fn destroy_record(ids:&[u16])->Res<(Vec<u8>,Action)>{
+    let (body,selector)=explicit_selector(ids,false)?;
+    Ok((body,Action::Destroy(selector)))
+}
+fn lock_record(ids:&[u16],unlock:bool)->Res<(Vec<u8>,Action)>{
+    let (mut body,selector)=explicit_selector(ids,false)?;
+    body.push(u8::from(unlock));Ok((body,Action::Lock(selector,unlock)))
+}
+fn outcome_event(player:u8,won:bool)->Res<(u16,Vec<u8>,Event)>{
+    if !(1..=8).contains(&player){return Err("Nieprawidłowe królestwo".into());}
+    let mask=1u16<<(player-1);
+    Ok((if won{1006}else{1005},mask.to_le_bytes().to_vec(),if won{Event::Won(mask)}else{Event::Defeated(mask)}))
+}
 fn owner_record(ids:&[u16],owner:u8)->Res<(Vec<u8>,Action)>{
     if !(1..=8).contains(&owner){return Err("Nieprawidłowe królestwo".into());}
     // Any surviving object is eligible; a missing ID must not block transfer
@@ -148,6 +165,16 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     }else{None};
     let (condition,event_count,expected_event)=match trigger.when{
         TriggerWhen::Start|TriggerWhen::After(_)|TriggerWhen::Every(_)=>("1".to_owned(),ne,None),
+        TriggerWhen::KingdomOutcome{player,won}=>{
+            let (kind,body,value)=outcome_event(player,won)?;
+            largest=largest.max(body.len());result.events.extend(record(&en,kind,&body)?);
+            (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value}))
+        }
+        TriggerWhen::Exists(id)=>{
+            let (body,selector)=explicit_selector(&[id],true)?;
+            largest=largest.max(body.len());result.events.extend(record(&en,1000,&body)?);
+            (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value:Event::Exists(selector)}))
+        }
         TriggerWhen::Destroyed(id)=>{
             if id==0{return Err("Nie wybrano obiektu".into());}
             // Selector: explicit id list, all=true, one id, count string unused.
@@ -184,6 +211,15 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         TriggerAction::RemoveQuest(name)=>{
             if !quest_choices(header,events,actions,rules)?.iter().any(|(n,_)|n==name){return Err("Brak dostępnego celu misji".into());}
             (1,text(name)?,Action::RemoveQuest(name.clone()))
+        }
+        TriggerAction::Status{kingdom,cannot_win,cannot_lose}=>{
+            let (body,action)=status_record(*kingdom,*cannot_win,*cannot_lose)?;(24,body,action)
+        }
+        TriggerAction::Destroy{ids}=>{
+            let (body,action)=destroy_record(ids)?;(21,body,action)
+        }
+        TriggerAction::Lock{ids,unlock}=>{
+            let (body,action)=lock_record(ids,*unlock)?;(25,body,action)
         }
         TriggerAction::LoadMap(name)=>{
             let (body,action)=load_map_record(name)?;(11,body,action)
@@ -332,16 +368,21 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let event=if r.condition=="1"{None}else{
             if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
             let ev=parsed.events.iter().find(|x|x.name==en).ok_or_else(reject)?;
-            let selector=match &ev.value{Event::Destroyed(s)|Event::InArea(s,_)=>s,_=>return Err(reject().into())};
             let (kind,body,expected)=match &ev.value{
-                Event::Destroyed(_) if selector.ids.len()==1&&selector.ids[0]!=0=>{
-                    let id=selector.ids[0];
-                    let mut body=vec![0,0,0,0,0,0,1,0,1,0];body.extend(id.to_le_bytes());body.push(0);
-                    (1001,body,Event::Destroyed(Selector{all:true,ids:vec![id],..Default::default()}))
+                Event::Destroyed(selector) if selector.ids.len()==1&&selector.ids[0]!=0=>{
+                    let (body,selector)=explicit_selector(&selector.ids,true)?;
+                    (1001,body,Event::Destroyed(selector))
                 }
-                Event::InArea(_,area) if !area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
+                Event::Exists(selector) if selector.ids.len()==1&&selector.ids[0]!=0=>{
+                    let (body,selector)=explicit_selector(&selector.ids,true)?;
+                    (1000,body,Event::Exists(selector))
+                }
+                Event::InArea(selector,area) if !area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
                     let (body,value)=group_area_event(&selector.ids,selector.all,area.rect.map(|v|v as u16))?;
                     (1004,body,value)
+                }
+                Event::Defeated(mask)|Event::Won(mask) if mask.is_power_of_two()&&*mask<=128=>{
+                    outcome_event((mask.trailing_zeros()+1)as u8,matches!(&ev.value,Event::Won(_)))?
                 }
                 _=>return Err(reject().into()),
             };
@@ -366,6 +407,21 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 let target=parsed.actions.iter().find(|a|a.name==*name&&matches!(&a.value,Action::AddQuest{..})).ok_or_else(reject)?;
                 if target.name==an{return Err(reject().into());}
                 (record(&an,1,&text(name)?)?,format!("Zakończ cel {name}"))
+            }
+            Action::Status{kingdom,cannot_win,cannot_lose}=>{
+                let (body,value)=status_record(*kingdom,*cannot_win,*cannot_lose)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,24,&body)?,format!("Status G{kingdom}: nie wygra={}, nie przegra={}",cannot_win,cannot_lose))
+            }
+            Action::Destroy(selector)=>{
+                let (body,value)=destroy_record(&selector.ids)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,21,&body)?,format!("Zniszcz {} obiektów",selector.ids.len()))
+            }
+            Action::Lock(selector,unlock)=>{
+                let (body,value)=lock_record(&selector.ids,*unlock)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,25,&body)?,format!("{} {} jednostek",if *unlock{"Odblokuj"}else{"Zablokuj"},selector.ids.len()))
             }
             Action::LoadMap(path)=>{
                 let name=path.strip_prefix("MAPS\\").and_then(|s|s.strip_suffix(".wmp")).ok_or_else(reject)?;
@@ -550,6 +606,22 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_campaign_status_and_events(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::Status{kingdom:1,cannot_win:true,cannot_lose:false}}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::KingdomOutcome{player:2,won:false},action:TriggerAction::LoadMap("Druga".into())}).unwrap();
+        let c=append(&b.header,&b.events,&b.actions,&b.rules,&Trigger{when:TriggerWhen::Exists(17),action:TriggerAction::Lock{ids:vec![17,18],unlock:false}}).unwrap();
+        let d=append(&c.header,&c.events,&c.actions,&c.rules,&Trigger{when:TriggerWhen::After(15),action:TriggerAction::Destroy{ids:vec![42]}}).unwrap();
+        let p=Script::parse(script::counts(&d.header),&d.events,&d.actions,&d.rules).unwrap();
+        assert_eq!(p.events[0].value,Event::Defeated(2));
+        assert_eq!(p.events[1].value,Event::Exists(Selector{all:true,ids:vec![17],..Default::default()}));
+        assert!(matches!(&p.actions[0].value,Action::Status{kingdom:1,cannot_win:true,cannot_lose:false}));
+        assert_eq!(p.actions[2].value,Action::Lock(Selector{all:false,ids:vec![17,18],..Default::default()},false));
+        assert_eq!(p.actions[4].value,Action::Destroy(Selector{all:false,ids:vec![42],..Default::default()}));
+        assert_eq!(removable_triggers(&d.header,&d.events,&d.actions,&d.rules).unwrap().len(),4);
+        assert!(outcome_event(0,false).is_err());
     }
     #[test]
     fn editor_trigger_campaign_link_existing_win(){
