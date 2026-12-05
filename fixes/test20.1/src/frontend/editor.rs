@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -54,7 +54,9 @@ struct Editor{
     camera:Option<Entity>,overlay:Option<Entity>,marker:Option<Entity>,
     image:Option<Handle<Image>>,ui_dirty:bool,last_size:[i32;2],last_pixels:[u32;2],
     buttons:Vec<(Rect,Action)>,mini:Rect,
-    selected:Option<u16>,group:Vec<u16>,marquee:Option<(Vec2,Vec2)>,status:String,center:Vec2,scale:f32,
+    selected:Option<u16>,group:Vec<u16>,marquee:Option<(Vec2,Vec2)>,
+    picking_spawn_area:bool,picked_spawn_area:Option<[u16;4]>,
+    status:String,center:Vec2,scale:f32,
     pan_mode:bool,pan_drag:Option<(Vec2,bool)>,toolbar_hint:Option<&'static str>,
     output:PathBuf,source_root:PathBuf,stem:String,dirty:bool,
     page:Page,brush:Brush,owner:u8,category:u8,scroll:usize,
@@ -145,7 +147,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),
         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
-        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
+        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,picking_spawn_area:false,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
@@ -282,6 +284,7 @@ fn replace_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:b
 }
 fn install_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:bool,rendered:scene::PreparedScene){
     e.drag=None;e.last_paint=None;e.hover_cell=None;e.popup=None;
+    e.picking_spawn_area=false;e.picked_spawn_area=None;
     e.pan_drag=None;e.pan_mode=false;e.toolbar_hint=None;
     e.edit=doc;e.stem=stem;e.dirty=dirty;e.selected=None;e.group.clear();e.marquee=None;e.brush=Brush::Select;
     e.center=start_center(&e.edit.state)-e.layout().offset();e.scale=1.;
@@ -317,7 +320,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar posiłków...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -329,6 +332,7 @@ fn checked(e:&Editor,a:Action)->bool{match a{
 fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     let before=e.layout();
     e.marquee=None;
+    if e.picking_spawn_area&&!matches!(a,Action::PickSpawnArea){e.picking_spawn_area=false;e.status="Anulowano wybór obszaru posiłków.".into();}
     if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();}
     if !matches!(a,Action::Menu(_)){e.popup=None;}
     if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties){
@@ -376,6 +380,12 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
+        Action::PickSpawnArea=>{
+            e.picking_spawn_area=true;e.picked_spawn_area=None;e.pan_mode=false;e.pan_drag=None;
+            e.drag=None;e.last_paint=None;e.resize_workspace=false;e.brush=Brush::Select;
+            e.page=if e.category==0{Page::Terrain}else{Page::Objects};
+            e.status="Posiłki: przeciągnij LPM od narożnika do narożnika. Esc lub PPM: anuluj.".into();
+        }
         Action::CreateTrigger=>{
             let selected=if e.group.len()>1{None}else{e.selected.filter(|&id|{
                 let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
@@ -385,7 +395,8 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 .filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
             let units=e.palette.iter().filter(|(_,class,_)|world::class::is_unit(*class))
                 .filter_map(|(nation,class,label)|u16::try_from(*class).ok().map(|id|(*nation,id,format!("{}: {label}",race(*nation))))).collect::<Vec<_>>();
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16){
+            let picked=e.picked_spawn_area.take();
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
                         let next=e.edit.propose_trigger(&trigger)?;
@@ -455,9 +466,10 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 .filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
             let units=e.palette.iter().filter(|(_,class,_)|world::class::is_unit(*class))
                 .filter_map(|(nation,class,label)|u16::try_from(*class).ok().map(|id|(*nation,id,format!("{}: {label}",race(*nation))))).collect::<Vec<_>>();
+            let picked=e.picked_spawn_area.take();
             match e.edit.editable_trigger_spawns(){
                 Ok(choices) if choices.is_empty()=>{e.status="Brak posiłków do edycji.".into();file_dialog::error(file_dialog::owner(w),&e.status);}
-                Ok(choices)=>match native_dialog::edit_trigger_spawn(file_dialog::owner(w),&choices,&players,&units,e.edit.state.grid.side as u16){
+                Ok(choices)=>match native_dialog::edit_trigger_spawn(file_dialog::owner(w),&choices,&players,&units,e.edit.state.grid.side as u16,picked){
                     native_dialog::Dialog::Accepted((name,action))=>{
                         if !choices.iter().any(|(n,a)|n==&name&&a==&action){
                             let result=(||->Result<_>{
@@ -682,6 +694,14 @@ fn inside_rect(point:Vec2,a:Vec2,b:Vec2)->bool{
     let lo=a.min(b);let hi=a.max(b);
     point.x>=lo.x&&point.y>=lo.y&&point.x<=hi.x&&point.y<=hi.y
 }
+fn spawn_area_rect(a:[u16;2],b:[u16;2])->[u16;4]{
+    [a[0].min(b[0]),a[1].min(b[1]),a[0].max(b[0]),a[1].max(b[1])]
+}
+fn map_cell(center:Vec2,scale:f32,p:Vec2,size:Vec2,side:usize)->Option<[u16;2]>{
+    let point=center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*scale;
+    let x=(point.x/32.).floor();let y=(-point.y/32.).floor();
+    (x>=0.&&y>=0.&&x<side as f32&&y<side as f32).then_some([x as u16,y as u16])
+}
 fn finish_marquee(e:&mut Editor,a:Vec2,b:Vec2,size:Vec2){
     let mut counts=std::collections::BTreeMap::new();
     for o in &e.edit.state.mission.objects{*counts.entry(o.id).or_insert(0usize)+=1;}
@@ -816,8 +836,8 @@ fn update(w:&mut World){
         for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}
         let layout=e.layout();
         let speed=450.*dt*e.scale;
-        if e.marquee.is_none(){e.center+=pan*speed;}
-        if scroll!=0.&&e.marquee.is_none(){
+        if e.marquee.is_none()&&!e.picking_spawn_area{e.center+=pan*speed;}
+        if scroll!=0.&&e.marquee.is_none()&&!e.picking_spawn_area{
             if cursor.is_some_and(|p|layout.panel_contains(p,size))&&matches!(e.page,Page::Objects|Page::Terrain){
                 act(w,e,Action::Scroll(if scroll>0.{-3}else{3}),size);
             }else{e.scale=(e.scale*1.15f32.powf(-scroll.clamp(-4.,4.))).clamp(0.5,64.);}
@@ -837,6 +857,22 @@ fn update(w:&mut World){
             if e.hover_cell!=cell{e.hover_cell=cell;e.ui_dirty=true;}
             let modal=matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator);
             let mini_chrome=e.show_minimap&&e.mini.w>0&&Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28}.contains(p);
+            if e.picking_spawn_area{
+                if right||middle_pressed||modal||e.popup.is_some(){
+                    e.picking_spawn_area=false;e.marquee=None;e.status="Anulowano wybór obszaru posiłków.".into();
+                }else if let Some((start,_))=e.marquee{
+                    if released||!held{
+                        e.marquee=None;
+                        if let (Some(a),Some(b))=(map_cell(e.center,e.scale,start,size,e.edit.state.grid.side as usize),cell.filter(|_|!mini_chrome)){
+                            let rect=spawn_area_rect(a,b);e.picked_spawn_area=Some(rect);e.picking_spawn_area=false;
+                            e.status=format!("Obszar posiłków: ({}, {}) – ({}, {}). Otwórz Nowy wyzwalacz lub Edytuj posiłki.",rect[0],rect[1],rect[2],rect[3]);
+                        }else{e.status="Zakończ zaznaczenie na mapie. Spróbuj ponownie.".into();}
+                    }else{e.marquee=Some((start,p));}
+                }else if left&&cell.is_some()&&!mini_chrome{
+                    e.marquee=Some((p,p));
+                }
+                e.ui_dirty=true;refresh_ui(w,e,size,pixels);return;
+            }
             if let Some((start,_))=e.marquee{
                 if modal||e.popup.is_some()||middle_pressed||right{
                     e.marquee=None;e.ui_dirty=true;
@@ -924,7 +960,7 @@ fn update(w:&mut World){
                     click_map(w,e,p,size,true,false);
                 }
             }
-        }else{if e.marquee.take().is_some(){e.ui_dirty=true;}if released{e.drag=None;e.resize_workspace=false;}if e.pan_drag.take().is_some(){e.ui_dirty=true;}}
+        }else{if e.marquee.take().is_some(){e.ui_dirty=true;}if e.picking_spawn_area&&released{e.status="Zakończ zaznaczenie na mapie. Spróbuj ponownie.".into();e.ui_dirty=true;}if released{e.drag=None;e.resize_workspace=false;}if e.pan_drag.take().is_some(){e.ui_dirty=true;}}
         if pan!=Vec2::ZERO||scroll!=0.{e.ui_dirty=true;}
         if let Some(mut t)=w.get_mut::<Transform>(e.camera.unwrap()){t.translation.x=e.center.x;t.translation.y=e.center.y;}
         if let Some(mut p)=w.get_mut::<Projection>(e.camera.unwrap()){
@@ -1152,7 +1188,12 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
                 }
             }
         }
-        if let Some((a,b))=e.marquee{if let Some(r)=clip(a,b){outline(r,[255,255,255,255]);}}
+        if let Some([x1,y1,x2,y2])=e.picked_spawn_area{
+            let a=Vec2::new(size.x/2.+(x1 as f32*32.-e.center.x)/e.scale,size.y/2.+(y1 as f32*32.+e.center.y)/e.scale);
+            let b=Vec2::new(size.x/2.+((x2 as f32+1.)*32.-e.center.x)/e.scale,size.y/2.+((y2 as f32+1.)*32.+e.center.y)/e.scale);
+            if let Some(r)=clip(a,b){outline(r,[255,210,60,255]);}
+        }
+        if let Some((a,b))=e.marquee{if let Some(r)=clip(a,b){outline(r,if e.picking_spawn_area{[255,210,60,255]}else{[255,255,255,255]});}}
     }
     c.fill(Rect{x:0,y:0,w:width,h:top},GREY);
     let menus=[("Plik",0u8,48),("Edycja",1,65),("Widok",2,65),("Mapa",3,56),("Pomoc",4,66)];
@@ -1417,6 +1458,16 @@ mod tests{
 #[cfg(test)]
 mod group_ui_tests{
     use super::*;
+    #[test]
+    fn editor_trigger_spawn_area_selection(){
+        assert_eq!(spawn_area_rect([9,2],[3,12]),[3,2,9,12]);
+        assert_eq!(spawn_area_rect([9,9],[9,9]),[9,9,9,9]);
+        let size=Vec2::new(640.,480.);
+        let center=Vec2::new(320.,-320.);
+        assert_eq!(map_cell(center,1.,size/2.,size,64),Some([10,10]));
+        assert_eq!(map_cell(center,2.,size/2.+Vec2::new(32.,64.),size,64),Some([12,14]));
+        assert_eq!(map_cell(Vec2::ZERO,1.,size/2.-Vec2::new(1.,0.),size,64),None);
+    }
     #[test]
     fn editor_group_marquee_directions(){let a=Vec2::new(10.,20.);let b=Vec2::new(80.,60.);assert!(inside_rect(Vec2::new(30.,40.),a,b));assert!(inside_rect(Vec2::new(30.,40.),b,a));assert!(!inside_rect(Vec2::new(90.,40.),a,b));}
 }
