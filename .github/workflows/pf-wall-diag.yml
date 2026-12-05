@@ -27,10 +27,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse 'HEAD^') -ne 'cb58d227d26be667ace446e06304a3396471a296') { throw 'Wrong diagnostic parent' }
+          if ((git rev-parse 'HEAD^') -ne 'c1a3b253921843091c986b16b39752a573890711') { throw 'Wrong diagnostic parent' }
           # git apply from the nested checkout can silently skip the engine patch.
           $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-diag-assembled'
-          python scripts/assemble_editor_wmp.py $assembled
+          python diagnostics/pathfinding/assemble_for_trace.py $assembled
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Move-Item -LiteralPath $assembled -Destination 'build-editor'
           $movement = 'build-editor/src/src/gameplay/movement.rs'
