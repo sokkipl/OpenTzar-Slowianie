@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 pub enum TriggerWhen{Start,Destroyed(u16),After(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8}}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16}}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -75,10 +75,20 @@ fn owner_record(ids:&[u16],owner:u8)->Res<(Vec<u8>,Action)>{
     Ok((body,Action::Owner(selector,owner)))
 }
 fn move_record(ids:&[u16],rect:[u16;4])->Res<(Vec<u8>,Action)>{
+    point_order_record(ids,rect,script::order::MOVE)
+}
+fn point_order_record(ids:&[u16],rect:[u16;4],order:u8)->Res<(Vec<u8>,Action)>{
+    if !matches!(order,script::order::MOVE|script::order::PATROL){return Err("Nieobsługiwany rozkaz punktowy".into());}
     let (mut body,event)=group_area_event(ids,false,rect)?;
     let Event::InArea(selector,area)=event else{unreachable!()};
-    body.push(script::order::MOVE);
-    Ok((body,Action::Order(selector,area,script::order::MOVE)))
+    body.push(order);
+    Ok((body,Action::Order(selector,area,order)))
+}
+fn attack_record(ids:&[u16],target:u16)->Res<(Vec<u8>,Action)>{
+    if target==0||ids.contains(&target){return Err("Nieprawidłowy cel ataku".into());}
+    let (mut body,selector)=explicit_selector(ids,false)?;
+    body.push(1);body.extend([0;16]);body.extend(target.to_le_bytes());body.push(0);body.push(script::order::ATTACK);
+    Ok((body,Action::Order(selector,Area{around:true,object:target,..Default::default()},script::order::ATTACK)))
 }
 fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u8>,Action)>{
     if !(1..=1000).contains(&count)||!(1..=8).contains(&owner)||nation==0||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{return Err("Nieprawidłowe parametry posiłków".into());}
@@ -137,6 +147,12 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         }
         TriggerAction::Owner{ids,owner}=>{
             let (body,action)=owner_record(ids,*owner)?;(3,body,action)
+        }
+        TriggerAction::Patrol{ids,rect}=>{
+            let (body,action)=point_order_record(ids,*rect,script::order::PATROL)?;(18,body,action)
+        }
+        TriggerAction::Attack{ids,target}=>{
+            let (body,action)=attack_record(ids,*target)?;(18,body,action)
         }
         TriggerAction::Move{ids,rect}=>{
             let (body,action)=move_record(ids,*rect)?;(18,body,action)
@@ -287,10 +303,15 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 if a.value!=value{return Err(reject().into());}
                 (record(&an,3,&body)?,format!("Przekaż {} obiektów do G{owner}",selector.ids.len()))
             }
-            Action::Order(selector,area,kind) if *kind==script::order::MOVE&&!area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
-                let (body,value)=move_record(&selector.ids,area.rect.map(|v|v as u16))?;
+            Action::Order(selector,area,kind) if matches!(*kind,script::order::MOVE|script::order::PATROL)&&!area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
+                let (body,value)=point_order_record(&selector.ids,area.rect.map(|v|v as u16),*kind)?;
                 if a.value!=value{return Err(reject().into());}
-                (record(&an,18,&body)?,format!("Ruch: {} jednostek",selector.ids.len()))
+                (record(&an,18,&body)?,format!("{}: {} jednostek",if *kind==script::order::PATROL{"Patrol"}else{"Ruch"},selector.ids.len()))
+            }
+            Action::Order(selector,area,kind) if *kind==script::order::ATTACK&&area.around=>{
+                let (body,value)=attack_record(&selector.ids,area.object)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,18,&body)?,format!("Atak na #{}: {} jednostek",area.object,selector.ids.len()))
             }
             Action::Spawn{class,count,owner,area,civilization} if !area.around&&area.object==0&&area.radius.is_empty()=>{
                 let n=count.parse::<u16>().map_err(|_|reject())?;
@@ -409,6 +430,23 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_patrol_attack_roundtrip(){
+        let h=vec![0;1570];
+        let ids=vec![17,18];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(5),action:TriggerAction::Patrol{ids:ids.clone(),rect:[5,6,9,10]}}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::Start,action:TriggerAction::Attack{ids:ids.clone(),target:42}}).unwrap();
+        let parsed=Script::parse(script::counts(&b.header),&b.events,&b.actions,&b.rules).unwrap();
+        let selector=Selector{all:false,ids,..Default::default()};
+        assert_eq!(parsed.actions[1].value,Action::Order(selector.clone(),Area{rect:[5,6,9,10],..Default::default()},script::order::PATROL));
+        assert_eq!(parsed.actions[2].value,Action::Order(selector,Area{around:true,object:42,..Default::default()},script::order::ATTACK));
+        assert_eq!(removable_triggers(&b.header,&b.events,&b.actions,&b.rules).unwrap().len(),2);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_2").unwrap();
+        assert_eq!(c.actions,a.actions);
+        assert!(attack_record(&[17],17).is_err());
+        assert!(attack_record(&[17],0).is_err());
+        assert!(attack_record(&[],42).is_err());
     }
     #[test]
     fn editor_trigger_move_roundtrip(){
