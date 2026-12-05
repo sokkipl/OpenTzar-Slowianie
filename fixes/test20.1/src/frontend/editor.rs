@@ -150,7 +150,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 03)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 04)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     // The map editor is a resizable desktop tool, independent of game fullscreen.
@@ -411,7 +411,36 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Mini=>{e.show_minimap=!e.show_minimap;}
         Action::CloseDialog=>{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}
         Action::RadiusSet(r)=>{e.radius=r;}
-        Action::Properties=>{e.page=Page::Properties;}
+        Action::Properties=>{
+            let mut handled=false;
+            if let Some(id)=e.selected{
+                if let Ok(stats)=e.edit.object_stats(id){
+                    if let Some(o)=e.edit.state.mission.objects.iter().find(|o|o.id==id){
+                        let player=o.owner;let label=e.opened.as_ref().map(|s|s.library.class_label(o)).unwrap_or_else(||format!("Klasa {}",o.class));
+                        match native_dialog::object_stats(file_dialog::owner(w),&label,id,player,stats){
+                            native_dialog::Dialog::Accepted(value)=>{
+                                handled=true;
+                                if value!=stats{
+                                    let result=(||->Result<_>{
+                                        let next=e.edit.propose_object_stats(id,value)?;
+                                        let rendered=prepare(&e.assets,&next,&e.stem)?;
+                                        Ok((next,rendered))
+                                    })();
+                                    match result{
+                                        Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono właściwości obiektu.".into();}
+                                        Err(err)=>{e.status=format!("Odrzucono właściwości: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
+                                    }
+                                }
+                            }
+                            native_dialog::Dialog::Cancelled=>handled=true,
+                            native_dialog::Dialog::Unavailable=>{}
+                        }
+                    }
+                }
+            }
+            if !handled{e.page=Page::Properties;}
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
         Action::Help=>{e.status="LPM: wstaw/zaznacz | M: przesuwanie | ŚPM: przesuwanie | Alt: ruch | Ctrl: kopia | Esc: wybór".into();}
         Action::Create=>{
             if !e.dirty||retzar::picker::confirm("Utworzyc nowa mape bez zapisu zmian?"){
