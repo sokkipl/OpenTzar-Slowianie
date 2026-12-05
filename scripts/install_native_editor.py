@@ -86,6 +86,28 @@ impl ScenarioCatalog {
     # Both files are checked before either is changed.
     frontend.write_text(front, encoding="utf-8")
     main.write_text(entry, encoding="utf-8")
+    # UI13: use the same registered nation IDs for scripted creation as map placement.
+    scripting_path = root / "src/gameplay/scripting.rs"
+    scripting = scripting_path.read_text(encoding="utf-8")
+    old_spawn = """                if let Some([x1, y1, x2, y2]) = self.area(&area)
+                    && (class as usize) < CLASSES.len()
+                {
+                    let side = self.g.side as i32 - 1;
+                    // The last byte is the record's civilization (0x4bbd1c),
+                    // whatever the kingdom's; 0 takes the first block of the
+                    // class, the European (0x497940).
+                    let civ = match civilization {
+                        1..=3 => civilization,
+                        _ => 1,
+                    };"""
+    new_spawn = """                if let Some([x1, y1, x2, y2]) = self.area(&area)
+                    && (class as usize) < CLASSES.len()
+                    && let Some(civ) = crate::world::mod_objects::scripted_spawn_civilization(class as usize, civilization)
+                {
+                    let side = self.g.side as i32 - 1;
+                    // Resolve the explicit WMP nation ID; never substitute Europe for a missing mod."""
+    scripting = insert_once(scripting, old_spawn, new_spawn, "mod_objects::scripted_spawn_civilization(")
+    scripting_path.write_text(scripting, encoding="utf-8")
     import shutil
     fixture = Path(__file__).resolve().parents[1] / "editor/test-mods"
     shutil.copytree(fixture, root / "tests/survey-profile/Mods", dirs_exist_ok=True)
