@@ -32,7 +32,7 @@ enum Brush{Select,Place(u8,usize),Scenery(usize),Neutral(usize),Duplicate(u16),S
 #[derive(Clone,Copy)]
 enum Action{
     Open,New,Save,SaveAs,Undo,Redo,Fit,Delete,Copy,Select,Page(Page),Owner(i8),Category,
-    Scroll(i8),Brush(Brush),Rotate,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+    Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
     ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),
@@ -314,9 +314,9 @@ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as 
 fn menu_items(i:u8)->Vec<(&'static str,Action)>{
     match i{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Właściwości obiektu",Action::Properties),("Obrot\tR",Action::Rotate)],
-            2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Minimapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Właściwości graczy...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
+            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
+            2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+            3=>vec![("Królestwa...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -409,6 +409,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Scroll(d)=>{e.scroll=(e.scroll as i32+d as i32).clamp(0,10000)as usize;}
         Action::Brush(b)=>{e.brush=b;if b==Brush::Start{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}}
         Action::Rotate=>{e.orientation=(e.orientation+1)%4;if e.brush==Brush::Cliff{e.cliff=(e.cliff+1)%84;}}
+        Action::RotateLeft=>{e.orientation=(e.orientation+3)%4;if e.brush==Brush::Cliff{e.cliff=(e.cliff+83)%84;}}
         Action::Radius(d)=>e.radius=(e.radius as i32+d as i32).clamp(0,8)as u8,
         Action::Tree(d)=>{e.tree=step_u8(e.tree,d,31);e.brush=Brush::Tree;}
         Action::TreePick(n)=>{e.tree=n.min(31);e.brush=Brush::Tree;}
@@ -479,6 +480,7 @@ fn toolbar_help(a:Action)->Option<&'static str>{Some(match a{
     Action::Undo=>"Cofnij (Ctrl+Z)",Action::Redo=>"Ponów (Ctrl+Y)",
     Action::Fit=>"Pokaż całą mapę (Home)",Action::Help=>"Sterowanie edytorem",
     Action::OwnerPick(_)=>"Wybierz gracza (kolor nie zmienia nacji obiektu)",
+    Action::RotateLeft=>"Obróć w lewo (wariant wstawianego obiektu)",Action::Rotate=>"Obróć w prawo (wariant wstawianego obiektu)",
     Action::RadiusSet(_)=>"Rozmiar pędzla terenu",_=>return None,
 })}
 fn update(w:&mut World){
@@ -776,6 +778,7 @@ fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool,art:&original_ar
         6=>{fill(1,1,15,14,k);fill(2,2,13,12,[242,242,242,255]);fill(2,2,13,3,[0,0,128,255]);fill(3,7,3,6,[150,150,150,255]);}
         7=>{fill(1,3,14,10,[0,90,170,255]);fill(4,1,8,14,[0,90,170,255]);fill(4,3,5,5,[18,150,60,255]);fill(9,9,5,4,[18,150,60,255]);}
         8|9=>{let b=if id==8{0}else{10};for i in 0..6{let xx=if id==8{b+i}else{b-i};fill(xx,6-i,1,2*i+1,k);}fill(5,6,9,2,k);}
+        14|15=>{for i in 0..7{let xx=if id==14{2+i}else{13-i};fill(xx,7-i/2,1,1+2*(i/2),k);}fill(5,7,7,2,k);fill(6,12,7,1,k);}
         13=>{fill(2,4,5,9,k);fill(9,4,5,9,k);fill(6,7,4,3,k);fill(1,10,7,5,k);fill(8,10,7,5,k);fill(3,5,2,4,dark);fill(10,5,2,4,dark);}
         10=>{fill(1,1,15,14,k);fill(2,2,13,12,[30,110,30,255]);fill(4,4,9,8,[225,225,225,255]);fill(5,5,7,6,[30,110,30,255]);}
         // Distinct mouse icon, a regular classic toolbar button.
@@ -854,7 +857,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     c.fill(Rect{x:0,y:20,w:width,h:1},[100,100,100,255]);
     let mut tx=4;
     if e.show_toolbar{
-    let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(4,Action::Delete),
+    let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(4,Action::Delete),(14,Action::RotateLeft),(15,Action::Rotate),
         (5,Action::Properties),(6,Action::ToggleWorkspace),(7,Action::Mini),(13,Action::Page(Page::Locator)),(11,Action::Help),(12,Action::Pan),(8,Action::Undo),(9,Action::Redo),(10,Action::Fit)];
     for (i,a) in tools{
         toolbar_icon(&mut c,Rect{x:tx,y:23,w:22,h:26},i,a,i==3&&e.brush==Brush::Select&&!e.pan_mode||i==12&&e.pan_mode||i==7&&e.show_minimap||i==6&&e.show_workspace,&e.original_art);
@@ -875,9 +878,9 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     }
     }
     if e.brushes_bar()&&width-tx>=120{
-        for (i,rad) in [0u8,1,2,3,5,8].into_iter().enumerate(){
+        for (i,rad) in [0u8,1,2,3,4,8].into_iter().enumerate(){
             let r=Rect{x:tx,y:24,w:19,h:24};c.bevel(r,e.radius==rad);c.hit(r,Action::RadiusSet(rad));
-            let sz=3+i as i32*2;c.fill(Rect{x:tx+(19-sz)/2,y:24+(24-sz)/2,w:sz,h:sz},[0,0,0,255]);tx+=20;
+            if let Some(icon)=if i<5{e.original_art.icon(30+i as u8)}else{None}{c.blit(r.x+(r.w-icon.width as i32)/2,r.y+(r.h-icon.height as i32)/2,icon);}else{let sz=3+i as i32*2;c.fill(Rect{x:tx+(19-sz)/2,y:24+(24-sz)/2,w:sz,h:sz},[0,0,0,255]);}tx+=20;
         }
     }
     if panel>0{
