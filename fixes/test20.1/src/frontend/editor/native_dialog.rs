@@ -406,6 +406,17 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                 MessageBoxW(hwnd,wide("Czas musi wynosić 1–86400 sekund.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
                 SetFocus(GetDlgItem(hwnd,5401));return 1;
             }
+            if state.form.controls.iter().any(|c|c.id==5500){
+                if result.len()!=7{EndDialog(hwnd,-2);return 1;}
+                if result[2]==0{
+                    MessageBoxW(hwnd,wide("Liczba jednostek musi wynosić 1–1000.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5502));return 1;
+                }
+                if result[3]>result[5]||result[4]>result[6]{
+                    MessageBoxW(hwnd,wide("X1 i Y1 nie mogą przekraczać X2 i Y2.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5503));return 1;
+                }
+            }
             state.result=Some(result);EndDialog(hwnd,1);1
         }
     }
