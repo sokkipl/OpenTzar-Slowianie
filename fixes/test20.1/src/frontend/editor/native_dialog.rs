@@ -128,10 +128,10 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     f.add(1,[380,248,52,14],"Zamknij",Kind::Button);
     !matches!(show(owner,f),Dialog::Unavailable)
 }
-use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message,MAX_DELAY_SECONDS};
+use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message,MAX_DELAY_SECONDS,MIN_WAVE_SECONDS};
 fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool,group_count:usize,movement:bool,ownership:bool,attack:bool)->Form{
     let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:218,controls:vec![]};
-    f.label([8,8,284,10],"Zdarzenie → akcja → reguła (jednorazowa)");
+    f.label([8,8,284,10],"Zdarzenie → akcja → reguła");
     f.label([12,32,90,10],"Warunek:");
     let mut when=vec!["Rozpoczęcie mapy".into(),"Po upływie czasu od startu".into()];
     if let Some(id)=selected{
@@ -142,6 +142,7 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
         when.push(format!("Dowolna z {group_count} jednostek w obszarze"));
         when.push(format!("Wszystkie {group_count} jednostek w obszarze"));
     }
+    if spawn&&!players.is_empty(){when.push("Cyklicznie (tylko posiłki)".into());}
     f.add(5100,[110,29,177,100],"",Kind::Combo(when,0));
     f.label([12,54,90,10],"Akcja:");
     let mut actions=vec!["Wyświetl komunikat".into()];
@@ -156,7 +157,7 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
         for (id,name) in players{actions.push(format!("Przekaż zaznaczone obiekty – G{id} {name}"));}
     }
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
-    f.label([12,77,190,10],"Czas od startu (sekundy, 1–86400):");
+    f.label([12,77,190,10],"Czas / odstęp (sekundy, 1–86400):");
     f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
     f.label([12,99,270,10],"Treść (tylko dla komunikatu, do 500 znaków):");
     f.add(5102,[12,112,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
@@ -165,6 +166,16 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
 }
 // The generic dialog returns combo indices followed by UTF-16 length and text.
 // Only the message action needs text validation; Win/Lose ignore this field.
+fn wave_form_error(form:&Form,values:&[u32])->Option<&'static str>{
+    let choice=|id,index:usize|form.controls.iter().find_map(|c|match &c.kind{
+        Kind::Combo(v,_) if c.id==id=>v.get(*values.get(index)? as usize).map(String::as_str),_=>None,
+    });
+    if choice(5100,0)==Some("Cyklicznie (tylko posiłki)"){
+        if choice(5101,1)!=Some("Utwórz jednostki / posiłki"){return Some("Wybierz akcję Utwórz jednostki / posiłki.");}
+        if values.get(2).is_none_or(|n|!(MIN_WAVE_SECONDS..=MAX_DELAY_SECONDS).contains(n)){return Some("Odstęp fal: 10–86400 sekund.");}
+    }
+    None
+}
 fn trigger_message_error(values:&[u32])->Option<String>{
     if values.get(1)!=Some(&0){return None;}
     if values.len()<3||values.len()!=3+values[2]as usize{return Some("Nieprawidłowa treść komunikatu".into());}
@@ -234,9 +245,14 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let attack_index=move_index+2*usize::from(movement);
     let owner_index=attack_index+usize::from(attack);
     let ownership=!ownership_ids.is_empty()&&!players.is_empty();
+    let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
     match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack)){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
+                n if spawn&&n as usize==repeat_index=>{
+                    if v[1]as usize!=1+players.len()*2||!(MIN_WAVE_SECONDS..=MAX_DELAY_SECONDS).contains(&v[2]){return Dialog::Unavailable;}
+                    TriggerWhen::Every(v[2])
+                }
                 0=>TriggerWhen::Start,
                 1 if (1..=MAX_DELAY_SECONDS).contains(&v[2])=>TriggerWhen::After(v[2]),
                 2|3 if group.len()>1=>match picked{Some(rect)=>TriggerWhen::GroupInArea{ids:group.to_vec(),all:v[0]==3,rect},None=>return Dialog::Unavailable},
@@ -491,6 +507,10 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                 result.push(value);
             }
             if state.form.controls.iter().any(|c|c.id==5102){
+                if let Some(error)=wave_form_error(&state.form,&result){
+                    MessageBoxW(hwnd,wide(error).as_ptr(),wide("OpenTzar – cykliczne posiłki").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5103));return 1;
+                }
                 if result.get(0)==Some(&1)&&result.get(2).is_none_or(|n|*n==0||*n>MAX_DELAY_SECONDS){
                     MessageBoxW(hwnd,wide("Czas musi wynosić 1–86400 sekund.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,5103));return 1;
@@ -615,6 +635,15 @@ mod trigger_dialog_tests{
         let picked=spawn_form(&players,&units,64,Some(&old),Some([5,6,40,41]));
         let vals=picked.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
         assert_eq!(vals,[12,5,6,40,41]);
+    }
+    #[test]
+    fn editor_trigger_periodic_dialog(){
+        let players=vec![(2,"Gracz".into())];
+        let f=trigger_form(None,&players,true,false,0,false,false,false);
+        assert!(wave_form_error(&f,&[2,3,30]).is_none());
+        assert!(wave_form_error(&f,&[2,3,9]).is_some());
+        assert!(wave_form_error(&f,&[2,0,30]).is_some());
+        assert!(wave_form_error(&f,&[1,0,5]).is_none());
     }
     #[test]
     fn editor_trigger_attack_patrol_choices(){
