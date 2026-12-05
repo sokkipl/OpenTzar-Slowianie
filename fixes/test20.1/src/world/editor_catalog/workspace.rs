@@ -489,6 +489,17 @@ impl Workspace{
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
         self.rewrite_trigger(&archive,result)
     }
+    pub fn campaign_transition_choices(&self)->crate::Result<Vec<(String,String)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::transition_choices(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),s.mission.player())
+    }
+    pub fn campaign_link(&self,rule:&str,target:&str)->crate::Result<Vec<u8>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::replace_win_with_transition(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),rule,s.mission.player(),target)?;
+        Ok(self.rewrite_trigger(&archive,result)?.bytes)
+    }
     pub fn trigger_quest_choices(&self)->crate::Result<Vec<(String,String)>>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
