@@ -39,6 +39,39 @@ pub fn active()-> &'static Registry {
     static EMPTY: OnceLock<Registry> = OnceLock::new();
     ACTIVE.get().unwrap_or_else(|| EMPTY.get_or_init(Registry::default))
 }
+/// Resolve a WMP Spawn civilization without silently substituting Europe.
+/// WMP 0 means the historical European block, independent of the owner.
+/// Registered additional nations must explicitly support the class.
+pub fn scripted_spawn_civilization(class:usize, civilization:u8)->Option<u8>{
+    resolve_spawn_civilization(active(),class,civilization)
+}
+fn resolve_spawn_civilization(registry:&Registry,class:usize,civilization:u8)->Option<u8>{
+    if class>=crate::world::CLASSES.len(){return None;}
+    match civilization{
+        0=>Some(1),
+        1..=3=>Some(civilization),
+        crate::world::SLAVS=>Some(civilization),
+        id=>registry.nations.get(&id).filter(|n|n.classes.contains(&class)).map(|_|id),
+    }
+}
+#[cfg(test)]
+mod editor_spawn_civilization_tests{
+    use super::*;
+    #[test]
+    fn editor_trigger_spawn_civilization_registry(){
+        let mut registry=Registry::default();
+        let peon=crate::world::class::PEON;
+        registry.nations.insert(17,Nation{key:"survey.nation".into(),mod_id:"survey".into(),label:"Survey".into(),ruleset:1,classes:[peon].into_iter().collect()});
+        for id in 1..=3{assert_eq!(resolve_spawn_civilization(&registry,peon,id),Some(id));}
+        assert_eq!(resolve_spawn_civilization(&registry,peon,0),Some(1));
+        assert_eq!(resolve_spawn_civilization(&registry,peon,crate::world::SLAVS),Some(crate::world::SLAVS));
+        assert_eq!(resolve_spawn_civilization(&registry,peon,17),Some(17));
+        assert_eq!(resolve_spawn_civilization(&registry,crate::world::class::CASTLE,17),None);
+        assert_eq!(resolve_spawn_civilization(&registry,peon,18),None);
+        assert_eq!(resolve_spawn_civilization(&registry,usize::MAX,17),None);
+    }
+}
+
 fn token(value:&str)->bool{
     !value.is_empty() && value.bytes().all(|c|c.is_ascii_lowercase() || c.is_ascii_digit())
 }
