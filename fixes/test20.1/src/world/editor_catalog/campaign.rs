@@ -1,7 +1,7 @@
 //! Native WCM editor, built on the same HPFS and WMP readers as the game.
 //! Existing WMP payloads are preserved verbatim. Unknown WCM metadata is
 //! not silently discarded; such archives remain read-only in this candidate.
-use super::{hpfs,newmap,save,triggers,workspace::Workspace};
+use super::{hpfs,save,triggers,workspace::Workspace};
 use crate::{assets::{Ini,legacy_bytes,legacy_text},hpfs::Container,script::{self,Action,Script},Result};
 use std::{collections::{BTreeMap,BTreeSet},path::Path,fs,io};
 
@@ -35,7 +35,7 @@ fn inspect(raw:&[u8])->Result<(String,String,usize,Script)>{
     let member=|suffix:&str|a.files.get(format!("{base}.{suffix}").as_bytes()).map(|m|m.data.as_slice()).unwrap_or(&[]);
     let header=member("header");
     if header.len()<0x96{return Err("Niepełny nagłówek misji".into());}
-    let title=legacy_text(&header[0x56..0x96].split(|&b|b==0).next().unwrap_or(&[])).trim().to_owned();
+    let title=legacy_text(header[0x56..0x96].split(|&b|b==0).next().unwrap_or(&[])).trim().to_owned();
     let description=legacy_text(member("description")).trim_end_matches('\0').to_owned();
     let parsed=Script::parse(script::counts(header),member("events"),member("actions"),member("rules"))?;
     if c.entries.iter().filter(|e|e.name.to_ascii_lowercase().ends_with(".header")).count()!=1{return Err("Wymagana pojedyncza mapa WMP".into());}
@@ -82,6 +82,18 @@ impl Draft{
     pub fn move_mission(&mut self,index:usize,to:usize)->Result<()>{
         if index>=self.missions.len()||to>=self.missions.len(){return Err("Brak misji".into());}
         let m=self.missions.remove(index);self.missions.insert(to,m);Ok(())
+    }
+    pub fn victory_choices(&self,index:usize)->Result<Vec<(String,String)>>{
+        let mission=self.missions.get(index).ok_or("Brak misji")?;
+        Workspace::open(mission.raw.clone())?.campaign_transition_choices()
+    }
+    pub fn link_victory(&mut self,source:usize,rule:&str,target:usize)->Result<()>{
+        if source==target{return Err("Wybierz inną misję docelową".into());}
+        let target=self.missions.get(target).ok_or("Brak misji docelowej")?.name.clone();
+        let m=self.missions.get_mut(source).ok_or("Brak misji źródłowej")?;
+        let next=Workspace::open(m.raw.clone())?.campaign_link(rule,&target)?;
+        inspect(&next)?;
+        m.raw=next;Ok(())
     }
     pub fn links(&self)->Result<Vec<Vec<usize>>>{
         let mut result=Vec::new();
@@ -133,10 +145,24 @@ impl Draft{
         let archive=hpfs::read(raw)?;
         let c=Container::from_bytes(raw.to_vec())?;
         let description=legacy_text(&c.get("MAPS/campaign description.ini")?).trim_end_matches('\0').to_owned();
-        let ini=Ini::parse(&c.get("MAPS/maps.ini")?);
+        let index=c.get("MAPS/maps.ini")?;
+        let ini=Ini::parse(&index);
+        let text=legacy_text(&index);
+        let mut entries=Vec::new();let mut section=false;
+        for line in text.trim_end_matches('\0').lines().map(str::trim){
+            if line.is_empty()||line.starts_with(';'){continue;}
+            if line.eq_ignore_ascii_case("[maps]"){if section{return Err("Powtórzona sekcja MAPS".into());}section=true;continue;}
+            if !section{return Err("Nierozpoznana sekcja indeksu kampanii".into());}
+            let (name,available)=line.split_once('=').ok_or("Nieprawidłowy indeks kampanii")?;
+            entries.push((name.trim().to_owned(),available.trim().to_owned()));
+        }
+        let normalize_entries=|items:Vec<(String,String)>|items.into_iter().map(|(n,v)|(n.to_ascii_lowercase(),v.to_ascii_lowercase())).collect::<BTreeMap<_,_>>();
+        if normalize_entries(ini.entries("maps").into_iter().map(|(n,v)|(n.to_owned(),v.to_owned())).collect())!=normalize_entries(entries.clone()){
+            return Err("Indeks kampanii niezgodny z parserem silnika".into());
+        }
         let mut result=Draft{description,missions:vec![]};
         let mut names=BTreeSet::new();
-        for (name,available) in ini.entries("maps"){
+        for (name,available) in entries{
             if !available.eq_ignore_ascii_case("yes")&&!available.eq_ignore_ascii_case("no"){return Err("Nieobsługiwana dostępność misji".into());}
             let key=mission_path(&name);
             if !names.insert(key.clone()){return Err("Powtórzona misja".into());}
@@ -162,6 +188,7 @@ impl Draft{
 #[cfg(test)]
 mod tests{
     use super::*;
+    use super::super::newmap;
     #[test]
     fn editor_campaign_wcm_roundtrip(){
         let a=newmap::create(64,"grass").unwrap();
@@ -183,5 +210,15 @@ mod tests{
         d.missions[0].set_description("Obrona","Opis misji").unwrap();
         let (title,description,side,_)=d.missions[0].details().unwrap();
         assert_eq!((title.as_str(),description.as_str(),side),("Obrona","Opis misji",96));
+    }
+    #[test]
+    fn editor_campaign_missing_link_rejected(){
+        let a=newmap::create(64,"grass").unwrap();
+        let b=newmap::create(64,"grass").unwrap();
+        let mut d=Draft{description:"Kampania testowa".into(),missions:vec![]};
+        d.import("Pierwsza",a).unwrap();d.import("Druga",b).unwrap();
+        assert!(d.validate().is_err());
+        assert!(d.link_victory(0,"missing",1).is_err());
+        assert!(d.link_victory(0,"missing",0).is_err());
     }
 }
