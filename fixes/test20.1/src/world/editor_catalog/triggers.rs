@@ -94,7 +94,8 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     largest=largest.max(body.len());result.actions.extend(record(&an,kind,&body)?);
     let mut names=Vec::new();if let Some(a)=&delay{names.push(a.name.clone());}names.push(an.clone());
     let mut body=text(&condition)?;for name in &names{body.extend(text(name)?);}largest=largest.max(body.len());
-    result.rules.extend(record(&rn,1,&body)?);
+    // For WMP rules the kind field is the number of action names, not an opcode.
+    result.rules.extend(record(&rn,names.len() as u16,&body)?);
     let counts=[nr.checked_add(1).ok_or("Za dużo reguł")?,na.checked_add(names.len()as u16).ok_or("Za dużo akcji")?,event_count,largest as u16];
     for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
     // Independently decode with the game parser and compare the entire script,
@@ -193,7 +194,7 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         }else{return Err(reject().into());};
         if !used_actions.insert(an.clone()){return Err(reject().into());}
         let mut body=text(&r.condition)?;for name in &r.actions{body.extend(text(name)?);}
-        if record(&r.name,1,&body)?.as_slice()!=&rules[raw_range(rules,&r.name).ok_or_else(reject)?]{return Err(reject().into());}
+        if record(&r.name,r.actions.len() as u16,&body)?.as_slice()!=&rules[raw_range(rules,&r.name).ok_or_else(reject)?]{return Err(reject().into());}
         let event=if r.condition=="1"{None}else{
             if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
             let ev=parsed.events.iter().find(|x|x.name==en).ok_or_else(reject)?;
@@ -323,6 +324,7 @@ mod tests{
         let h=vec![0;1570];
         let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(30),action:TriggerAction::Message("Czas".into())}).unwrap();
         assert_eq!(script::counts(&a.header)[..3],[1,2,0]);
+        assert_eq!(u16::from_le_bytes([a.rules[32],a.rules[33]]),2);
         let p=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
         assert_eq!(p.actions[0].value,Action::Delay("30000".into()));
         assert_eq!(p.rules[0].actions,vec!["ot_delay_1".to_owned(),"ot_action_1".to_owned()]);
