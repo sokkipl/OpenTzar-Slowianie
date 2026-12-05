@@ -484,6 +484,11 @@ impl Workspace{
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
         self.rewrite_trigger(&archive,result)
     }
+    pub fn trigger_quest_choices(&self)->crate::Result<Vec<(String,String)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::quest_choices(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
     pub fn editable_trigger_messages(&self)->crate::Result<Vec<(String,String)>>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
