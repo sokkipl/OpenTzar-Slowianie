@@ -332,6 +332,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             if let Some(choice)=native_menu::choose(file_dialog::owner(w),&labels){
                 e.popup=None;
                 if let Some(index)=choice{act(w,e,items[index].1,size);}
+                e.ui_dirty=true;
                 // The native menu consumes the button release.
                 w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
                 return;
@@ -345,9 +346,9 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::ToggleStatus=>e.show_status=!e.show_status,
         Action::LocatorPage(d)=>e.locator_offset=(e.locator_offset as i64+d as i64*14).max(0)as usize,
         Action::Locate(id)=>{
-            let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id&&o.selectable());
+            let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
             if let Some(o)=found.next(){
-                if found.next().is_none(){
+                if o.selectable()&&found.next().is_none(){
                     e.center=Vec2::new(o.x as f32*32.+16.,-(o.y as f32*32.+16.))-e.layout().offset()*e.scale;
                     e.selected=Some(id);e.brush=Brush::Select;
                     e.page=if e.category==0{Page::Terrain}else{Page::Objects};
@@ -555,7 +556,7 @@ fn update(w:&mut World){
                 if held{
                     let old=e.layout();
                     e.workspace_width=(p.x.round()as i32).clamp(210,420.min((size.x as i32-320).max(210)));
-                    e.center+=(old.offset()-e.layout().offset())*e.scale;
+                    let new=e.layout();e.center+=(old.offset()-new.offset())*e.scale;
                     e.ui_dirty=true;
                 }else{e.resize_workspace=false;}
                 if let Some(mut t)=w.get_mut::<Transform>(e.camera.unwrap()){t.translation.x=e.center.x;t.translation.y=e.center.y;}
@@ -861,7 +862,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     if panel>0{
     // White workspace tree, compact unadorned text and bottom tabs.
     c.fill(Rect{x:0,y:top,w:panel,h:height-top-status},GREY);
-    c.bevel(Rect{x:2,y:top+2,w:panel-4,h:height-top-53},true);
+    c.bevel(Rect{x:2,y:top+2,w:panel-4,h:height-top-status-27},true);
     let tree_top=top+5;
     let tree_end=height-status-52;
     c.fill(Rect{x:5,y:tree_top,w:panel-24,h:tree_end-tree_top},[255,255,255,255]);
