@@ -8,7 +8,14 @@ pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),InArea{id:u16,re
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String)}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DiplomaticRelation{Enemy,Neutral,Ally}
+impl DiplomaticRelation{
+    pub fn flags(self)->u32{match self{Self::Enemy=>0x10,Self::Neutral=>0x20,Self::Ally=>0x40}}
+    fn from_flags(flags:u32)->Option<Self>{match flags{0x10=>Some(Self::Enemy),0x20=>Some(Self::Neutral),0x40=>Some(Self::Ally),_=>None}}
+    pub fn label(self)->&'static str{match self{Self::Enemy=>"Wróg",Self::Neutral=>"Neutralność",Self::Ally=>"Sojusz"}}
+}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -66,6 +73,12 @@ fn group_area_event(ids:&[u16],all:bool,rect:[u16;4])->Res<(Vec<u8>,Event)>{
     let (mut body,selector)=explicit_selector(ids,all)?;
     body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);
     Ok((body,Event::InArea(selector,Area{rect:rect.map(|v|v as i16),..Default::default()})))
+}
+fn diplomacy_record(from:u8,to:u8,relation:DiplomaticRelation)->Res<(Vec<u8>,Action)>{
+    if !(1..=8).contains(&from)||!(1..=8).contains(&to)||from==to{return Err("Wybierz dwa różne królestwa".into());}
+    let flags=relation.flags();
+    let mut body=vec![from,to];body.extend(flags.to_le_bytes());
+    Ok((body,Action::Diplomacy{from,to,flags}))
 }
 fn owner_record(ids:&[u16],owner:u8)->Res<(Vec<u8>,Action)>{
     if !(1..=8).contains(&owner){return Err("Nieprawidłowe królestwo".into());}
@@ -159,6 +172,9 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         TriggerAction::RemoveQuest(name)=>{
             if !quest_choices(header,events,actions,rules)?.iter().any(|(n,_)|n==name){return Err("Brak dostępnego celu misji".into());}
             (1,text(name)?,Action::RemoveQuest(name.clone()))
+        }
+        TriggerAction::Diplomacy{from,to,relation}=>{
+            let (body,action)=diplomacy_record(*from,*to,*relation)?;(2,body,action)
         }
         TriggerAction::Owner{ids,owner}=>{
             let (body,action)=owner_record(ids,*owner)?;(3,body,action)
@@ -336,6 +352,12 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 if target.name==an{return Err(reject().into());}
                 (record(&an,1,&text(name)?)?,format!("Zakończ cel {name}"))
             }
+            Action::Diplomacy{from,to,flags}=>{
+                let relation=DiplomaticRelation::from_flags(*flags).ok_or_else(reject)?;
+                let (body,value)=diplomacy_record(*from,*to,relation)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,2,&body)?,format!("Dyplomacja G{from} → G{to}: {}",relation.label()))
+            }
             Action::Owner(selector,owner)=>{
                 let (body,value)=owner_record(&selector.ids,*owner)?;
                 if a.value!=value{return Err(reject().into());}
@@ -487,6 +509,22 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_diplomacy_roundtrip(){
+        let h=vec![0;1570];
+        let mut a=Members{header:h,events:vec![],actions:vec![],rules:vec![]};
+        for relation in [DiplomaticRelation::Enemy,DiplomaticRelation::Neutral,DiplomaticRelation::Ally]{
+            let trigger=Trigger{when:TriggerWhen::After(15),action:TriggerAction::Diplomacy{from:2,to:1,relation}};
+            a=append(&a.header,&a.events,&a.actions,&a.rules,&trigger).unwrap();
+            let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+            assert_eq!(parsed.actions.last().unwrap().value,Action::Diplomacy{from:2,to:1,flags:relation.flags()});
+        }
+        assert_eq!(editable_timers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),3);
+        let b=remove_trigger(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_2").unwrap();
+        assert_eq!(removable_triggers(&b.header,&b.events,&b.actions,&b.rules).unwrap().len(),2);
+        for (from,to) in [(0,1),(1,1),(1,9)]{assert!(diplomacy_record(from,to,DiplomaticRelation::Ally).is_err());}
+        assert!(DiplomaticRelation::from_flags(0x30).is_none());
     }
     #[test]
     fn editor_trigger_quest_roundtrip(){
