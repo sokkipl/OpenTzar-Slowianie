@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    runs-on: windows-2022
+    runs-on: windows-2025
     outputs:
       version: ${{ steps.compile.outputs.version }}
     steps:
@@ -81,6 +81,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $status=Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AMRunningMode,AntivirusSignatureVersion | Format-List
           if (-not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
             throw 'Defender unavailable; distribution blocked.'
           }
@@ -109,23 +110,16 @@ jobs:
             DEFENDER-APPROVED-SHA256.txt
             output/OpenTzarLauncher.exe
           if-no-files-found: error
-  publish:
-    needs: build
-    if: github.ref == 'refs/heads/release/wmp-launcher-011'
+  prepare-game:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: read
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: wmp-public-1-1
       FULL: OpenTzar_WMP_1_1_Windows_x64.zip
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenTzar-launcher-release-review
-          path: review
       - name: Verify published WMP-1 and remove only obsolete managed files
         run: |
           set -euo pipefail
@@ -141,7 +135,7 @@ jobs:
           from urllib.parse import urlparse
           from pathlib import Path
           sha=lambda b:hashlib.sha256(b).hexdigest()
-          old=json.load(open('previous.json')); game=json.load(open('channel/update.json')); launcher=json.load(open('review/launcher.json'))
+          old=json.load(open('previous.json')); game=json.load(open('channel/update.json'))
           assert game['version']=='WMP-1.1' and game['delta_from']=='WMP-1'
           removed=set(json.load(open('removed-editor-files.json')))
           assert set(old['files'])-set(game['files'])==removed
@@ -157,6 +151,50 @@ jobs:
               assert z.namelist()==['Edytor/WMP-KOMPAT.md']
               applied.update({n:sha(z.read(n)) for n in z.namelist()})
           assert applied==game['files']
+          PYTEST
+
+      - name: Preserve verified game package for release
+        uses: actions/upload-artifact@v4
+        with:
+          name: WMP-1.1-verified-game
+          path: |
+            OpenTzar_WMP_1_1_Windows_x64.zip
+            channel/
+            previous.json
+            previous-launcher.json
+            removed-editor-files.json
+          if-no-files-found: error
+  publish:
+    needs: [build, prepare-game]
+    if: github.ref == 'refs/heads/release/wmp-launcher-011'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: wmp-public-1-1
+      FULL: OpenTzar_WMP_1_1_Windows_x64.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenTzar-launcher-release-review
+          path: review
+      - uses: actions/download-artifact@v4
+        with:
+          name: WMP-1.1-verified-game
+          path: .
+      - name: Verify exact scanned launcher and prepared game before promotion
+        run: |
+          set -euo pipefail
+          python - <<'PYTEST'
+          import json, zipfile, hashlib
+          from pathlib import Path
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          game=json.load(open('channel/update.json')); launcher=json.load(open('review/launcher.json'))
+          assert game['version']=='WMP-1.1'
+          assert sha(Path('OpenTzar_WMP_1_1_Windows_x64.zip').read_bytes())==game['full_sha256']
           lzip=Path('review/OpenTzar_Launcher_0.11.zip')
           assert launcher['version']=='0.11' and sha(lzip.read_bytes())==launcher['sha256']
           assert Path('review/DEFENDER-APPROVED-SHA256.txt').read_text().strip()==launcher['sha256']
