@@ -213,6 +213,30 @@ pub fn edit_trigger_message(owner:isize,choices:&[(String,String)])->Dialog<(Str
         _=>Dialog::Unavailable,
     }
 }
+pub fn edit_trigger_timer(owner:isize,choices:&[(String,u32)])->Dialog<(String,u32)>{
+    if choices.is_empty(){return Dialog::Unavailable;}
+    let mut f=Form{title:"Wybierz wyzwalacz czasowy".into(),w:320,h:82,controls:vec![]};
+    f.label([8,8,304,10],"Wybierz regułę:");
+    let labels=choices.iter().map(|(name,seconds)|format!("{name}: {seconds} s")).collect();
+    f.add(5400,[8,22,304,130],"",Kind::Combo(labels,0));
+    f.buttons([202,60,50,14],[262,60,50,14]);
+    let index=match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1=>v[0]as usize,
+        Dialog::Cancelled=>return Dialog::Cancelled,
+        _=>return Dialog::Unavailable,
+    };
+    let Some((name,old))=choices.get(index)else{return Dialog::Unavailable;};
+    let mut f=Form{title:"Edytuj czas wyzwalacza".into(),w:320,h:98,controls:vec![]};
+    f.label([8,8,304,10],name);
+    f.label([8,22,304,10],"Czas od startu (sekundy, 1–86400):");
+    f.add(5401,[8,36,100,14],"",Kind::Bounded(*old,MAX_DELAY_SECONDS));
+    f.buttons([202,76,50,14],[262,76,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1&&(1..=MAX_DELAY_SECONDS).contains(&v[0])=>Dialog::Accepted((name.clone(),v[0])),
+        Dialog::Cancelled=>Dialog::Cancelled,
+        _=>Dialog::Unavailable,
+    }
+}
 pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
     if choices.is_empty(){return Dialog::Unavailable;}
     let mut f=Form{title:"Usuń wyzwalacz".into(),w:320,h:110,controls:vec![]};
@@ -346,6 +370,10 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                     MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,5201));return 1;
                 }
+            }
+            if state.form.controls.iter().any(|c|c.id==5401)&&result.first()==Some(&0){
+                MessageBoxW(hwnd,wide("Czas musi wynosić 1–86400 sekund.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                SetFocus(GetDlgItem(hwnd,5401));return 1;
             }
             state.result=Some(result);EndDialog(hwnd,1);1
         }
