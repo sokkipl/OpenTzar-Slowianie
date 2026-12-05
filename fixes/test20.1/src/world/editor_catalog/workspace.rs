@@ -87,6 +87,42 @@ pub enum Edit {
     Player{ owner:u8, change:PlayerEdit },
     Blank,
 }
+/// Zero denotes inherited class stats for word fields; 255 for sight.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ObjectStats{
+    pub hp:u16,pub max_hp:u16,pub attack:u16,pub defense:u16,pub sight:u8,pub mana:u16,pub max_mana:u16,
+}
+impl ObjectStats{
+    fn read(p:&[u8])->Self{
+        let flags=u32::from_le_bytes(p[4..8].try_into().unwrap());
+        let word=|at:usize,flag:u32|if flags&flag!=0{0}else{u16::from_le_bytes([p[at],p[at+1]])};
+        Self{hp:word(18,0x40),max_hp:word(20,0x80),attack:word(22,0x100),defense:word(24,0x200),
+            sight:p[26],mana:word(36,0x800),max_mana:word(38,0x800)}
+    }
+    fn patch(self,p:&mut [u8])->EditResult<()>{
+        if self.hp>0&&self.max_hp>0&&self.hp>self.max_hp{return Err("HP przekracza maksymalne HP");}
+        if self.mana>0&&self.max_mana>0&&self.mana>self.max_mana{return Err("Mana przekracza maksymalną manę");}
+        let old=Self::read(p);
+        let mut flags=u32::from_le_bytes(p[4..8].try_into().unwrap());
+        for (at,flag,before,after) in [(18,0x40,old.hp,self.hp),(20,0x80,old.max_hp,self.max_hp),
+            (22,0x100,old.attack,self.attack),(24,0x200,old.defense,self.defense)]{
+            if before!=after{
+                if after==0{flags|=flag;}else{flags&=!flag;}
+                put_word(p,at,after);
+            }
+        }
+        // Both mana words share one native inheritance flag. Do not silently
+        // change its meaning merely because the dialog was opened.
+        if (old.mana,old.max_mana)!=(self.mana,self.max_mana){
+            if self.mana==0&&self.max_mana==0{flags|=0x800;}
+            else if self.mana==0||self.max_mana==0{return Err("Ustaw obie wartości many lub obie jako domyślne (0)");}
+            else{flags&=!0x800;}
+            put_word(p,36,self.mana);put_word(p,38,self.max_mana);
+        }
+        if old.sight!=self.sight{p[26]=self.sight;}
+        p[4..8].copy_from_slice(&flags.to_le_bytes());Ok(())
+    }
+}
 pub struct Proposal{ pub state:State, pub selected:Option<u16> }
 pub struct Workspace{
     original:Vec<u8>,
@@ -325,6 +361,50 @@ impl Workspace{
         }
         Ok(Proposal{state:next,selected})
     }
+    /// Edit only constructor-backed common unit/building records. Unknown
+    /// extensions, named/scripted objects and ambiguous IDs remain read-only.
+    pub fn object_stats(&self,id:u16)->crate::Result<ObjectStats>{
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
+        let i=object_pos(s,id)?;
+        let o=&s.mission.objects[i];
+        let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
+        let r=recs.get(i).ok_or("Brak rekordu")?;
+        if !o.selectable()||!o.name.is_empty()||!o.subtitle.is_empty()||
+            !templates::supported_layout(o.class)||r.class()?!=o.class||r.id()?!=id||
+            r.payload.len()!=56||r.payload!=o.data||
+            r.payload[0..2]!=56u16.to_le_bytes()||
+            o.flags&!world::wmp_compat::DEFAULT_STATS!=0 {
+            return Err("Właściwości tego obiektu są na razie tylko do odczytu".into());
+        }
+        Ok(ObjectStats::read(&r.payload))
+    }
+    pub fn propose_object_stats(&self,id:u16,stats:ObjectStats)->crate::Result<State>{
+        self.object_stats(id)?;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+        let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
+        let header=data(&a,&hn)?;
+        let i=object_pos(s,id)?;
+        let mut recs=records::decode(data(&a,&on)?,header)?;
+        stats.patch(&mut recs[i].payload)?;
+        let (objects,h)=records::encode(&recs,header)?;
+        if h!=header{return Err("Naruszono nagłówek mapy".into());}
+        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&on)?!=objects.as_slice()||next.grid.cells!=s.grid.cells||
+            next.grid.side!=s.grid.side||next.biome!=s.biome||next.mission.objects.len()!=s.mission.objects.len(){
+            return Err("Kontrola zapisu właściwości nieudana".into());
+        }
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            if j!=i{
+                if !same_object(before,after){return Err("Zmieniono inny obiekt".into());}
+            }else if (before.id,before.class,before.owner,before.civilization,before.x,before.y,before.variant)
+                !=(after.id,after.class,after.owner,after.civilization,after.x,after.y,after.variant)||
+                after.data!=recs[i].payload||ObjectStats::read(&after.data)!=stats{
+                return Err("Silnik nie potwierdził właściwości".into());
+            }
+        }
+        Ok(next)
+    }
     /// One transaction for the full Kingdom Resources dialog. Do not touch
     /// any other kingdom fields, objects, scripts, IDs or original file.
     pub fn propose_resources(&self,values:[[u32;4];8])->crate::Result<State>{
@@ -438,5 +518,50 @@ mod native_resource_tests{
         let mut invalid=values;invalid[7][3]=1_000_000_001;
         let saved=doc.state.bytes.clone();
         assert!(doc.propose_resources(invalid).is_err());assert_eq!(doc.state.bytes,saved);
+    }
+}
+
+#[cfg(test)]
+mod object_stat_tests{
+    use super::*;
+    #[test]
+    fn editor_object_stats_inheritance_and_byte_guard(){
+        let mut p=vec![0u8;56];
+        put_word(&mut p,0,56);put_word(&mut p,2,1);p[12]=1;p[13]=4;put_word(&mut p,14,9);
+        let flags=world::wmp_compat::DEFAULT_STATS;
+        p[4..8].copy_from_slice(&flags.to_le_bytes());p[26]=255;
+        put_word(&mut p,18,100);put_word(&mut p,20,100);put_word(&mut p,22,10);
+        let old=p.clone();let inherited=ObjectStats::read(&p);
+        assert_eq!(inherited.hp,0);assert_eq!(inherited.sight,255);
+        inherited.patch(&mut p).unwrap();assert_eq!(p,old);
+        let custom=ObjectStats{hp:75,max_hp:150,attack:22,defense:5,sight:9,mana:25,max_mana:50};
+        custom.patch(&mut p).unwrap();assert_eq!(ObjectStats::read(&p),custom);
+        assert_eq!(u32::from_le_bytes(p[4..8].try_into().unwrap()),0);
+        for i in 0..56{
+            if !(4..8).contains(&i)&&!(18..27).contains(&i)&&!(36..40).contains(&i){assert_eq!(p[i],old[i]);}
+        }
+        let mut q=p.clone();assert!(ObjectStats{hp:151,..custom}.patch(&mut q).is_err());assert_eq!(q,p);
+        inherited.patch(&mut p).unwrap();assert_eq!(ObjectStats::read(&p),inherited);
+    }
+    #[test]
+    fn editor_object_stats_native_roundtrip(){
+        let raw=super::super::newmap::create(64,"grass").unwrap();
+        let base=Workspace::open(raw).unwrap();
+        let a=hpfs::read(&base.state.bytes).unwrap();
+        let on=key(&base.state.grid,"objects");let hn=key(&base.state.grid,"header");
+        let mut p=vec![0u8;56];put_word(&mut p,0,56);put_word(&mut p,2,class::PEON as u16);
+        put_cell(&mut p,[12,12]);p[12]=1;p[13]=1;put_word(&mut p,14,1);put_word(&mut p,18,100);put_word(&mut p,20,100);p[26]=255;
+        let (objects,h)=records::encode(&[records::Record{marker:0,code:2<<16,payload:p}],data(&a,&hn).unwrap()).unwrap();
+        let initial=base.rewrite(&a,BTreeMap::from([(on.clone(),objects),(hn,h)])).unwrap();
+        let mut doc=Workspace::open(initial.bytes.clone()).unwrap();
+        let mut stats=doc.object_stats(1).unwrap();stats.hp=80;stats.max_hp=120;stats.attack=15;stats.sight=7;
+        let next=doc.propose_object_stats(1,stats).unwrap();
+        let before=hpfs::read(&doc.state.bytes).unwrap();let after=hpfs::read(&next.bytes).unwrap();
+        for (k,v) in &before.files{if k!=&on{assert_eq!(after.files[k].data,v.data);}}
+        doc.commit(next);assert_eq!(doc.object_stats(1).unwrap(),stats);
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
+        assert_eq!(doc.state.bytes,initial.bytes);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
+        assert_eq!(doc.object_stats(1).unwrap(),stats);
     }
 }
