@@ -81,6 +81,72 @@ impl ScenarioCatalog {
         "fn load(source: &Path, root: &Path) -> Result<Self> {\n        let mut catalog = ScenarioCatalog::load(source)?;\n        catalog.append_editor_maps(root);", "catalog.append_editor_maps(root);")
     menu = menu.replace("Texts::load(source)?", "Texts::load(source, root)?")
     menu = menu.replace("Texts::load(&self.source)?", "Texts::load(&self.source, &self.root)?")
+    if "// OpenTzar editor campaign catalogue" not in scenario:
+        scenario += r'''
+// OpenTzar editor campaign catalogue: only the player's own WCM directory.
+impl ScenarioCatalog {
+    pub fn append_editor_campaigns(&mut self, root: &Path) {
+        let Ok(entries) = std::fs::read_dir(root.join("editor-campaigns")) else { return; };
+        let mut files: Vec<_> = entries.filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wcm")))
+            .collect();
+        files.sort();
+        for f in files {
+            let item = (|| -> Result<Campaign> {
+                let draft = crate::world::editor_catalog::campaign::Draft::open_file(&f)?;
+                let c = Container::open(&f)?;
+                let title = draft.description.lines().next().unwrap_or("").trim().to_owned();
+                let mut missions = Vec::new();
+                let mut next = Vec::new();
+                for m in &draft.missions {
+                    let nested = format!("MAPS/{}.wmp", m.name);
+                    let map = c.open_nested(&nested)?;
+                    let mut entry = scenario(&map, &f, Some(nested.clone()), m.start)?;
+                    // Each WMP may share the same internal header stem. Stable
+                    // campaign mission IDs must include the nested filename.
+                    entry.id = format!("editor-campaign::{}::{}", f.file_name().unwrap_or_default().to_string_lossy(), map_key(&nested)).to_ascii_lowercase();
+                    next.push(next_maps(&map, &entry.header));
+                    missions.push(entry);
+                }
+                Ok(Campaign { title, description: draft.description, missions: story_order(missions, &next) })
+            })();
+            match item {
+                Ok(c) => self.campaigns.push(c),
+                Err(e) => eprintln!("Skipping editor campaign {}: {}", f.display(), e),
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod editor_campaign_catalog_tests {
+    use super::*;
+    #[test]
+    fn editor_campaign_catalog_stable_ids(){
+        use crate::world::editor_catalog::{campaign::Draft,newmap};
+        let root=std::env::temp_dir().join(format!("ot-campaign-catalog-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("editor-campaigns")).unwrap();
+        let mut d=Draft{description:"Test kampanii".into(),missions:vec![]};
+        d.import("Pierwsza",newmap::create(64,"grass").unwrap()).unwrap();
+        d.import("Druga",newmap::create(96,"grass").unwrap()).unwrap();
+        d.missions[1].start=true;
+        d.save_as(&root.join("editor-campaigns/test.wcm")).unwrap();
+        let mut catalog=ScenarioCatalog::default();
+        catalog.append_editor_campaigns(&root);
+        assert_eq!(catalog.campaigns.len(),1);
+        let missions=&catalog.campaigns[0].missions;
+        assert_eq!(missions.len(),2);
+        assert_ne!(missions[0].id,missions[1].id);
+        assert_eq!(find_mission(missions,"MAPS/Druga.wmp"),Some(1));
+        assert_eq!(missions[1].grid().unwrap().side,96);
+        assert_eq!(catalog.locate(&missions[1].id),Some((Some(0),1)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+'''
+    menu = insert_once(menu, "catalog.append_editor_maps(root);", "catalog.append_editor_maps(root);\\n        catalog.append_editor_campaigns(root);", "catalog.append_editor_campaigns(root);")
     scenario_path.write_text(scenario, encoding="utf-8")
     menu_path.write_text(menu, encoding="utf-8")
     # Both files are checked before either is changed.
