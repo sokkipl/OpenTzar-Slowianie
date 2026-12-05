@@ -451,6 +451,17 @@ impl Workspace{
         let result=super::triggers::edit_message(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,message)?;
         self.rewrite_trigger(&archive,result)
     }
+    pub fn editable_trigger_timers(&self)->crate::Result<Vec<(String,u32)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::editable_timers(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_trigger_timer(&self,name:&str,seconds:u32)->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::edit_timer(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,seconds)?;
+        self.rewrite_trigger(&archive,result)
+    }
     pub fn removable_triggers(&self)->crate::Result<Vec<(String,String)>>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
@@ -853,6 +864,18 @@ mod scenario_editor_tests{
 mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_edit_timer_workspace(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::After(60),action:TriggerAction::Win(1)}).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let next=doc.propose_trigger_timer("ot_rule_1",5).unwrap();doc.commit(next);
+        let after=doc.state.bytes.clone();
+        let reopened=Workspace::open(after.clone()).unwrap();
+        assert_eq!(reopened.editable_trigger_timers().unwrap(),vec![("ot_rule_1".into(),5)]);
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);assert_eq!(doc.state.bytes,before);
+        let next=doc.redo_preview().unwrap().unwrap();doc.commit_redo(next);assert_eq!(doc.state.bytes,after);
+    }
     #[test]
     fn editor_trigger_timed_workspace(){
         let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
