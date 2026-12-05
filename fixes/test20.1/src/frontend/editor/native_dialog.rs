@@ -1,0 +1,190 @@
+//! Native modal editor dialogs recreated from measured original dialog layouts.
+//! Only our own controls/procedure are instantiated. No original DLL code runs.
+#[derive(Clone,Debug)]
+enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32)}
+#[derive(Clone,Debug)]
+struct Control{id:u16,x:i16,y:i16,w:i16,h:i16,label:String,kind:Kind}
+#[derive(Debug)]
+struct Form{title:String,w:i16,h:i16,controls:Vec<Control>}
+impl Form{
+    fn add(&mut self,id:u16,rect:[i16;4],label:&str,kind:Kind){
+        let [x,y,w,h]=rect;
+        self.controls.push(Control{id,x,y,w,h,label:label.into(),kind});
+    }
+    fn label(&mut self,rect:[i16;4],label:&str){self.add(65535,rect,label,Kind::Label);}
+    fn buttons(&mut self,ok:[i16;4],cancel:[i16;4]){
+        self.add(1,ok,"OK",Kind::Button);
+        self.add(2,cancel,"Anuluj",Kind::Button);
+    }
+}
+fn new_form(sizes:&[usize],biomes:&[String],size:usize,biome:usize)->Form{
+    // Original dialog 222, empty-map page 138. Supported fields only.
+    let mut f=Form{title:"Nowa mapa".into(),w:249,h:166,controls:vec![]};
+    f.label([7,7,76,10],"Pusta");
+    f.add(1219,[89,7,99,10],"Losowa",Kind::Disabled);
+    f.label([14,30,93,8],"Zestaw terenu:");
+    f.add(1004,[14,40,130,80],"",Kind::Combo(biomes.to_vec(),biome));
+    f.label([14,55,93,8],"Rozmiar:");
+    f.add(1001,[14,65,130,90],"",Kind::Combo(sizes.iter().map(|n|format!("{n} × {n}")).collect(),size));
+    f.label([14,91,218,29],"Tworzenie pustej mapy. Teren początkowy i dodatki zostaną ustawione zgodnie z obecnym generatorem OpenTzara.");
+    f.buttons([61,145,50,14],[131,145,50,14]);f
+}
+const DISPLAY_ORDER:[usize;4]=[2,3,0,1];
+fn resource_form(values:&[[u32;4];8])->Form{
+    // Original kingdom resource page 231 within shell 234.
+    // Preserve row and column coordinates, and do not invent unsupported presets.
+    let mut f=Form{title:"Właściwości królestwa – Surowce".into(),w:432,h:242,controls:vec![]};
+    for (x,label) in [(7,"Ogólne"),(155,"S&I"),(229,"Technologie"),(303,"Dyplomacja")]{
+        f.add(65535,[x,7,73,14],label,Kind::Disabled);
+    }
+    f.label([81,10,75,10],"Surowce");
+    f.label([39,32,90,8],"Królestwo");
+    for (col,label) in ["Pożywienie","Drewno","Złoto","Kamień"].into_iter().enumerate(){
+        f.label([141+46*col as i16,32,44,8],label);
+    }
+    for (i,row) in values.iter().enumerate(){
+        let y=44+22*i as i16;
+        f.label([39,y+2,90,10],&format!("Gracz {}",i+1));
+        for (c,&index) in DISPLAY_ORDER.iter().enumerate(){
+            f.add(2000+(i*4+c)as u16,[141+46*c as i16,y,42,12],"",Kind::Number(row[index]));
+        }
+    }
+    f.label([322,46,99,48],"Wpisz ilość surowców od 0 do 1 000 000 000. OK zapisuje wszystkie pola jako jedną zmianę.");
+    f.buttons([300,221,50,14],[375,221,50,14]);f
+}
+#[derive(Debug)]
+pub enum Dialog<T>{Unavailable,Cancelled,Accepted(T)}
+pub fn new_map(owner:isize,sizes:&[usize],biomes:&[String],size:usize,biome:usize)->Dialog<(usize,usize)>{
+    if sizes.is_empty()||biomes.is_empty(){return Dialog::Unavailable;}
+    match show(owner,new_form(sizes,biomes,size,biome)){
+        Dialog::Accepted(v) if v.len()==2=>Dialog::Accepted((v[1]as usize,v[0]as usize)),
+        Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable
+    }
+}
+pub fn resources(owner:isize,values:&[[u32;4];8])->Dialog<[[u32;4];8]>{
+    match show(owner,resource_form(values)){
+        Dialog::Accepted(v) if v.len()==32=>{
+            let mut rows=*values;
+            for i in 0..8{for (c,&index) in DISPLAY_ORDER.iter().enumerate(){rows[i][index]=v[i*4+c];}}
+            Dialog::Accepted(rows)
+        }
+        Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable
+    }
+}
+// Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
+fn template(form:&Form)->Vec<u32>{
+    fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
+    fn dword(b:&mut Vec<u8>,n:u32){b.extend(n.to_le_bytes());}
+    fn text(b:&mut Vec<u8>,s:&str){for c in s.encode_utf16().chain([0]){word(b,c);}}
+    fn align(b:&mut Vec<u8>){while b.len()%4!=0{b.push(0);}}
+    let mut b=Vec::new();
+    dword(&mut b,0x80c800c0); // popup, caption, system menu, DS_MODALFRAME, DS_SETFONT
+    dword(&mut b,0);word(&mut b,form.controls.len()as u16);
+    for v in [0,0,form.w,form.h]{word(&mut b,v as u16);}
+    word(&mut b,0);word(&mut b,0);text(&mut b,&form.title);
+    word(&mut b,8);text(&mut b,"MS Sans Serif");
+    for c in &form.controls{
+        align(&mut b);
+        let (style,class)=match &c.kind{
+            Kind::Label=>(0x50000000,0x82),
+            Kind::Disabled=>(0x58000000,0x80),
+            Kind::Button=>(0x50010000|u32::from(c.id==1),0x80),
+            Kind::Combo(..)=>(0x50210003,0x85), // dropdown list
+            Kind::Number(..)=>(0x50812080,0x81), // bordered numeric edit
+        };
+        dword(&mut b,style);dword(&mut b,0);
+        for v in [c.x,c.y,c.w,c.h]{word(&mut b,v as u16);}
+        word(&mut b,c.id);word(&mut b,0xffff);word(&mut b,class);
+        text(&mut b,&c.label);word(&mut b,0);
+    }
+    align(&mut b);b.chunks_exact(4).map(|p|u32::from_le_bytes(p.try_into().unwrap())).collect()
+}
+#[cfg(not(windows))]
+fn show(_:isize,_:Form)->Dialog<Vec<u32>>{Dialog::Unavailable}
+#[cfg(windows)]
+fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+    use std::{ffi::c_void,ptr::null_mut};
+    type H=*mut c_void;
+    type Proc=unsafe extern "system" fn(H,u32,usize,isize)->isize;
+    #[link(name="user32")]
+    unsafe extern "system"{
+        fn DialogBoxIndirectParamW(instance:H,template:*const c_void,parent:H,proc:Proc,param:isize)->isize;
+        fn EndDialog(dialog:H,result:isize)->i32;
+        fn SetWindowLongPtrW(hwnd:H,index:i32,value:isize)->isize;
+        fn GetWindowLongPtrW(hwnd:H,index:i32)->isize;
+        fn SendDlgItemMessageW(hwnd:H,id:i32,msg:u32,w:usize,l:isize)->isize;
+        fn SetDlgItemTextW(hwnd:H,id:i32,text:*const u16)->i32;
+        fn GetDlgItemTextW(hwnd:H,id:i32,text:*mut u16,max:i32)->u32;
+        fn GetDlgItem(hwnd:H,id:i32)->H;
+        fn SetFocus(hwnd:H)->H;
+        fn MessageBoxW(hwnd:H,text:*const u16,title:*const u16,style:u32)->i32;
+    }
+    #[link(name="kernel32")]
+    unsafe extern "system"{fn GetModuleHandleW(name:*const u16)->H;}
+    struct State{form:Form,result:Option<Vec<u32>>}
+    fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain([0]).collect()}
+    unsafe extern "system" fn procedure(hwnd:H,msg:u32,w:usize,l:isize)->isize{
+        unsafe{
+            if msg==0x110{
+                SetWindowLongPtrW(hwnd,-21,l);
+                let state=&mut *(l as *mut State);
+                for c in &state.form.controls{
+                    match &c.kind{
+                        Kind::Combo(list,index)=>{
+                            for label in list{let s=wide(label);if SendDlgItemMessageW(hwnd,c.id as i32,0x143,0,s.as_ptr()as isize)<0{EndDialog(hwnd,-2);return 1;}}
+                            if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
+                        }
+                        Kind::Number(n)=>{SendDlgItemMessageW(hwnd,c.id as i32,0xc5,10,0);if SetDlgItemTextW(hwnd,c.id as i32,wide(&n.to_string()).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
+                        _=>{}
+                    }
+                }
+                return 1;
+            }
+            if msg==0x10{EndDialog(hwnd,2);return 1;}
+            if msg!=0x111{return 0;}
+            let command=(w&0xffff)as u16;
+            if command==2{EndDialog(hwnd,2);return 1;}
+            if command!=1{return 0;}
+            let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
+            if ptr.is_null(){EndDialog(hwnd,-2);return 1;}
+            let state=&mut *ptr;let mut result=Vec::new();
+            for c in &state.form.controls{
+                let value=match &c.kind{
+                    Kind::Combo(list,_)=>{let i=SendDlgItemMessageW(hwnd,c.id as i32,0x147,0,0);if i>=0&&(i as usize)<list.len(){Some(i as u32)}else{None}},
+                    Kind::Number(_)=>{let mut buf=[0u16;16];let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=1_000_000_000)},
+                    _=>continue,
+                };
+                let Some(value)=value else{
+                    MessageBoxW(hwnd,wide("Wybierz prawidłową wartość. Surowce: 0–1 000 000 000.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,c.id as i32));return 1;
+                };
+                result.push(value);
+            }
+            state.result=Some(result);EndDialog(hwnd,1);1
+        }
+    }
+    if owner==0{return Dialog::Unavailable;}
+    let words=template(&form);let mut state=State{form,result:None};
+    let result=unsafe{DialogBoxIndirectParamW(GetModuleHandleW(null_mut()),words.as_ptr().cast(),owner as H,procedure,&mut state as *mut _ as isize)};
+    match result{1=>state.result.map_or(Dialog::Unavailable,Dialog::Accepted),2=>Dialog::Cancelled,_=>Dialog::Unavailable}
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn editor_native_dialog_layout_and_resource_order(){
+        let form=new_form(&[64,128],&["grass".into()],1,0);
+        assert_eq!((form.w,form.h),(249,166));
+        let words=template(&form);
+        assert_eq!(words[0],0x80c800c0);
+        assert_eq!(words[2]&0xffff,form.controls.len()as u32);
+        let mut rows=[[0;4];8];rows[0]=[11,22,33,44];
+        let f=resource_form(&rows);
+        let values:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Number(n)=>Some(*n),_=>None}).collect();
+        assert_eq!(&values[..4],&[33,44,11,22]);
+        assert_eq!(values.len(),32);
+        assert_eq!((f.w,f.h),(432,242));
+        assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
+        assert!(!template(&f).is_empty());
+    }
+}
