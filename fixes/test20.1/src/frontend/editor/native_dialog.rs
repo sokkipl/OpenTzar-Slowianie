@@ -1,7 +1,7 @@
 //! Native modal editor dialogs recreated from measured original dialog layouts.
 //! Only our own controls/procedure are instantiated. No original DLL code runs.
 #[derive(Clone,Debug)]
-enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32)}
+enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String)}
 #[derive(Clone,Debug)]
 struct Control{id:u16,x:i16,y:i16,w:i16,h:i16,label:String,kind:Kind}
 #[derive(Debug)]
@@ -101,6 +101,33 @@ pub fn object_stats(owner:isize,label:&str,id:u16,player:u8,stats:ObjectStats)->
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
+use retzar::world::editor_catalog::workspace::ScenarioSettings;
+fn scenario_form(settings:ScenarioSettings)->Form{
+    let mut f=Form{title:"Ustawienia scenariusza".into(),w:260,h:140,controls:vec![]};
+    f.label([8,8,244,10],"Reguły mapy");
+    f.label([12,30,110,10],"Mgła wojny:");
+    f.add(4100,[130,27,118,65],"",Kind::Combo(vec!["Włączona".into(),"Wyłączona".into()],usize::from(settings.no_fog)));
+    f.label([12,52,110,10],"Odkrycie mapy:");
+    f.add(4101,[130,49,118,65],"",Kind::Combo(vec!["Nieodkryta".into(),"Odkryta".into()],usize::from(settings.explored)));
+    f.label([12,74,110,10],"Limit populacji:");
+    f.add(4102,[130,71,118,13],"",Kind::Bounded(settings.population as u32,65535));
+    f.label([12,93,236,16],"Wartości nagłówka mapy. Kampania może stosować własne reguły.");
+    f.buttons([141,118,50,14],[201,118,50,14]);f
+}
+pub fn scenario_settings(owner:isize,settings:ScenarioSettings)->Dialog<ScenarioSettings>{
+    match show(owner,scenario_form(settings)){
+        Dialog::Accepted(v) if v.len()==3&&v[0]<=1&&v[1]<=1&&v[2]<=65535=>
+            Dialog::Accepted(ScenarioSettings{no_fog:v[0]!=0,explored:v[1]!=0,population:v[2]as u16}),
+        Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
+    }
+}
+pub fn script_inspector(owner:isize,report:&str)->bool{
+    let mut f=Form{title:"Zdarzenia, akcje i reguły – podgląd".into(),w:440,h:270,controls:vec![]};
+    f.label([8,8,422,13],"Odczyt skryptów przez silnik OpenTzar. Na razie tylko do odczytu.");
+    f.add(4200,[8,26,424,214],"",Kind::ReadOnly(report.replace('\n',"\r\n")));
+    f.add(1,[380,248,52,14],"Zamknij",Kind::Button);
+    !matches!(show(owner,f),Dialog::Unavailable)
+}
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
@@ -120,6 +147,7 @@ fn template(form:&Form)->Vec<u32>{
             Kind::Disabled=>(0x58000000,0x80),
             Kind::Button=>(0x50010000|u32::from(c.id==1),0x80),
             Kind::Combo(..)=>(0x50210003,0x85), // dropdown list
+            Kind::ReadOnly(..)=>(0x50b11044,0x81), // read-only multiline edit with both scrollbars
             Kind::Number(..)|Kind::Bounded(..)=>(0x50812080,0x81), // bordered numeric edit
         };
         dword(&mut b,style);dword(&mut b,0);
@@ -164,6 +192,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                             for label in list{let s=wide(label);if SendDlgItemMessageW(hwnd,c.id as i32,0x143,0,s.as_ptr()as isize)<0{EndDialog(hwnd,-2);return 1;}}
                             if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
                         }
+                        Kind::ReadOnly(text)=>{if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
                         Kind::Number(n)|Kind::Bounded(n,_)=>{SendDlgItemMessageW(hwnd,c.id as i32,0xc5,10,0);if SetDlgItemTextW(hwnd,c.id as i32,wide(&n.to_string()).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
                         _=>{}
                     }
@@ -228,6 +257,19 @@ mod object_dialog_tests{
         let f=stats_form("Woj",1,2,stats);
         let fields:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(v,m)=>Some((*v,*m)),_=>None}).collect();
         assert_eq!(fields,vec![(0,65535),(150,65535),(30,65535),(10,65535),(255,255),(0,65535),(0,65535)]);
+        assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
+        assert!(!template(&f).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod scenario_dialog_tests{
+    use super::*;
+    #[test]
+    fn editor_scenario_dialog_fields(){
+        let f=scenario_form(ScenarioSettings{no_fog:true,explored:false,population:300});
+        assert_eq!(f.controls.iter().filter(|c|matches!(c.kind,Kind::Combo(..))).count(),2);
+        assert!(f.controls.iter().any(|c|matches!(c.kind,Kind::Bounded(300,65535))));
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
         assert!(!template(&f).is_empty());
     }
