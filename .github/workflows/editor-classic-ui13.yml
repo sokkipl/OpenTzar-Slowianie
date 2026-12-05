@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
