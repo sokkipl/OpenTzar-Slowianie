@@ -1,7 +1,7 @@
 name: OpenTzar UI21 - native repeating rule contract
 on:
   push:
-    branches: [dev/editor-original-ui-19]
+    branches: [dev/editor-original-ui-21]
     paths:
       - '.github/workflows/editor-classic-ui21-contract.yml'
   workflow_dispatch:
