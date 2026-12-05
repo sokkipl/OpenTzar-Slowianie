@@ -312,7 +312,10 @@ class StoneLauncher : Form {
   }
   local=ReadState(Game);
   if(!NativeEditorAvailable()){
-   Dialog("Nowy edytor map wymaga aktualnej gry OpenTzar (WMP-1 lub nowszej). Zaktualizuj grę na kanale PUBLICZNYM. Stary edytor nie zostanie uruchomiony.",false);
+   if(prefs.channel=="TESTOWY"){
+    if(!Dialog("Nowy edytor map wymaga aktualnej gry. Przełączyć kanał aktualizacji na PUBLICZNY? Zmiana gry wymaga osobnego potwierdzenia.",true))return;
+    prefs.channel="PUBLICZNY";SavePrefs();
+   }else Dialog("Nowy edytor map wymaga aktualnej gry OpenTzar (WMP-1 lub nowszej). Stary edytor nie zostanie uruchomiony.",false);
    launcherPage=false;remote=null;Page(1);return;
   }
   RunNativeEditor();
@@ -324,7 +327,7 @@ class StoneLauncher : Form {
   VerifyAssets();SaveGameSettings();
   var p=Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false});
   if(p==null)throw new IOException("Nie udało się uruchomić edytora OpenTzara.");
-  using(p){if(p.WaitForExit(1500)&&p.ExitCode!=0)throw new IOException("Edytor OpenTzara zakończył pracę z błędem "+p.ExitCode+". Sprawdź logi w folderze UserData.");}
+  using(p){if(p.WaitForExit(1500))throw new IOException("Edytor OpenTzara zakończył pracę z błędem "+p.ExitCode+". Sprawdź logi w folderze UserData.");}
   Say("Uruchomiono natywny edytor map OpenTzara.");
  });}
  void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();ApplyWindowMode();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
