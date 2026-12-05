@@ -435,17 +435,7 @@ impl Workspace{
                 return Err("Wybierz aktywne królestwo".into());
             }
         }
-        if let TriggerAction::Spawn{class,count:_,owner,nation,rect}=&trigger.action{
-            if *owner==0||!s.mission.kingdoms.get(*owner as usize-1).is_some_and(|k|k.active){
-                return Err("Wybierz aktywne królestwo".into());
-            }
-            if !super::templates::nation_class_allowed(*nation,*class as usize)||!world::class::is_unit(*class as usize){
-                return Err("Klasa jednostki niedostępna dla wybranej nacji".into());
-            }
-            if rect.iter().any(|&v|v as usize>=s.grid.side as usize){
-                return Err("Obszar posiłków poza mapą".into());
-            }
-        }
+        self.validate_spawn(&trigger.action)?;
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
@@ -471,6 +461,34 @@ impl Workspace{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=super::triggers::edit_timer(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,seconds)?;
+        self.rewrite_trigger(&archive,result)
+    }
+    fn validate_spawn(&self,action:&super::triggers::TriggerAction)->crate::Result<()>{
+        use super::triggers::TriggerAction;
+        let s=&self.state;
+        if let TriggerAction::Spawn{class,count:_,owner,nation,rect}=action{
+            if *owner==0||!s.mission.kingdoms.get(*owner as usize-1).is_some_and(|k|k.active){
+                return Err("Wybierz aktywne królestwo".into());
+            }
+            if !super::templates::nation_class_allowed(*nation,*class as usize)||!world::class::is_unit(*class as usize){
+                return Err("Klasa jednostki niedostępna dla wybranej nacji".into());
+            }
+            if rect.iter().any(|&v|v as usize>=s.grid.side as usize){
+                return Err("Obszar posiłków poza mapą".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn editable_trigger_spawns(&self)->crate::Result<Vec<(String,super::triggers::TriggerAction)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::editable_spawns(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_trigger_spawn(&self,name:&str,action:&super::triggers::TriggerAction)->crate::Result<State>{
+        self.validate_spawn(action)?;
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::edit_spawn(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,action)?;
         self.rewrite_trigger(&archive,result)
     }
     pub fn removable_triggers(&self)->crate::Result<Vec<(String,String)>>{
@@ -876,6 +894,20 @@ mod scenario_editor_tests{
 mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_edit_spawn_workspace(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let old=TriggerAction::Spawn{class:class::PEON as u16,count:5,owner:1,nation:1,rect:[10,10,20,20]};
+        let new=TriggerAction::Spawn{class:class::PEON as u16,count:15,owner:1,nation:1,rect:[15,15,30,30]};
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::After(5),action:old.clone()}).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let next=doc.propose_trigger_spawn("ot_rule_1",&new).unwrap();doc.commit(next);
+        let after=doc.state.bytes.clone();
+        let reopened=Workspace::open(after.clone()).unwrap();
+        assert_eq!(reopened.editable_trigger_spawns().unwrap(),vec![("ot_rule_1".into(),new)]);
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);assert_eq!(doc.state.bytes,before);
+        let next=doc.redo_preview().unwrap().unwrap();doc.commit_redo(next);assert_eq!(doc.state.bytes,after);
+    }
     #[test]
     fn editor_trigger_spawn_workspace(){
         let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
