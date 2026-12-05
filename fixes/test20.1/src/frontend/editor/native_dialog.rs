@@ -128,12 +128,12 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     f.add(1,[380,248,52,14],"Zamknij",Kind::Button);
     !matches!(show(owner,f),Dialog::Unavailable)
 }
-use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message};
+use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message,MAX_DELAY_SECONDS};
 fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
-    let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:196,controls:vec![]};
+    let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:218,controls:vec![]};
     f.label([8,8,284,10],"Zdarzenie → akcja → reguła (jednorazowa)");
     f.label([12,32,90,10],"Warunek:");
-    let mut when=vec!["Rozpoczęcie mapy".into()];
+    let mut when=vec!["Rozpoczęcie mapy".into(),"Po upływie czasu od startu".into()];
     if let Some(id)=selected{when.push(format!("Zniszczenie obiektu #{id}"));}
     f.add(5100,[110,29,177,70],"",Kind::Combo(when,0));
     f.label([12,54,90,10],"Akcja:");
@@ -143,10 +143,12 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
         actions.push(format!("Porażka – G{id} {name}"));
     }
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
-    f.label([12,77,270,10],"Treść (tylko dla komunikatu, do 500 znaków):");
-    f.add(5102,[12,90,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
-    f.label([12,114,275,44],"Nowy wyzwalacz otrzyma własne nazwy i zostanie dodany do istniejących reguł. Najpierw ukończ rozmieszczenie obiektów: edycja obiektów na mapach ze skryptami jest jeszcze ograniczona.");
-    f.buttons([180,175,50,14],[240,175,50,14]);f
+    f.label([12,77,190,10],"Czas od startu (sekundy, 1–86400):");
+    f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
+    f.label([12,99,270,10],"Treść (tylko dla komunikatu, do 500 znaków):");
+    f.add(5102,[12,112,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
+    f.label([12,136,275,44],"Nowy wyzwalacz otrzyma własne nazwy i zostanie dodany do istniejących reguł. Najpierw ukończ rozmieszczenie obiektów: edycja obiektów na mapach ze skryptami jest jeszcze ograniczona.");
+    f.buttons([180,197,50,14],[240,197,50,14]);f
 }
 // The generic dialog returns combo indices followed by UTF-16 length and text.
 // Only the message action needs text validation; Win/Lose ignore this field.
@@ -161,14 +163,15 @@ fn trigger_message_error(values:&[u32])->Option<String>{
 }
 pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->Dialog<Trigger>{
     match show(owner,trigger_form(selected,players)){
-        Dialog::Accepted(v) if v.len()>=3&&v.len()==3+v[2]as usize=>{
+        Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
                 0=>TriggerWhen::Start,
-                1=>match selected{Some(id)=>TriggerWhen::Destroyed(id),None=>return Dialog::Unavailable},
+                1 if (1..=MAX_DELAY_SECONDS).contains(&v[2])=>TriggerWhen::After(v[2]),
+                2=>match selected{Some(id)=>TriggerWhen::Destroyed(id),None=>return Dialog::Unavailable},
                 _=>return Dialog::Unavailable,
             };
             let action=if v[1]==0{
-                let units=v[3..].iter().map(|&u|u as u16).collect::<Vec<_>>();
+                let units=v[4..].iter().map(|&u|u as u16).collect::<Vec<_>>();
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
                 TriggerAction::Message(message)
             }else{
@@ -216,7 +219,7 @@ pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
     f.label([8,8,304,10],"Wybierz regułę do usunięcia:");
     let labels=choices.iter().map(|(name,label)|format!("{name}: {label}")).collect();
     f.add(5300,[8,22,304,130],"",Kind::Combo(labels,0));
-    f.label([8,44,304,25],"OK usuwa regułę i jej własną akcję oraz zdarzenie. Można cofnąć zmianę.");
+    f.label([8,44,304,25],"OK usuwa regułę, jej własne akcje oraz zdarzenie. Można cofnąć zmianę.");
     f.buttons([202,88,50,14],[262,88,50,14]);
     match show(owner,f){
         Dialog::Accepted(v) if v.len()==1=>choices.get(v[0]as usize).map_or(Dialog::Unavailable,|(name,_)|Dialog::Accepted(name.clone())),
@@ -327,7 +330,12 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                 result.push(value);
             }
             if state.form.controls.iter().any(|c|c.id==5102){
-                if let Some(error)=trigger_message_error(&result){
+                if result.get(0)==Some(&1)&&result.get(2).is_none_or(|n|*n==0||*n>MAX_DELAY_SECONDS){
+                    MessageBoxW(hwnd,wide("Czas musi wynosić 1–86400 sekund.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5103));return 1;
+                }
+                let mut values=result.clone();if values.len()>=3{values.remove(2);}
+                if let Some(error)=trigger_message_error(&values){
                     MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,5102));return 1;
                 }
@@ -412,8 +420,8 @@ mod trigger_dialog_tests{
     fn editor_trigger_dialog_choices(){
         let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())]);
         let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
-        assert_eq!(lists,[2,5]);assert!(!template(&f).is_empty());
-        assert_eq!(trigger_form(None,&[]).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[1,1]);
+        assert_eq!(lists,[3,5]);assert!(!template(&f).is_empty());
+        assert_eq!(trigger_form(None,&[]).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,1]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
     }
 }

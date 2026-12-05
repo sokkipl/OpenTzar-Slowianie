@@ -4,7 +4,8 @@ use crate::script::{self,Action,Event,Named,Rule,Script,Selector};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum TriggerWhen{Start,Destroyed(u16)}
+pub enum TriggerWhen{Start,Destroyed(u16),After(u32)}
+pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum TriggerAction{Message(String),Win(u8),Lose(u8)}
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -56,11 +57,18 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         if name.is_empty()||!used.insert(name.to_ascii_lowercase()){return Err("Niejednoznaczne nazwy skryptu".into());}
     }
     if old.rules.iter().any(|r|r.actions.iter().any(|a|old.action(a).is_none())){return Err("Reguła odwołuje się do brakującej akcji".into());}
-    let serial=(1..=65535).find(|i|["event","action","rule"].iter().all(|tag|!used.contains(&format!("ot_{tag}_{i}")))).ok_or("Brak wolnych nazw")?;
+    let serial=(1..=65535).find(|i|["event","action","rule","delay"].iter().all(|tag|!used.contains(&format!("ot_{tag}_{i}")))).ok_or("Brak wolnych nazw")?;
     let en=format!("ot_event_{serial}");let an=format!("ot_action_{serial}");let rn=format!("ot_rule_{serial}");
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    let delay=if let TriggerWhen::After(seconds)=trigger.when{
+        if !(1..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Czas musi wynosić 1–86400 sekund".into());}
+        let name=format!("ot_delay_{serial}");
+        let duration=(seconds*1000).to_string();let body=text(&duration)?;
+        largest=largest.max(body.len());result.actions.extend(record(&name,27,&body)?);
+        Some(Named{name,value:Action::Delay(duration)})
+    }else{None};
     let (condition,event_count,expected_event)=match trigger.when{
-        TriggerWhen::Start=>("1".to_owned(),ne,None),
+        TriggerWhen::Start|TriggerWhen::After(_)=>("1".to_owned(),ne,None),
         TriggerWhen::Destroyed(id)=>{
             if id==0{return Err("Nie wybrano obiektu".into());}
             // Selector: explicit id list, all=true, one id, count string unused.
@@ -84,16 +92,18 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         }
     };
     largest=largest.max(body.len());result.actions.extend(record(&an,kind,&body)?);
-    let mut body=text(&condition)?;body.extend(text(&an)?);largest=largest.max(body.len());
+    let mut names=Vec::new();if let Some(a)=&delay{names.push(a.name.clone());}names.push(an.clone());
+    let mut body=text(&condition)?;for name in &names{body.extend(text(name)?);}largest=largest.max(body.len());
     result.rules.extend(record(&rn,1,&body)?);
-    let counts=[nr.checked_add(1).ok_or("Za dużo reguł")?,na.checked_add(1).ok_or("Za dużo akcji")?,event_count,largest as u16];
+    let counts=[nr.checked_add(1).ok_or("Za dużo reguł")?,na.checked_add(names.len()as u16).ok_or("Za dużo akcji")?,event_count,largest as u16];
     for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
     // Independently decode with the game parser and compare the entire script,
     // including the event selector, condition and all existing actions/rules.
     let mut expected=old;
     if let Some(event)=expected_event{expected.events.push(event);}
-    expected.actions.push(Named{name:an.clone(),value:expected_action});
-    expected.rules.push(Rule{name:rn,condition,actions:vec![an]});
+    if let Some(delay)=delay{expected.actions.push(delay);}
+    expected.actions.push(Named{name:an,value:expected_action});
+    expected.rules.push(Rule{name:rn,condition,actions:names});
     let actual=Script::parse(counts,&result.events,&result.actions,&result.rules)?;
     if actual!=expected{return Err("Interpreter nie potwierdził wyzwalacza".into());}
     Ok(result)
@@ -136,7 +146,7 @@ pub fn editable_messages(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->R
         let Action::Message{text:message,image,title}=&a.value else{continue;};
         if !image.is_empty()||title!="OpenTzar"{continue;}
         let refs=parsed.rules.iter().filter(|r|r.actions.iter().any(|n|n.eq_ignore_ascii_case(&a.name))).collect::<Vec<_>>();
-        if refs.len()!=1||refs[0].name!=format!("ot_rule_{serial}")||refs[0].actions.len()!=1||refs[0].actions[0]!=a.name{continue;}
+        if refs.len()!=1||refs[0].name!=format!("ot_rule_{serial}")||!(refs[0].actions.as_slice()==[a.name.clone()]|| (refs[0].condition=="1"&&refs[0].actions.as_slice()==[format!("ot_delay_{serial}"),a.name.clone()])){continue;}
         let Some(range)=raw_range(actions,&a.name)else{continue;};
         if message_record(&a.name,message).is_ok_and(|bytes|bytes.as_slice()==&actions[range]){
             out.push((a.name.clone(),message.clone()));
@@ -164,7 +174,7 @@ pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&st
 }
 // Deletion is deliberately limited to scripts consisting entirely of the
 // canonical records written by this editor. No foreign references are guessed.
-struct Removal{rule:String,action:String,event:Option<String>,label:String}
+struct Removal{rule:String,action:String,delay:Option<String>,event:Option<String>,label:String}
 fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<Removal>>{
     let parsed=parsed_members(header,events,actions,rules)?;
     let reject=||"Usuwanie dostępne tylko dla prostych wyzwalaczy OpenTzara bez obcych zależności";
@@ -173,8 +183,16 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let serial=r.name.strip_prefix("ot_rule_").and_then(|n|n.parse::<u16>().ok()).filter(|n|*n>0).ok_or_else(reject)?;
         if r.name!=format!("ot_rule_{serial}"){return Err(reject().into());}
         let an=format!("ot_action_{serial}");let en=format!("ot_event_{serial}");
-        if r.actions.len()!=1||r.actions[0]!=an||!used_actions.insert(an.clone()){return Err(reject().into());}
-        let mut body=text(&r.condition)?;body.extend(text(&an)?);
+        let dn=format!("ot_delay_{serial}");
+        let delay=if r.actions.as_slice()==[an.clone()]{None}else if r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone()]{
+            let a=parsed.actions.iter().find(|x|x.name==dn).ok_or_else(reject)?;
+            let Action::Delay(duration)=&a.value else{return Err(reject().into());};
+            let ms=duration.parse::<u32>().ok().filter(|n|*n>=1000&&*n<=MAX_DELAY_SECONDS*1000&&*n%1000==0).ok_or_else(reject)?;
+            if duration!=&ms.to_string()||!used_actions.insert(dn.clone())||record(&dn,27,&text(duration)?)?.as_slice()!=&actions[raw_range(actions,&dn).ok_or_else(reject)?]{return Err(reject().into());}
+            Some((dn,ms/1000))
+        }else{return Err(reject().into());};
+        if !used_actions.insert(an.clone()){return Err(reject().into());}
+        let mut body=text(&r.condition)?;for name in &r.actions{body.extend(text(name)?);}
         if record(&r.name,1,&body)?.as_slice()!=&rules[raw_range(rules,&r.name).ok_or_else(reject)?]{return Err(reject().into());}
         let event=if r.condition=="1"{None}else{
             if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
@@ -198,7 +216,8 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             _=>return Err(reject().into()),
         };
         if raw.as_slice()!=&actions[raw_range(actions,&an).ok_or_else(reject)?]{return Err(reject().into());}
-        out.push(Removal{rule:r.name.clone(),action:an,event,label});
+        let label=if let Some((_,seconds))=&delay{format!("Po {seconds} s: {label}")}else{label};
+        out.push(Removal{rule:r.name.clone(),action:an,delay:delay.map(|(n,_)|n),event,label});
     }
     if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
     Ok(out)
@@ -214,6 +233,10 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
     let mut expected=parsed_members(header,events,actions,rules)?;
     expected.rules.retain(|r|r.name!=choice.rule);
     expected.actions.retain(|a|a.name!=choice.action);
+    if let Some(delay)=&choice.delay{
+        let range=raw_range(&result.actions,delay).ok_or("Brak akcji czasu")?;
+        result.actions.drain(range);expected.actions.retain(|a|&a.name!=delay);
+    }
     if let Some(event)=&choice.event{
         result.events.drain(raw_range(events,event).ok_or("Brak zdarzenia")?);
         expected.events.retain(|e|&e.name!=event);
@@ -247,6 +270,21 @@ mod tests{
         }
         assert!(validate_message(&"x".repeat(501)).is_err());
         assert!(validate_message(&"x".repeat(500)).is_ok());
+    }
+    #[test]
+    fn editor_trigger_timed_roundtrip(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(30),action:TriggerAction::Message("Czas".into())}).unwrap();
+        assert_eq!(script::counts(&a.header)[..3],[1,2,0]);
+        let p=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(p.actions[0].value,Action::Delay("30000".into()));
+        assert_eq!(p.rules[0].actions,vec!["ot_delay_1".to_owned(),"ot_action_1".to_owned()]);
+        assert_eq!(editable_messages(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        let b=edit_message(&a.header,&a.events,&a.actions,&a.rules,"ot_action_1","Nowy").unwrap();
+        let c=append(&b.header,&b.events,&b.actions,&b.rules,&Trigger{when:TriggerWhen::Start,action:TriggerAction::Win(1)}).unwrap();
+        let d=remove_trigger(&c.header,&c.events,&c.actions,&c.rules,"ot_rule_1").unwrap();
+        assert_eq!(&d.actions[..],&c.actions[b.actions.len()..]);assert_eq!(script::counts(&d.header)[..3],[1,1,0]);
+        for seconds in [0,MAX_DELAY_SECONDS+1,u32::MAX]{assert!(append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(seconds),action:TriggerAction::Win(1)}).is_err());}
     }
     #[test]
     fn editor_trigger_remove_preserves_other_records(){

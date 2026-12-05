@@ -854,6 +854,17 @@ mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
     #[test]
+    fn editor_trigger_timed_workspace(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::After(60),action:TriggerAction::Win(1)}).unwrap();doc.commit(next);
+        let saved=doc.state.bytes.clone();
+        let mut reopened=Workspace::open(saved.clone()).unwrap();
+        assert_eq!(reopened.state.mission.script.actions[0].value,crate::script::Action::Delay("60000".into()));
+        let next=reopened.propose_remove_trigger("ot_rule_1").unwrap();reopened.commit(next);
+        assert!(reopened.state.mission.script.actions.is_empty());
+        let prev=reopened.undo_preview().unwrap().unwrap();reopened.commit_undo(prev);assert_eq!(reopened.state.bytes,saved);
+    }
+    #[test]
     fn editor_trigger_remove_reopen_and_undo(){
         let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
         let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();doc.commit(next);
