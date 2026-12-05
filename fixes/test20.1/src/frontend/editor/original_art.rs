@@ -1,4 +1,4 @@
-//! Read original MFC toolbar resources from the user's TzarEdit.exe as data.
+//! Read original MFC toolbar resources from the user's Tzar.dll as data.
 //! Never launch or link its code. Never distribute extracted art.
 use retzar::bitmap::Bitmap;
 use std::{collections::{BTreeMap,BTreeSet},path::Path};
@@ -58,16 +58,18 @@ fn action(label:&str)->Option<u8>{
         "open"|"open map"|"otwórz"|"otwórz mapę"=>1,
         "save"|"save map"|"zapisz"|"zapisz mapę"=>2,
         "select"|"select objects"|"zaznaczanie"|"zaznacz obiekty"=>3,
-        "delete"|"delete object"|"delete objects"|"usuń"|"usuń obiekt"|"usuń obiekty"=>4,
-        "object properties"|"właściwości obiektu"=>5,
-        "workspace"|"object catalog"|"object catalogue"|"katalog obiektów"=>6,
-        "minimap"|"mini map"|"mini-map"|"minimapa"=>7,
+        "delete"|"delete object"|"delete objects"|"usuń"|"usuń obiekt"|"usuń obiekty"|"usuń zaznaczenie"=>4,
+        "object properties"|"właściwości obiektu"|"właściwości"=>5,
+        "workspace"|"object catalog"|"object catalogue"|"katalog obiektów"|"obszar roboczy"=>6,
+        "minimap"|"mini map"|"mini-map"|"minimapa"|"mini-mapa"=>7,
         "undo"|"cofnij"=>8,
         "redo"|"ponów"=>9,
         "whole map"|"fit map"|"cała mapa"=>10,
         "help"|"help topics"|"pomoc"=>11,
         "pan"|"hand tool"|"move view"|"przesuwanie mapy"=>12,
         "object locator"|"lokalizator obiektów"=>13,
+        "obróć w lewo"|"rotate left"=>14,
+        "obróć w prawo"|"rotate right"=>15,
         _=>return None,
     })
 }
@@ -146,14 +148,16 @@ pub fn load(root:&Path)->OriginalArt{
         }
     }
     let mut out=OriginalArt::default();
-    let path=root.join("TzarEdit.exe");
+    let path=if root.join("Tzar.dll").is_file(){root.join("Tzar.dll")}else{root.join("TzarEdit.exe")};
+    let is_dll=path.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.eq_ignore_ascii_case("Tzar.dll"));
     if !path.is_file(){out.report="Brak TzarEdit.exe; bezpieczne ikony zastępcze.".into();return out;}
     if path.metadata().map_or(true,|m|m.len()>64*1024*1024){out.report="Nieobsługiwany rozmiar TzarEdit.exe.".into();return out;}
     let Ok(path)=path.canonicalize()else{out.report="Nie można ustalić pełnej ścieżki TzarEdit.exe.".into();return out;};
     let wide:Vec<_>=path.as_os_str().encode_wide().chain([0]).collect();
     let m=Module(unsafe{LoadLibraryExW(wide.as_ptr(),null_mut(),0x22)});
     if m.0.is_null(){out.report="Nie można odczytać zasobów TzarEdit.exe.".into();return out;}
-    let menus=names(m.0,4);let bars=names(m.0,241);let mut commands=BTreeMap::new();
+    // Resource 128 is the map editor; resource 102 is the campaign editor.
+    let menus=if is_dll{vec![vec![128]]}else{names(m.0,4)};let bars=if is_dll{vec![vec![128],vec![132],vec![319]]}else{names(m.0,241)};let mut commands=BTreeMap::new();
     for n in &menus{
         let menu=Menu(unsafe{LoadMenuW(m.0,ptr(n))});
         if !menu.0.is_null(){walk(menu.0,0,&mut commands);}
@@ -165,9 +169,15 @@ pub fn load(root:&Path)->OriginalArt{
         let count=ids.iter().filter(|&&id|id!=0).count();
         if count*w!=strip.width as usize||h!=strip.height as usize||w>18||h>22{continue;}
         for (index,id) in ids.into_iter().filter(|&id|id!=0).enumerate(){
-            let Some(set)=commands.get(&(id as u32))else{continue;};
-            if set.len()!=1{continue;}
-            let a=*set.iter().next().unwrap();
+            let a=if is_dll && name==&[132] && w==16 && h==15 && count==6 {
+                match id{32778=>30,32782=>31,32783=>32,32784=>33,32785=>34,_=>continue}
+            }else if is_dll && name==&[319] && w==16 && h==15 && count==10 {
+                match id{33223..=33230=>40+(id-33223)as u8,_=>continue}
+            }else{
+                let Some(set)=commands.get(&(id as u32))else{continue;};
+                if set.len()!=1{continue;}
+                *set.iter().next().unwrap()
+            };
             if a==255||ambiguous.contains(&a){continue;}
             let Some(icon)=crop(&strip,index,w,h)else{continue;};
             if let Some(previous)=out.icons.get(&a){
@@ -177,7 +187,7 @@ pub fn load(root:&Path)->OriginalArt{
             }else{out.icons.insert(a,icon);mappings.insert(a,id);}
         }
     }
-    out.report=format!("TzarEdit.exe: menu={}, RT_TOOLBAR={}, potwierdzone ikony={}/14\n{}\nNieznane, niejednoznaczne lub nieobsługiwane zasoby: ikony zastępcze.\n",menus.len(),bars.len(),out.icons.len(),mappings.iter().map(|(a,id)|format!("polecenie {id} -> funkcja {a}")).collect::<Vec<_>>().join("\n"));
+    out.report=format!("{}: menu={}, RT_TOOLBAR={}, potwierdzone ikony={}\n{}\nNieznane, niejednoznaczne lub nieobsługiwane zasoby: ikony zastępcze.\n",path.file_name().unwrap_or_default().to_string_lossy(),menus.len(),bars.len(),out.icons.len(),mappings.iter().map(|(a,id)|format!("polecenie {id} -> funkcja {a}")).collect::<Vec<_>>().join("\n"));
     out
 }
 #[cfg(test)]
@@ -217,5 +227,8 @@ mod tests{
         assert_eq!(action("Zapisz &jako..."),None);
         assert_eq!(action("Delete all"),None);
         assert_eq!(action("Właściwości obiektu"),Some(5));
+        assert_eq!(action("&Usuń zaznaczenie\tDel"),Some(4));
+        assert_eq!(action("&Mini-Mapa"),Some(7));
+        assert_eq!(action("Obróć w &lewo"),Some(14));
     }
 }
