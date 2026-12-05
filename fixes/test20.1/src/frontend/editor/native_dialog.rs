@@ -129,7 +129,7 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     !matches!(show(owner,f),Dialog::Unavailable)
 }
 use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message,MAX_DELAY_SECONDS,MIN_WAVE_SECONDS};
-fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool,group_count:usize,movement:bool,ownership:bool,attack:bool)->Form{
+fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool,group_count:usize,movement:bool,ownership:bool,attack:bool,quests:bool)->Form{
     let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:218,controls:vec![]};
     f.label([8,8,284,10],"Zdarzenie → akcja → reguła");
     f.label([12,32,90,10],"Warunek:");
@@ -156,10 +156,12 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
     if ownership{
         for (id,name) in players{actions.push(format!("Przekaż zaznaczone obiekty – G{id} {name}"));}
     }
+    actions.push("Dodaj cel misji".into());
+    if quests{actions.push("Zakończ cel misji".into());}
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
     f.label([12,77,190,10],"Czas / odstęp (sekundy, 1–86400):");
     f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
-    f.label([12,99,270,10],"Treść (tylko dla komunikatu, do 500 znaków):");
+    f.label([12,99,270,10],"Treść komunikatu lub celu (do 500 znaków):");
     f.add(5102,[12,112,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
     f.label([12,136,275,44],"Nowy wyzwalacz otrzyma własne nazwy i zostanie dodany do istniejących reguł. Najpierw ukończ rozmieszczenie obiektów: edycja obiektów na mapach ze skryptami jest jeszcze ograniczona.");
     f.buttons([180,197,50,14],[240,197,50,14]);f
@@ -175,6 +177,9 @@ fn wave_form_error(form:&Form,values:&[u32])->Option<&'static str>{
         if values.get(2).is_none_or(|n|!(MIN_WAVE_SECONDS..=MAX_DELAY_SECONDS).contains(n)){return Some("Odstęp fal: 10–86400 sekund.");}
     }
     None
+}
+fn quest_text_selected(form:&Form,values:&[u32])->bool{
+    form.controls.iter().any(|c|matches!(&c.kind,Kind::Combo(v,_) if c.id==5101&&values.get(1).and_then(|i|v.get(*i as usize)).is_some_and(|s|s=="Dodaj cel misji")))
 }
 fn trigger_message_error(values:&[u32])->Option<String>{
     if values.get(1)!=Some(&0){return None;}
@@ -234,7 +239,7 @@ fn move_values(v:&[u32],ids:&[u16],side:u16)->Option<TriggerAction>{
     if v.len()!=4||ids.is_empty()||v.iter().any(|&n|n>=u32::from(side))||v[0]>v[2]||v[1]>v[3]{return None;}
     Some(TriggerAction::Move{ids:ids.to_vec(),rect:[v[0]as u16,v[1]as u16,v[2]as u16,v[3]as u16]})
 }
-pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)])->Dialog<Trigger>{
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)],quests:&[(String,String)])->Dialog<Trigger>{
     let movers=if group.len()>1{group.to_vec()}else if selected_unit{selected.into_iter().collect()}else{vec![]};
     let group=if selected.is_none()&&picked.is_some()&&group.len()>1{group}else{&[]};
     let spawn=!units.is_empty()&&!players.is_empty()&&side>0;
@@ -245,8 +250,9 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let attack_index=move_index+2*usize::from(movement);
     let owner_index=attack_index+usize::from(attack);
     let ownership=!ownership_ids.is_empty()&&!players.is_empty();
+    let quest_index=owner_index+if ownership{players.len()}else{0};
     let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
-    match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack)){
+    match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty())){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
                 n if spawn&&n as usize==repeat_index=>{
@@ -260,11 +266,24 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                 3 if selected_unit=>match (selected,picked){(Some(id),Some(rect))=>TriggerWhen::InArea{id,rect},_=>return Dialog::Unavailable},
                 _=>return Dialog::Unavailable,
             };
-            let action=if v[1]==0{
+            let action=if v[1]==0||v[1]as usize==quest_index{
                 let units=v[4..].iter().map(|&u|u as u16).collect::<Vec<_>>();
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
-                TriggerAction::Message(message)
-            }else if ownership&&(v[1]as usize)>=owner_index{
+                if v[1]==0{TriggerAction::Message(message)}else{TriggerAction::AddQuest(message)}
+            }else if !quests.is_empty()&&v[1]as usize==quest_index+1{
+                let mut form=Form{title:"Zakończ cel misji".into(),w:320,h:106,controls:vec![]};
+                form.label([8,8,304,10],"Wybierz cel dodany przez inny wyzwalacz:");
+                form.add(5900,[8,23,304,120],"",Kind::Combo(quests.iter().map(|(name,msg)|format!("{name}: {}",msg.chars().take(60).collect::<String>())).collect(),0));
+                form.label([8,47,304,24],"Cel zostanie usunięty z listy zadań, gdy warunek zostanie spełniony.");
+                form.buttons([202,84,50,14],[262,84,50,14]);
+                match show(owner,form){
+                    Dialog::Accepted(values) if values.len()==1=>match quests.get(values[0]as usize){
+                        Some((name,_))=>TriggerAction::RemoveQuest(name.clone()),None=>return Dialog::Unavailable,
+                    },
+                    Dialog::Cancelled=>return Dialog::Cancelled,
+                    _=>return Dialog::Unavailable,
+                }
+            }else if ownership&&(v[1]as usize)>=owner_index&&(v[1]as usize)<quest_index{
                 let Some((id,_))=players.get(v[1]as usize-owner_index)else{return Dialog::Unavailable;};
                 TriggerAction::Owner{ids:ownership_ids.to_vec(),owner:*id}
             }else if attack&&v[1]as usize==attack_index{
@@ -516,6 +535,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                     SetFocus(GetDlgItem(hwnd,5103));return 1;
                 }
                 let mut values=result.clone();if values.len()>=3{values.remove(2);}
+                if quest_text_selected(&state.form,&result)&&values.len()>1{values[1]=0;}
                 if let Some(error)=trigger_message_error(&values){
                     MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,5102));return 1;
@@ -637,9 +657,18 @@ mod trigger_dialog_tests{
         assert_eq!(vals,[12,5,6,40,41]);
     }
     #[test]
+    fn editor_trigger_quest_dialog(){
+        let f=trigger_form(None,&[],false,false,0,false,false,false,true);
+        let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
+        assert_eq!(actions, &["Wyświetl komunikat","Dodaj cel misji","Zakończ cel misji"]);
+        assert!(quest_text_selected(&f,&[0,1]));
+        assert!(!quest_text_selected(&f,&[0,2]));
+        assert!(!template(&f).is_empty());
+    }
+    #[test]
     fn editor_trigger_periodic_dialog(){
         let players=vec![(2,"Gracz".into())];
-        let f=trigger_form(None,&players,true,false,0,false,false,false);
+        let f=trigger_form(None,&players,true,false,0,false,false,false,false);
         assert!(wave_form_error(&f,&[2,3,30]).is_none());
         assert!(wave_form_error(&f,&[2,3,9]).is_some());
         assert!(wave_form_error(&f,&[2,0,30]).is_some());
@@ -648,7 +677,7 @@ mod trigger_dialog_tests{
     #[test]
     fn editor_trigger_attack_patrol_choices(){
         let players=vec![(2,"Gracz".into())];
-        let f=trigger_form(Some(17),&players,true,false,0,true,true,true);
+        let f=trigger_form(Some(17),&players,true,false,0,true,true,true,false);
         let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
         assert_eq!(actions[4],"Przesuń zaznaczone jednostki");
         assert_eq!(actions[5],"Patroluj zaznaczonymi jednostkami");
@@ -658,9 +687,9 @@ mod trigger_dialog_tests{
     #[test]
     fn editor_trigger_owner_dialog(){
         let players=vec![(2,"Sojusznik".into()),(5,"Przeciwnik".into())];
-        let f=trigger_form(Some(123),&players,true,false,0,true,true,false);
+        let f=trigger_form(Some(123),&players,true,false,0,true,true,false,false);
         let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
-        assert_eq!(actions.len(),10);
+        assert_eq!(actions.len(),11);
         assert!(actions[8].contains("G2"));
         assert!(actions[9].contains("G5"));
     }
@@ -675,19 +704,19 @@ mod trigger_dialog_tests{
         let vals=f.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
         assert_eq!(vals,[4,5,20,21]);
         assert!(!template(&f).is_empty());
-        let f=trigger_form(None,&[],false,false,3,true,false,false);
+        let f=trigger_form(None,&[],false,false,3,true,false,false,false);
         assert!(f.controls.iter().any(|c|matches!(&c.kind,Kind::Combo(v,_) if v.iter().any(|s|s=="Przesuń zaznaczone jednostki"))));
     }
     #[test]
     fn editor_trigger_dialog_choices(){
-        let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())],false,false,0,false,false,false);
+        let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())],false,false,0,false,false,false,false);
         let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
-        assert_eq!(lists,[3,5]);assert!(!template(&f).is_empty());
-        let area=trigger_form(Some(123),&[],false,true,0,false,false,false);
-        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[4,1]);
-        assert_eq!(trigger_form(None,&[],false,false,0,false,false,false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,1]);
+        assert_eq!(lists,[3,6]);assert!(!template(&f).is_empty());
+        let area=trigger_form(Some(123),&[],false,true,0,false,false,false,false);
+        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[4,2]);
+        assert_eq!(trigger_form(None,&[],false,false,0,false,false,false,false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,2]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
-        let group=trigger_form(None,&[],false,false,3,false,false,false);
+        let group=trigger_form(None,&[],false,false,3,false,false,false,false);
         assert!(group.controls.iter().any(|c|matches!(&c.kind,Kind::Combo(v,_) if v.len()==4&&v[2].starts_with("Dowolna")&&v[3].starts_with("Wszystkie"))));
     }
 }
