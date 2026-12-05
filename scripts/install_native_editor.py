@@ -146,7 +146,7 @@ mod editor_campaign_catalog_tests {
     }
 }
 '''
-    menu = insert_once(menu, "catalog.append_editor_maps(root);", "catalog.append_editor_maps(root);\\n        catalog.append_editor_campaigns(root);", "catalog.append_editor_campaigns(root);")
+    menu = insert_once(menu, "catalog.append_editor_maps(root);", "catalog.append_editor_maps(root);\n        catalog.append_editor_campaigns(root);", "catalog.append_editor_campaigns(root);")
     scenario_path.write_text(scenario, encoding="utf-8")
     menu_path.write_text(menu, encoding="utf-8")
     # Both files are checked before either is changed.
