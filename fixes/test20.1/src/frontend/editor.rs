@@ -35,7 +35,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -46,7 +46,7 @@ impl Rect{
 struct Editor{
     opening:Option<std::thread::JoinHandle<Result<Option<OpenedMap>>>>,
     show_toolbar:bool,show_players:bool,show_brushes:bool,show_workspace:bool,show_status:bool,
-    workspace_width:i32,resize_workspace:bool,locator_offset:usize,
+    workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,
     last_folder:PathBuf,
     assets:Arc<GameAssets>,font:UiFont,original_art:original_art::OriginalArt,edit:Workspace,
     opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
@@ -61,16 +61,25 @@ struct Editor{
     size_index:usize,biomes:Vec<String>,biome_index:usize,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct Layout{panel:i32,top:i32,status:i32,bottom:i32}
+struct Layout{panel:i32,top:i32,status:i32,bottom:i32,right:bool}
 impl Layout{
     fn new(panel:i32,bars:bool,status:bool)->Self{
         let status=if status{STATUS}else{0};
-        Self{panel,top:if bars{TOP}else{21},status,bottom:status+SCROLL}
+        Self{panel,top:if bars{TOP}else{21},status,bottom:status+SCROLL,right:false}
     }
-    fn offset(self)->Vec2{Vec2::new((self.panel-SCROLL) as f32/2.,-(self.top-self.bottom) as f32/2.)}
+    fn dock(mut self,right:bool)->Self{self.right=right;self}
+    fn map_left(self)->i32{if self.right{0}else{self.panel}}
+    fn map_right(self,width:i32)->i32{width-SCROLL-if self.right{self.panel}else{0}}
+    fn panel_x(self,width:i32)->i32{if self.right{width-self.panel}else{0}}
+    fn panel_contains(self,p:Vec2,size:Vec2)->bool{self.panel>0&&p.x>=self.panel_x(size.x as i32)as f32&&p.x<(self.panel_x(size.x as i32)+self.panel)as f32&&p.y>=self.top as f32}
+    fn resize_edge(self,p:Vec2,size:Vec2)->bool{
+        let x=if self.right{self.panel_x(size.x as i32)}else{self.panel-5};
+        self.panel>0&&p.x>=x as f32&&p.x<(x+5)as f32&&p.y>=self.top as f32&&p.y<size.y-self.bottom as f32
+    }
+    fn offset(self)->Vec2{Vec2::new((if self.right{-self.panel-SCROLL}else{self.panel-SCROLL})as f32/2.,-(self.top-self.bottom) as f32/2.)}
     fn viewport(self,size:Vec2)->Vec2{Vec2::new(size.x-(self.panel+SCROLL)as f32,size.y-(self.top+self.bottom)as f32)}
     fn map_contains(self,p:Vec2,size:Vec2)->bool{
-        p.x>=self.panel as f32&&p.y>=self.top as f32&&p.x<size.x-SCROLL as f32&&p.y<size.y-self.bottom as f32
+        p.x>=self.map_left()as f32&&p.y>=self.top as f32&&p.x<(self.map_right(size.x as i32))as f32&&p.y<size.y-self.bottom as f32
     }
     fn minimap_bounds(self,size:Vec2,center:Vec2,scale:f32,edge:f32)->[f32;4]{
         let center=center+self.offset()*scale;
@@ -81,7 +90,7 @@ impl Layout{
 impl Editor{
     fn players_bar(&self)->bool{self.show_players&&self.category!=0}
     fn brushes_bar(&self)->bool{self.show_brushes&&self.category==0}
-    fn layout(&self)->Layout{Layout::new(if self.show_workspace{self.workspace_width}else{0},self.show_toolbar||self.players_bar()||self.brushes_bar(),self.show_status)}
+    fn layout(&self)->Layout{Layout::new(if self.show_workspace{self.workspace_width}else{0},self.show_toolbar||self.players_bar()||self.brushes_bar(),self.show_status).dock(self.workspace_right)}
 }
 fn prepare(assets:&GameAssets,state:&State,stem:&str)->Result<scene::PreparedScene>{
     let grid=&state.grid;
@@ -131,7 +140,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
     if fs::create_dir_all(&locations.root).is_ok(){let _=fs::write(locations.root.join("editor-original-art.log"),&original_art.report);}
     let e=Editor{
         show_toolbar:true,show_players:true,show_brushes:true,show_workspace:true,show_status:true,
-        workspace_width:PANEL,resize_workspace:false,locator_offset:0,
+        workspace_width:PANEL,workspace_right:false,resize_workspace:false,locator_offset:0,
         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),
         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
@@ -306,14 +315,14 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
     match i{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Właściwości obiektu",Action::Properties),("Obrot\tR",Action::Rotate)],
-            2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Minimapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+            2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Minimapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
             3=>vec![("Właściwości graczy...",Action::Page(Page::Players)),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
 fn checked(e:&Editor,a:Action)->bool{match a{
     Action::ToggleToolbar=>e.show_toolbar,Action::TogglePlayers=>e.show_players,Action::ToggleBrushes=>e.show_brushes,
-    Action::ToggleWorkspace=>e.show_workspace,Action::ToggleStatus=>e.show_status,Action::Mini=>e.show_minimap,
+    Action::ToggleWorkspace=>e.show_workspace,Action::DockWorkspace(right)=>e.show_workspace&&e.workspace_right==right,Action::ToggleStatus=>e.show_status,Action::Mini=>e.show_minimap,
     Action::Pan=>e.pan_mode,_=>false,
 }}
 fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
@@ -347,6 +356,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::TogglePlayers=>e.show_players=!e.show_players,
         Action::ToggleBrushes=>e.show_brushes=!e.show_brushes,
         Action::ToggleWorkspace=>e.show_workspace=!e.show_workspace,
+        Action::DockWorkspace(right)=>{e.workspace_right=right;e.show_workspace=true;}
         Action::ToggleStatus=>e.show_status=!e.show_status,
         Action::LocatorPage(d)=>e.locator_offset=(e.locator_offset as i64+d as i64*14).max(0)as usize,
         Action::Locate(id)=>{
@@ -536,7 +546,7 @@ fn update(w:&mut World){
         let speed=450.*dt*e.scale;
         e.center+=pan*speed;
         if scroll!=0.{
-            if cursor.is_some_and(|p|p.x<layout.panel as f32&&p.y>layout.top as f32)&&matches!(e.page,Page::Objects|Page::Terrain){
+            if cursor.is_some_and(|p|layout.panel_contains(p,size))&&matches!(e.page,Page::Objects|Page::Terrain){
                 act(w,e,Action::Scroll(if scroll>0.{-3}else{3}),size);
             }else{e.scale=(e.scale*1.15f32.powf(-scroll.clamp(-4.,4.))).clamp(0.5,64.);}
         }
@@ -555,13 +565,14 @@ fn update(w:&mut World){
             if e.hover_cell!=cell{e.hover_cell=cell;e.ui_dirty=true;}
             let modal=matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator);
             let mini_chrome=e.show_minimap&&e.mini.w>0&&Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28}.contains(p);
-            if left&&!modal&&!mini_chrome&&e.popup.is_none()&&layout.panel>0&&p.x>=(layout.panel-5)as f32&&p.x<layout.panel as f32&&p.y>=layout.top as f32&&p.y<size.y-layout.bottom as f32{
+            if left&&!modal&&!mini_chrome&&e.popup.is_none()&&layout.resize_edge(p,size){
                 e.resize_workspace=true;e.drag=None;e.last_paint=None;e.pan_drag=None;
             }
             if e.resize_workspace{
                 if held{
                     let old=e.layout();
-                    e.workspace_width=(p.x.round()as i32).clamp(210,420.min((size.x as i32-320).max(210)));
+                    let requested=if e.workspace_right{size.x-p.x}else{p.x};
+                    e.workspace_width=(requested.round()as i32).clamp(210,420.min((size.x as i32-320).max(210)));
                     let new=e.layout();e.center+=(old.offset()-new.offset())*e.scale;
                     e.ui_dirty=true;
                 }else{e.resize_workspace=false;}
@@ -612,11 +623,11 @@ fn update(w:&mut World){
                 }
             }
             if held&&!panning&&!modal&&e.popup.is_none()&&!mini_chrome{
-                if p.x>=size.x-SCROLL as f32&&p.y>=layout.top as f32&&p.y<size.y-layout.bottom as f32{
+                if p.x>=layout.map_right(size.x as i32)as f32&&p.x<(layout.map_right(size.x as i32)+SCROLL)as f32&&p.y>=layout.top as f32&&p.y<size.y-layout.bottom as f32{
                     let t=((p.y-layout.top as f32)/(size.y-layout.top as f32-layout.bottom as f32).max(1.)).clamp(0.,1.);
                     e.center.y=-edge*t;e.ui_dirty=true;
-                }else if p.y>=size.y-layout.bottom as f32&&p.y<size.y-layout.bottom as f32+SCROLL as f32&&p.x>=layout.panel as f32&&p.x<size.x-SCROLL as f32{
-                    let t=((p.x-layout.panel as f32)/(size.x-layout.panel as f32-SCROLL as f32).max(1.)).clamp(0.,1.);
+                }else if p.y>=size.y-layout.bottom as f32&&p.y<size.y-layout.bottom as f32+SCROLL as f32&&p.x>=layout.map_left()as f32&&p.x<layout.map_right(size.x as i32)as f32{
+                    let t=((p.x-layout.map_left()as f32)/(size.x-layout.panel as f32-SCROLL as f32).max(1.)).clamp(0.,1.);
                     e.center.x=edge*t;e.ui_dirty=true;
                 }else if !left&&e.drag.is_none()&&cell.is_some()&&e.last_paint.is_some()&&cell!=e.last_paint&&matches!(e.brush,Brush::Surface(_)|Brush::Tree|Brush::Cliff|Brush::EraseCliff){
                     e.last_paint=cell;
@@ -632,12 +643,12 @@ fn update(w:&mut World){
         refresh_ui(w,e,size,pixels);
     });
 }
-struct Canvas<'a>{image:Bitmap,scale:Vec2,font:&'a UiFont,buttons:Vec<(Rect,Action)>}
+struct Canvas<'a>{image:Bitmap,scale:Vec2,font:&'a UiFont,buttons:Vec<(Rect,Action)>,origin_x:i32}
 impl Canvas<'_>{
     fn pixel_rect(&self,r:Rect)->Rect{
-        let x=(r.x as f32*self.scale.x).round() as i32;
+        let x=((r.x+self.origin_x)as f32*self.scale.x).round() as i32;
         let y=(r.y as f32*self.scale.y).round() as i32;
-        Rect{x,y,w:(((r.x+r.w) as f32*self.scale.x).round() as i32)-x,
+        Rect{x,y,w:(((r.x+self.origin_x+r.w) as f32*self.scale.x).round() as i32)-x,
             h:(((r.y+r.h) as f32*self.scale.y).round() as i32)-y}
     }
     fn fill(&mut self,r:Rect,color:[u8;4]){
@@ -665,7 +676,7 @@ impl Canvas<'_>{
     fn button(&mut self,r:Rect,label:&str,a:Action,active:bool){
         self.bevel(r,active);
         self.text(r.x+5,r.y+((r.h-16)/2).max(1),r.w-10,label,[0,0,0]);
-        self.buttons.push((r,a));
+        self.hit(r,a);
     }
     fn bevel(&mut self,r:Rect,down:bool){
         self.fill(r,[192,192,192,255]);
@@ -675,7 +686,7 @@ impl Canvas<'_>{
         self.fill(Rect{x:r.x,y:r.y+r.h-1,w:r.w,h:1},lo);
         self.fill(Rect{x:r.x+r.w-1,y:r.y,w:1,h:r.h},lo);
     }
-    fn hit(&mut self,r:Rect,a:Action){self.buttons.push((r,a));}
+    fn hit(&mut self,mut r:Rect,a:Action){r.x+=self.origin_x;self.buttons.push((r,a));}
     fn blit(&mut self,x:i32,y:i32,b:&Bitmap){
         let w=self.image.width as i32;let h=self.image.height as i32;
         let dst=self.pixel_rect(Rect{x,y,w:b.width as i32,h:b.height as i32});
@@ -826,8 +837,9 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     if pw==0||ph==0||pw>16384||ph>16384{return;}
     let scale=Vec2::new(pw as f32/size.x,ph as f32/size.y);
     e.font.set_scale(scale.y);
-    let mut c=Canvas{scale,image:Bitmap{width:pw,height:ph,rgba:vec![0;pw as usize*ph as usize*4]},font:&e.font,buttons:vec![]};
-    let Layout{panel,top,status,bottom}=e.layout();
+    let mut c=Canvas{scale,image:Bitmap{width:pw,height:ph,rgba:vec![0;pw as usize*ph as usize*4]},font:&e.font,buttons:vec![],origin_x:0};
+    let layout=e.layout();let Layout{panel,top,status,bottom,..}=layout;
+    let left=layout.map_left();let right=layout.map_right(width);
     // Classic Windows 9x chrome, no game HUD and no brown texture.
     c.fill(Rect{x:0,y:0,w:width,h:top},GREY);
     let menus=[("Plik",0u8,48),("Edycja",1,65),("Widok",2,65),("Mapa",3,56),("Pomoc",4,66)];
@@ -842,12 +854,12 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     c.fill(Rect{x:0,y:20,w:width,h:1},[100,100,100,255]);
     let mut tx=4;
     if e.show_toolbar{
-    let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(12,Action::Pan),(4,Action::Delete),
-        (5,Action::Properties),(6,Action::ToggleWorkspace),(7,Action::Mini),(13,Action::Page(Page::Locator)),(11,Action::Help),(8,Action::Undo),(9,Action::Redo),(10,Action::Fit)];
+    let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(4,Action::Delete),
+        (5,Action::Properties),(6,Action::ToggleWorkspace),(7,Action::Mini),(13,Action::Page(Page::Locator)),(11,Action::Help),(12,Action::Pan),(8,Action::Undo),(9,Action::Redo),(10,Action::Fit)];
     for (i,a) in tools{
         toolbar_icon(&mut c,Rect{x:tx,y:23,w:22,h:26},i,a,i==3&&e.brush==Brush::Select&&!e.pan_mode||i==12&&e.pan_mode||i==7&&e.show_minimap||i==6&&e.show_workspace,&e.original_art);
         tx+=23;
-        if i==2||i==5||i==9{tx+=5;}
+        if i==2||i==5||i==13||i==11||i==9{tx+=5;}
     }
     }
     tx+=6;
@@ -869,6 +881,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
         }
     }
     if panel>0{
+    c.origin_x=layout.panel_x(width);
     // White workspace tree, compact unadorned text and bottom tabs.
     c.fill(Rect{x:0,y:top,w:panel,h:height-top-status},GREY);
     c.bevel(Rect{x:2,y:top+2,w:panel-4,h:height-top-status-27},true);
@@ -919,17 +932,18 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
         c.button(Rect{x,y:tab_y,w:ww,h:23},label,Action::Tab(cat),cat==e.category);
         x+=ww;
     }
-    c.fill(Rect{x:panel-4,y:top,w:4,h:height-top-status},[150,150,150,255]);
+    c.fill(Rect{x:if layout.right{0}else{panel-4},y:top,w:4,h:height-top-status},[150,150,150,255]);
+    c.origin_x=0;
     }
     // Real navigation rails around the map and status at the bottom.
-    c.fill(Rect{x:width-SCROLL,y:top,w:SCROLL,h:height-top-bottom},[224,224,224,255]);
-    c.fill(Rect{x:panel,y:height-bottom,w:width-panel,h:SCROLL},[224,224,224,255]);
+    c.fill(Rect{x:right,y:top,w:SCROLL,h:height-top-bottom},[224,224,224,255]);
+    c.fill(Rect{x:left,y:height-bottom,w:right-left+SCROLL,h:SCROLL},[224,224,224,255]);
     let edge=e.edit.state.grid.side as f32*32.;
-    let rail_w=(width-panel-SCROLL).max(1);let rail_h=(height-top-bottom).max(1);
+    let rail_w=(right-left).max(1);let rail_h=(height-top-bottom).max(1);
     let tw=(rail_w as f32*(rail_w as f32*e.scale/edge).clamp(0.06,1.))as i32;
     let th=(rail_h as f32*(rail_h as f32*e.scale/edge).clamp(0.06,1.))as i32;
-    c.bevel(Rect{x:panel+((rail_w-tw)as f32*(e.center.x/edge).clamp(0.,1.))as i32,y:height-bottom,w:tw,h:SCROLL},false);
-    c.bevel(Rect{x:width-SCROLL,y:top+((rail_h-th)as f32*(-e.center.y/edge).clamp(0.,1.))as i32,w:SCROLL,h:th},false);
+    c.bevel(Rect{x:left+((rail_w-tw)as f32*(e.center.x/edge).clamp(0.,1.))as i32,y:height-bottom,w:tw,h:SCROLL},false);
+    c.bevel(Rect{x:right,y:top+((rail_h-th)as f32*(-e.center.y/edge).clamp(0.,1.))as i32,w:SCROLL,h:th},false);
     if status>0{
     c.fill(Rect{x:0,y:height-status,w:width,h:status},GREY);
     c.bevel(Rect{x:1,y:height-status+2,w:width-225,h:status-4},true);
@@ -941,7 +955,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     }
     e.mini=Rect{x:0,y:0,w:0,h:0};
     if e.show_minimap{
-        let r=Rect{x:width-205,y:top+5,w:184,h:204};
+        let r=Rect{x:(right-189).max(left),y:top+5,w:184,h:204};
         c.bevel(r,false);
         c.fill(Rect{x:r.x+2,y:r.y+2,w:r.w-4,h:19},[0,0,128,255]);
         c.text(r.x+6,r.y+3,150,"Minimapa",[255,255,255]);
@@ -1069,6 +1083,13 @@ mod tests{
         assert!(x0<0.5&&x1>0.5&&y0<0.5&&y1>0.5);
         assert!(((x0+x1)/2.-0.5).abs()<0.0001);
         assert!(((y0+y1)/2.-0.5).abs()<0.0001);
+        let docked=full.dock(true);
+        assert_eq!(docked.map_left(),0);assert_eq!(docked.map_right(1024),726);
+        assert!(docked.map_contains(Vec2::new(100.,100.),size));
+        assert!(!docked.map_contains(Vec2::new(800.,100.),size));
+        assert!(docked.resize_edge(Vec2::new(744.,100.),size));
+        let dock_center=center+full.offset()-docked.offset();
+        assert_eq!(full.minimap_bounds(size,center,1.,4096.),docked.minimap_bounds(size,dock_center,1.,4096.));
     }
     #[test]
     fn editor_classic_full_tabs_fit(){
