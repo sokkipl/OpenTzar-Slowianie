@@ -1,7 +1,7 @@
 //! Native modal editor dialogs recreated from measured original dialog layouts.
 //! Only our own controls/procedure are instantiated. No original DLL code runs.
 #[derive(Clone,Debug)]
-enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String),Text(String)}
+enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String),Text(String),MultiText(String)}
 #[derive(Clone,Debug)]
 struct Control{id:u16,x:i16,y:i16,w:i16,h:i16,label:String,kind:Kind}
 #[derive(Debug)]
@@ -159,6 +159,7 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)],spawn:bool,area:bool
     actions.push("Dodaj cel misji".into());
     if quests{actions.push("Zakończ cel misji".into());}
     if players.len()>1{actions.push("Zmień relację dyplomatyczną".into());}
+    actions.push("Przejdź do następnej misji (WCM)".into());
     f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
     f.label([12,77,190,10],"Czas / odstęp (sekundy, 1–86400):");
     f.add(5103,[210,74,77,13],"",Kind::Bounded(60,MAX_DELAY_SECONDS));
@@ -272,6 +273,7 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let ownership=!ownership_ids.is_empty()&&!players.is_empty();
     let quest_index=owner_index+if ownership{players.len()}else{0};
     let diplomacy_index=quest_index+1+usize::from(!quests.is_empty());
+    let transition_index=diplomacy_index+usize::from(players.len()>1);
     let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
     match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty())){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
@@ -301,6 +303,12 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                     Dialog::Accepted(values) if values.len()==1=>match quests.get(values[0]as usize){
                         Some((name,_))=>TriggerAction::RemoveQuest(name.clone()),None=>return Dialog::Unavailable,
                     },
+                    Dialog::Cancelled=>return Dialog::Cancelled,
+                    _=>return Dialog::Unavailable,
+                }
+            }else if v[1]as usize==transition_index{
+                match campaign_text(owner,"Przejście do następnej misji","Wpisz nazwę pliku WMP bez rozszerzenia. Musi odpowiadać nazwie misji w WCM.","",false){
+                    Dialog::Accepted(name) if retzar::world::editor_catalog::triggers::valid_mission_name(&name)=>TriggerAction::LoadMap(name),
                     Dialog::Cancelled=>return Dialog::Cancelled,
                     _=>return Dialog::Unavailable,
                 }
@@ -450,6 +458,159 @@ pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
         _=>Dialog::Unavailable,
     }
 }
+// Native campaign forms use the same validated WCM model as the engine.
+use retzar::world::editor_catalog::campaign::{Draft,MAX_BYTES};
+use std::path::{Path,PathBuf};
+fn campaign_text(owner:isize,title:&str,label:&str,old:&str,multi:bool)->Dialog<String>{
+    let mut f=Form{title:title.into(),w:360,h:if multi{176}else{106},controls:vec![]};
+    f.label([8,8,344,28],label);
+    f.add(6100,[8,40,344,if multi{104}else{14}],"",if multi{Kind::MultiText(old.into())}else{Kind::Text(old.into())});
+    let bottom=f.h-22;
+    f.buttons([242,bottom,50,14],[302,bottom,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v) if !v.is_empty()&&v.len()==1+v[0]as usize=>{
+            String::from_utf16(&v[1..].iter().map(|&u|u as u16).collect::<Vec<_>>()).map_or(Dialog::Unavailable,Dialog::Accepted)
+        }
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog<usize>{
+    if choices.is_empty(){return Dialog::Unavailable;}
+    let mut f=Form{title:title.into(),w:360,h:82,controls:vec![]};
+    f.label([8,8,344,10],label);
+    f.add(6200,[8,22,344,130],"",Kind::Combo(choices,0));
+    f.buttons([242,60,50,14],[302,60,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1=>Dialog::Accepted(v[0]as usize),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum CampaignOp{Import,Open,Save,New,Description,Export,Remove,Start,Up,Down,MissionDescription,Link,Details}
+fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
+    let mut f=Form{title:"Edytor kampanii OpenTzar".into(),w:396,h:254,controls:vec![]};
+    f.label([8,8,380,14],"Misje WCM – zaznaczenie START określa dostępność od początku");
+    let list=if d.missions.is_empty(){vec!["Brak misji".into()]}else{d.missions.iter().enumerate().map(|(i,m)|format!("{:02}. {}{}",i+1,if m.start{"[START] "}else{""},m.name)).collect()};
+    f.add(6300,[8,25,380,140],"",Kind::Combo(list,index.min(d.missions.len().saturating_sub(1))));
+    let mut report=format!("{}\r\n\r\nMisje: {}\r\n",d.description,d.missions.len());
+    for (i,m) in d.missions.iter().enumerate(){report.push_str(&format!("{:02}. {} {}\r\n",i+1,if m.start{"[START]"}else{""},m.name));}
+    f.add(6301,[8,51,380,132],"",Kind::ReadOnly(report));
+    f.label([8,192,60,10],"Operacja:");
+    let mut choices=vec![("Importuj WMP",CampaignOp::Import),("Otwórz WCM",CampaignOp::Open),("Zapisz kopię WCM",CampaignOp::Save),("Nowa kampania",CampaignOp::New),("Opis kampanii",CampaignOp::Description)];
+    if !d.missions.is_empty(){choices.extend([
+        ("Eksportuj zaznaczoną mapę",CampaignOp::Export),("Usuń zaznaczoną misję",CampaignOp::Remove),
+        ("Przełącz misję startową",CampaignOp::Start),("Przesuń pozycję w górę",CampaignOp::Up),("Przesuń pozycję w dół",CampaignOp::Down),
+        ("Tytuł i opis misji",CampaignOp::MissionDescription),("Połącz zwycięstwo z następną mapą",CampaignOp::Link),("Szczegóły i przejścia",CampaignOp::Details),
+    ]);}
+    f.add(6302,[72,189,316,150],"",Kind::Combo(choices.iter().map(|(s,_)|(*s).into()).collect(),0));
+    f.buttons([278,232,50,14],[338,232,50,14]);
+    (f,choices.into_iter().map(|(_,op)|op).collect())
+}
+fn campaign_file(owner:isize,folder:&Path,save:bool,wcm:bool)->retzar::Result<Option<PathBuf>>{
+    let folder=folder.to_path_buf();
+    std::thread::spawn(move||if wcm{super::file_dialog::choose_campaign(save,Some(&folder),owner)}else{super::file_dialog::choose(save,Some(&folder),owner)})
+        .join().map_err(|_|retzar::invalid("Błąd okna wyboru pliku"))?
+}
+fn require_extension(path:&Path,ext:&str)->retzar::Result<()>{
+    if !path.extension().is_some_and(|e|e.eq_ignore_ascii_case(ext)){return Err(format!("Wymagany plik .{ext}").into());}
+    Ok(())
+}
+pub fn campaign_editor(owner:isize,folder:&Path)->retzar::Result<()>{
+    let mut d=Draft::default();let mut index=0usize;let mut dirty=false;
+    let mut folder=folder.to_path_buf();
+    loop{
+        let (form,ops)=campaign_form(&d,index);
+        let (i,op)=match show(owner,form){
+            Dialog::Accepted(v) if v.len()==2=>{let Some(&op)=ops.get(v[1]as usize)else{return Err("Nieznana operacja".into());};(v[0]as usize,op)}
+            Dialog::Cancelled=>{if !dirty||super::file_dialog::confirm(owner,"Zamknąć edytor kampanii bez zapisania zmian?"){return Ok(());}else{continue;}}
+            _=>return Err("Natywne okno edytora kampanii niedostępne".into()),
+        };
+        index=i;
+        let result=(||->retzar::Result<()>{
+            match op{
+                CampaignOp::Import=>{
+                    let Some(path)=campaign_file(owner,&folder,false,false)? else{return Ok(());};
+                    require_extension(&path,"wmp")?;
+                    if std::fs::metadata(&path)?.len()>MAX_BYTES as u64{return Err("Mapa przekracza limit edytora".into());}
+                    let name=path.file_stem().and_then(|s|s.to_str()).ok_or("Nieprawidłowa nazwa pliku")?;
+                    d.import(name,std::fs::read(&path)?)?;dirty=true;index=d.missions.len()-1;
+                    if let Some(p)=path.parent(){folder=p.to_path_buf();}
+                }
+                CampaignOp::Open=>{
+                    if dirty&&!super::file_dialog::confirm(owner,"Odrzucić niezapisane zmiany kampanii?"){return Ok(());}
+                    let Some(path)=campaign_file(owner,&folder,false,true)? else{return Ok(());};
+                    require_extension(&path,"wcm")?;
+                    let next=Draft::open_file(&path)?;d=next;index=0;dirty=false;
+                    if let Some(p)=path.parent(){folder=p.to_path_buf();}
+                }
+                CampaignOp::Save=>{
+                    d.validate()?;
+                    let Some(path)=campaign_file(owner,&folder,true,true)? else{return Ok(());};
+                    require_extension(&path,"wcm")?;d.save_as(&path)?;dirty=false;
+                    if let Some(p)=path.parent(){folder=p.to_path_buf();}
+                    super::file_dialog::info(owner,&format!("Zapisano kampanię: {}",path.display()));
+                }
+                CampaignOp::New=>{
+                    if !dirty||super::file_dialog::confirm(owner,"Odrzucić niezapisane zmiany kampanii?"){d=Draft::default();index=0;dirty=false;}
+                }
+                CampaignOp::Description=>{
+                    if let Dialog::Accepted(text)=campaign_text(owner,"Opis kampanii","Pierwsza linia jest tytułem kampanii. Maksymalnie 500 znaków.",&d.description,true){
+                        d.description=text;dirty=true;
+                    }
+                }
+                CampaignOp::Export=>{
+                    let Some(m)=d.missions.get(index)else{return Err("Brak misji".into());};
+                    let Some(path)=campaign_file(owner,&folder,true,false)? else{return Ok(());};
+                    require_extension(&path,"wmp")?;m.export(&path)?;
+                    super::file_dialog::info(owner,&format!("Wyeksportowano: {}",path.display()));
+                }
+                CampaignOp::Remove=>{
+                    if index<d.missions.len()&&super::file_dialog::confirm(owner,"Usunąć misję z kampanii? Oryginalny plik WMP pozostanie nietknięty."){
+                        d.missions.remove(index);index=index.min(d.missions.len().saturating_sub(1));dirty=true;
+                    }
+                }
+                CampaignOp::Start=>{
+                    let m=d.missions.get_mut(index).ok_or("Brak misji")?;m.start=!m.start;dirty=true;
+                }
+                CampaignOp::Up=>{
+                    if index>0{d.move_mission(index,index-1)?;index-=1;dirty=true;}
+                }
+                CampaignOp::Down=>{
+                    if index+1<d.missions.len(){d.move_mission(index,index+1)?;index+=1;dirty=true;}
+                }
+                CampaignOp::MissionDescription=>{
+                    let m=d.missions.get_mut(index).ok_or("Brak misji")?;
+                    let (title,description,_,_)=m.details()?;
+                    let Dialog::Accepted(title)=campaign_text(owner,"Tytuł misji","Tytuł: 1–63 znaków w kodowaniu Tzara.",&title,false)else{return Ok(());};
+                    let Dialog::Accepted(description)=campaign_text(owner,"Opis misji","Opis misji do 500 znaków.",&description,true)else{return Ok(());};
+                    m.set_description(&title,&description)?;dirty=true;
+                }
+                CampaignOp::Link=>{
+                    let choices=d.victory_choices(index)?;
+                    if choices.is_empty(){return Err("Dodaj w edytorze map wyzwalacz zwycięstwa lokalnego gracza. Potem zaimportuj mapę do kampanii.".into());}
+                    let Dialog::Accepted(choice)=campaign_combo(owner,"Reguła przejścia","Wybierz istniejącą regułę zwycięstwa:",choices.iter().map(|(id,label)|format!("{id}: {label}")).collect())else{return Ok(());};
+                    let targets=d.missions.iter().enumerate().filter(|(i,_)|*i!=index).map(|(i,m)|(i,m.name.clone())).collect::<Vec<_>>();
+                    let Dialog::Accepted(target)=campaign_combo(owner,"Następna misja","Wybierz mapę docelową:",targets.iter().map(|(_,name)|name.clone()).collect())else{return Ok(());};
+                    let rule=&choices.get(choice).ok_or("Brak reguły")?.0;
+                    let target=targets.get(target).ok_or("Brak celu")?.0;
+                    if super::file_dialog::confirm(owner,"Zamienić wybraną akcję zwycięstwa na przejście do następnej misji? Zmiana dotyczy tylko kopii mapy w kampanii."){
+                        d.link_victory(index,rule,target)?;dirty=true;
+                    }
+                }
+                CampaignOp::Details=>{
+                    let m=d.missions.get(index).ok_or("Brak misji")?;
+                    let (title,description,side,links)=m.details()?;
+                    let mut text=format!("{}\n{}\n{} × {}\n{}\n\nPrzejścia:\n{}",m.name,title,side,side,description,links.join("\n"));
+                    text.push_str(&format!("\n\nWalidacja kampanii: {}",d.validate().err().map(|e|e.to_string()).unwrap_or("OK".into())));
+                    super::file_dialog::info(owner,&text);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e)=result{super::file_dialog::error(owner,&e.to_string());}
+    }
+}
+
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
@@ -469,6 +630,7 @@ fn template(form:&Form)->Vec<u32>{
             Kind::Disabled=>(0x58000000,0x80),
             Kind::Button=>(0x50010000|u32::from(c.id==1),0x80),
             Kind::Combo(..)=>(0x50210003,0x85), // dropdown list
+            Kind::MultiText(..)=>(0x50a11044,0x81), // multiline text with vertical scroll
             Kind::Text(..)=>(0x50810080,0x81), // editable single-line text
             Kind::ReadOnly(..)=>(0x50b11044,0x81), // read-only multiline edit with both scrollbars
             Kind::Number(..)|Kind::Bounded(..)=>(0x50812080,0x81), // bordered numeric edit
@@ -515,7 +677,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                             for label in list{let s=wide(label);if SendDlgItemMessageW(hwnd,c.id as i32,0x143,0,s.as_ptr()as isize)<0{EndDialog(hwnd,-2);return 1;}}
                             if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
                         }
-                        Kind::Text(text)=>{
+                        Kind::Text(text)|Kind::MultiText(text)=>{
                             SendDlgItemMessageW(hwnd,c.id as i32,0xc5,500,0);
                             if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}
                         }
@@ -535,7 +697,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
             if ptr.is_null(){EndDialog(hwnd,-2);return 1;}
             let state=&mut *ptr;let mut result=Vec::new();
             for c in &state.form.controls{
-                if matches!(&c.kind,Kind::Text(..)){
+                if matches!(&c.kind,Kind::Text(..)|Kind::MultiText(..)){
                     let mut buf=[0u16;501];
                     let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;
                     result.push(n as u32);result.extend(buf[..n].iter().map(|&v|v as u32));
@@ -688,6 +850,14 @@ mod trigger_dialog_tests{
         assert_eq!(vals,[12,5,6,40,41]);
     }
     #[test]
+    fn editor_campaign_native_form(){
+        let mut d=Draft::default();let (f,ops)=campaign_form(&d,0);
+        assert_eq!(ops.len(),5);assert!(!template(&f).is_empty());
+        d.import("Pierwsza",retzar::world::editor_catalog::newmap::create(64,"grass").unwrap()).unwrap();
+        let (f,ops)=campaign_form(&d,0);
+        assert!(ops.contains(&CampaignOp::Link));assert!(ops.contains(&CampaignOp::Export));assert!(!template(&f).is_empty());
+    }
+    #[test]
     fn editor_trigger_diplomacy_dialog(){
         let players=vec![(2,"Gracz".into()),(4,"Sojusznik".into())];
         assert_eq!(diplomacy_values(&[0,1,2],&players),Some(TriggerAction::Diplomacy{from:2,to:4,relation:DiplomaticRelation::Ally}));
@@ -699,7 +869,7 @@ mod trigger_dialog_tests{
     fn editor_trigger_quest_dialog(){
         let f=trigger_form(None,&[],false,false,0,false,false,false,true);
         let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
-        assert_eq!(actions, &["Wyświetl komunikat","Dodaj cel misji","Zakończ cel misji"]);
+        assert_eq!(actions, &["Wyświetl komunikat","Dodaj cel misji","Zakończ cel misji","Przejdź do następnej misji (WCM)"]);
         assert!(quest_text_selected(&f,&[0,1]));
         assert!(!quest_text_selected(&f,&[0,2]));
         assert!(!template(&f).is_empty());
@@ -728,7 +898,7 @@ mod trigger_dialog_tests{
         let players=vec![(2,"Sojusznik".into()),(5,"Przeciwnik".into())];
         let f=trigger_form(Some(123),&players,true,false,0,true,true,false,false);
         let actions=f.controls.iter().find_map(|c|match &c.kind{Kind::Combo(v,_) if c.id==5101=>Some(v),_=>None}).unwrap();
-        assert_eq!(actions.len(),12);
+        assert_eq!(actions.len(),13);
         assert!(actions[8].contains("G2"));
         assert!(actions[9].contains("G5"));
     }
@@ -750,10 +920,10 @@ mod trigger_dialog_tests{
     fn editor_trigger_dialog_choices(){
         let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())],false,false,0,false,false,false,false);
         let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
-        assert_eq!(lists,[3,7]);assert!(!template(&f).is_empty());
+        assert_eq!(lists,[3,8]);assert!(!template(&f).is_empty());
         let area=trigger_form(Some(123),&[],false,true,0,false,false,false,false);
-        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[4,2]);
-        assert_eq!(trigger_form(None,&[],false,false,0,false,false,false,false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,2]);
+        assert_eq!(area.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[4,3]);
+        assert_eq!(trigger_form(None,&[],false,false,0,false,false,false,false).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[2,3]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
         let group=trigger_form(None,&[],false,false,3,false,false,false,false);
         assert!(group.controls.iter().any(|c|matches!(&c.kind,Kind::Combo(v,_) if v.len()==4&&v[2].starts_with("Dowolna")&&v[3].starts_with("Wszystkie"))));
