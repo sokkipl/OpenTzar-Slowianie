@@ -40,7 +40,7 @@ class Preferences {
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.10";
+ const string LauncherVersion="0.11";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -243,6 +243,11 @@ class StoneLauncher : Form {
   VerifyPublishedRelease(m,release);
   release.draft=true;RequireRejected(()=>VerifyPublishedRelease(m,release));release.draft=false;
   asset.digest="sha256:"+new string('c',64);RequireRejected(()=>VerifyPublishedRelease(m,release));
+  var game=new ReleaseInfo{version="TEST20.4-B3.2",files=new Dictionary<string,string>{{"OpenTzar.exe",new string('a',64)}}};
+  if(HasNativeEditor(null)||HasNativeEditor(game))throw new IOException("Legacy editor must not be selectable.");
+  game.files[EditorCapability]="bad";if(HasNativeEditor(game))throw new IOException("Invalid editor capability.");
+  game.version="WMP-1.1";game.files[EditorCapability]=new string('b',64);if(!HasNativeEditor(game))throw new IOException("Native editor capability missing.");
+  if(!NativeEditorArguments(@"C:\Open Tzar\UserData",@"C:\Program Files\Tzar").EndsWith(" --editor",StringComparison.Ordinal))throw new IOException("Native editor command missing.");
 
  }
  static string ActualVersion(ReleaseInfo m){return m==null?"brak":m.version;}
@@ -294,18 +299,34 @@ class StoneLauncher : Form {
  void SaveGameSettings(){Directory.CreateDirectory(UserData);var p=Path.Combine(UserData,"settings.json");var old=Path.Combine(Game,"settings.json");if(!File.Exists(p)&&File.Exists(old))File.Copy(old,p);Dictionary<string,object> d;try{d=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(p));}catch{d=new Dictionary<string,object>();}if(d==null)d=new Dictionary<string,object>();d.Remove("resolution");d["window"]=new int[]{Res[prefs.resolution,0],Res[prefs.resolution,1]};d["fullscreen"]=prefs.fullscreen;d["language"]=prefs.language;d["sound"]=prefs.volume;d["music"]=prefs.volume;d["opentzar_language_migrated"]=true;d["original_folder"]=prefs.path;AtomicWrite(p,Json.Serialize(d));}
  void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};Process.Start(p);Say("Uruchomiono grę.");}
  const string EditorCapability="Edytor/WMP-KOMPAT.md";
- bool NativeEditorAvailable(){return local!=null&&local.files!=null&&local.files.ContainsKey(EditorCapability);}
+ static bool HasNativeEditor(ReleaseInfo m){return m!=null&&m.files!=null&&m.files.ContainsKey("OpenTzar.exe")&&m.files.ContainsKey(EditorCapability)&&HashOK(m.files["OpenTzar.exe"])&&HashOK(m.files[EditorCapability]);}
+ bool NativeEditorAvailable(){return ExistsGame()&&HasNativeEditor(local);}
+ // Native map editing belongs to OpenTzar; a missing capability must never
+ // silently launch the original TzarEdit or the obsolete conversion panel.
+ static string NativeEditorArguments(string root,string source){return "--root \""+root.TrimEnd('\\')+"\" --source \""+source.TrimEnd('\\')+"\" --editor";}
  void Editor(bool campaign){
-  if(!campaign&&NativeEditorAvailable()){
-   EnsureClosed();
-   if(!Original(prefs.path))throw new IOException("Wskaż folder oryginalnego Tzara w ustawieniach.");
-   VerifyAssets();
-   Directory.CreateDirectory(UserData);
-   var args="--root \""+UserData+"\" --source \""+prefs.path.TrimEnd('\\')+"\" --editor";
-   Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),args){WorkingDirectory=Game,UseShellExecute=false});
-   Say("Uruchomiono edytor map OpenTzara.");return;
+  if(campaign){
+   string exe=Path.Combine(prefs.path,"TzarCampaign.exe");
+   if(!File.Exists(exe)){Dialog("Nie znaleziono oryginalnego edytora kampanii.",false);return;}
+   Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});return;
   }
-  string exe=Path.Combine(prefs.path,campaign?"TzarCampaign.exe":"TzarEdit.exe");if(!File.Exists(exe)){Dialog("Nie znaleziono edytora w folderze gry. Sprawdź ścieżkę w Ustawieniach.",false);return;}try{Process.Start(new ProcessStartInfo(exe){WorkingDirectory=prefs.path,UseShellExecute=true});}catch(Exception e){Dialog("Nie udało się uruchomić edytora: "+e.Message,false);}}
+  local=ReadState(Game);
+  if(!NativeEditorAvailable()){
+   Dialog("Nowy edytor map wymaga aktualnej gry OpenTzar (WMP-1 lub nowszej). Zaktualizuj grę na kanale PUBLICZNYM. Stary edytor nie zostanie uruchomiony.",false);
+   launcherPage=false;remote=null;Page(1);return;
+  }
+  RunNativeEditor();
+ }
+ async void RunNativeEditor(){await Job(()=>{
+  EnsureClosed();
+  if(!Original(prefs.path))throw new IOException("Wskaż folder oryginalnego Tzara w ustawieniach.");
+  if(!HasNativeEditor(ReadState(Game)))throw new IOException("Zaktualizuj grę do wersji z natywnym edytorem map.");
+  VerifyAssets();SaveGameSettings();
+  var p=Process.Start(new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false});
+  if(p==null)throw new IOException("Nie udało się uruchomić edytora OpenTzara.");
+  using(p){if(p.WaitForExit(1500)&&p.ExitCode!=0)throw new IOException("Edytor OpenTzara zakończył pracę z błędem "+p.ExitCode+". Sprawdź logi w folderze UserData.");}
+  Say("Uruchomiono natywny edytor map OpenTzara.");
+ });}
  void SavePrefs(){string previous=LoadPrefs().channel;AtomicWrite(PrefFile,Json.Serialize(prefs));dirty=false;SaveGameSettings();ApplyWindowMode();if(previous!=prefs.channel)remote=null;Say("Zapisano ustawienia.");}
  void ChoosePath(){using(var d=new FolderBrowserDialog()){d.Description="Wskaż folder oryginalnego Tzara";if(Directory.Exists(prefs.path))d.SelectedPath=prefs.path;if(d.ShowDialog(this)==DialogResult.OK){prefs.path=d.SelectedPath;pathBox.Text=prefs.path;dirty=true;Invalidate();}}}
  bool Dialog(string message,bool confirm){using(var f=new Form()){f.Text="OpenTzar";f.StartPosition=FormStartPosition.CenterParent;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.ClientSize=new Size(520,175);f.BackColor=Stone;f.ForeColor=Gold;f.Font=new Font("Georgia",11);f.MaximizeBox=false;f.MinimizeBox=false;var l=new Label{Text=message,AutoSize=false,Bounds=new Rectangle(16,12,488,100),ForeColor=Gold};f.Controls.Add(l);var ok=new Button{Text=confirm?"POTWIERDŹ":"OK",DialogResult=DialogResult.OK,Bounds=new Rectangle(130,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};ok.FlatAppearance.BorderColor=Rim;ok.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);ok.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(ok);f.AcceptButton=ok;if(confirm){var no=new Button{Text="ANULUJ",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(265,123,125,36),FlatStyle=FlatStyle.Flat,BackColor=Stone,ForeColor=Gold};no.FlatAppearance.BorderColor=Rim;no.FlatAppearance.MouseOverBackColor=Color.FromArgb(49,44,35);no.FlatAppearance.MouseDownBackColor=Stone;f.Controls.Add(no);f.CancelButton=no;}return f.ShowDialog(this)==DialogResult.OK;}}
@@ -382,7 +403,7 @@ class StoneLauncher : Form {
    P(g,1019,548,210,61,ExistsGame()&&Original(prefs.path)?"Gra gotowa do\nuruchomienia":"Wymaga instalacji\nlub ścieżki",20,true);
    if(ExistsGame())B(542,635,567,64,RunPlay,"Uruchom grę");
    else{P(g,582,645,490,40,"ZAINSTALUJ GRĘ",30,true);B(542,635,567,64,()=>RunInstall(false),"Zainstaluj grę");}
-   if(NativeEditorAvailable()||File.Exists(Path.Combine(prefs.path,"TzarEdit.exe")))B(432,712,380,56,()=>Editor(false),"Edytor map");else P(g,428,707,385,64,"",18);if(File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");else P(g,832,707,390,64,"",18);
+   CleanButton(g,R(432,712,380,56),NativeEditorAvailable()?"EDYTOR MAP":"EDYTOR MAP – AKTUALIZUJ",20,!NativeEditorAvailable());B(432,712,380,56,()=>Editor(false),"Edytor map OpenTzara");if(File.Exists(Path.Combine(prefs.path,"TzarCampaign.exe")))B(836,712,381,56,()=>Editor(true),"Edytor kampanii");else P(g,832,707,390,64,"",18);
    B(432,793,380,47,RunVerify,"Sprawdź zasoby");B(836,793,381,47,()=>{Directory.CreateDirectory(Game);Process.Start("explorer.exe",Game);},"Otwórz folder gry");
   }else if(tab==1){
    CleanButton(g,R(600,440,448,65),launcherPage?"AKTUALIZUJ LAUNCHER  ▼":"AKTUALIZUJ GRĘ  ▼",25,launcherPage?NewLauncher():NewGame());
@@ -437,7 +458,7 @@ class StoneLauncher : Form {
  protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);var p=Logical(e.Location);if(dragVolume&&tab==2){var r=L(800,572,370,27);prefs.volume=Math.Max(0,Math.Min(100,(int)((p.X-r.X)*100/r.Width)));dirty=true;Invalidate();}Cursor=!busy&&hits.Any(h=>h.r.Contains(p))?Cursors.Hand:Cursors.Default;}
  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(busy||e.Button!=MouseButtons.Left)return;var p=Logical(e.Location);if(tab==2&&L(795,568,380,36).Contains(p)){dragVolume=true;Capture=true;OnMouseMove(e);return;}var h=hits.FirstOrDefault(x=>x.r.Contains(p));if(h!=null){try{h.action();}catch(Exception ex){Dialog(ex.Message,false);}}}
  protected override void OnMouseUp(MouseEventArgs e){dragVolume=false;Capture=false;base.OnMouseUp(e);}
- protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){hits[focus].action();return true;}if(key==Keys.Escape&&updateMenuOpen){updateMenuOpen=false;Invalidate();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
+ protected override bool ProcessCmdKey(ref Message msg,Keys key){if(key==Keys.Tab&&!pathBox.Focused){focus=(focus+1)%Math.Max(1,hits.Count);Invalidate();return true;}if(key==Keys.Enter&&focus>=0&&focus<hits.Count&&!busy&&!pathBox.Focused){try{hits[focus].action();}catch(Exception ex){Dialog(ex.Message,false);}return true;}if(key==Keys.Escape&&updateMenuOpen){updateMenuOpen=false;Invalidate();return true;}if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}return base.ProcessCmdKey(ref msg,key);}
  protected override void Dispose(bool disposing){if(disposing){foreach(var b in skins)if(b!=null)b.Dispose();neutralStone.Dispose();footerArt.Dispose();tip.Dispose();}base.Dispose(disposing);}
  static bool InstallFirstRun(){
   var p=LoadPrefs();
