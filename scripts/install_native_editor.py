@@ -173,6 +173,35 @@ mod editor_campaign_catalog_tests {
                     let side = self.g.side as i32 - 1;
                     // Resolve the explicit WMP nation ID; never substitute Europe for a missing mod."""
     scripting = insert_once(scripting, old_spawn, new_spawn, "mod_objects::scripted_spawn_civilization(")
+    if "// OpenTzar diplomacy runtime regression" not in scripting:
+        scripting += r'''
+// OpenTzar diplomacy runtime regression
+#[cfg(test)]
+mod editor_diplomacy_runtime_tests {
+    use super::*;
+    use crate::world::editor_catalog::triggers::DiplomaticRelation;
+    #[test]
+    fn editor_trigger_diplomacy_runtime_negotiation() {
+        let mut m = MissionWorld { diplomacy: vec![0x10;64], ..Default::default() };
+        fn offer(m:&mut MissionWorld,a:u8,b:u8,stance:DiplomaticRelation){
+            let new=stance.flags()|relation(m,a,b)&0x70;
+            merge_relation(m,a,b,new);
+        }
+        offer(&mut m,1,2,DiplomaticRelation::Ally);
+        assert_eq!(m.diplomacy[1]&0x70,0x10);
+        offer(&mut m,2,1,DiplomaticRelation::Ally);
+        assert_eq!(m.diplomacy[1]&0x70,0x40);
+        assert_eq!(m.diplomacy[8]&0x70,0x40);
+        offer(&mut m,1,2,DiplomaticRelation::Neutral);
+        offer(&mut m,2,1,DiplomaticRelation::Neutral);
+        assert_eq!(m.diplomacy[1]&0x70,0x20);
+        assert_eq!(m.diplomacy[8]&0x70,0x20);
+        offer(&mut m,1,2,DiplomaticRelation::Enemy);
+        assert_eq!(m.diplomacy[1]&0x70,0x10);
+        assert_eq!(m.diplomacy[8]&0x70,0x10);
+    }
+}
+'''
     scripting_path.write_text(scripting, encoding="utf-8")
     import shutil
     fixture = Path(__file__).resolve().parents[1] / "editor/test-mods"
