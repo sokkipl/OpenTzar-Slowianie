@@ -571,18 +571,21 @@ class StoneLauncher : Form {
   }
   if(ModCatalog.Length!=0)throw new IOException("Public 0.12 must ship an empty mod catalogue");
   using(var form=new StoneLauncher(true)){
-   for(int page=0;page<Tabs.Length;page++){
-    form.tab=page;form.ClientSize=new Size(960,720);
-    using(var bmp=new Bitmap(960,720))using(var g=Graphics.FromImage(bmp)){
-     form.OnPaint(new PaintEventArgs(g,new Rectangle(0,0,960,720)));
-     if(form.hits.Count<(page>=3?6:9))throw new IOException("Missing launch actions on page "+page);
-     if(page==4&&form.hits.Count!=6)throw new IOException("Empty mods page has unwanted controls");
-     if(page==0&&!form.hits.Any(h=>h.name.StartsWith("EDYTOR MAP")))throw new IOException("Missing map editor button");
-     foreach(var h in form.hits){
-      if(h.r.Left<280||h.r.Right>1368||h.r.Top<0||h.r.Bottom>CanvasHeight)throw new IOException("Action outside viewport: "+h.name);
-      if(form.hits.Any(o=>o!=h&&o.r.IntersectsWith(h.r)))throw new IOException("Overlapping click actions: "+h.name);
+   foreach(var width in new[]{720,960}){
+    for(int page=0;page<Tabs.Length;page++){
+     int height=width*3/4;
+     form.tab=page;form.ClientSize=new Size(width,height);
+     using(var bmp=new Bitmap(width,height))using(var g=Graphics.FromImage(bmp)){
+      form.OnPaint(new PaintEventArgs(g,new Rectangle(0,0,width,height)));
+      if(form.hits.Count<(page>=3?6:9))throw new IOException("Missing launch actions on page "+page);
+      if(page==4&&form.hits.Count!=6)throw new IOException("Empty mods page has unwanted controls");
+      if(page==0&&!form.hits.Any(h=>h.name.StartsWith("EDYTOR MAP")))throw new IOException("Missing map editor button");
+      foreach(var h in form.hits){
+       if(h.r.Left<280||h.r.Right>1368||h.r.Top<0||h.r.Bottom>CanvasHeight)throw new IOException("Action outside viewport: "+h.name);
+       if(form.hits.Any(o=>o!=h&&o.r.IntersectsWith(h.r)))throw new IOException("Overlapping click actions: "+h.name);
+      }
+      if(width==960)bmp.Save(Path.Combine(folder,"launcher-page-"+page+".png"),System.Drawing.Imaging.ImageFormat.Png);
      }
-     bmp.Save(Path.Combine(folder,"launcher-page-"+page+".png"),System.Drawing.Imaging.ImageFormat.Png);
     }
    }
   }
