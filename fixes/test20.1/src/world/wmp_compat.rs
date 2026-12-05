@@ -107,6 +107,45 @@ mod tests {
         assert!(Requirements::read(&saved, &registry).is_err());
     }
 
+    // Exercise the real collector with a parsed native WMP action, not just
+    // require_nation in isolation. No initial kingdom or object uses slot 17.
+    #[test]
+    fn editor_trigger_spawn_only_mod_dependency() {
+        use crate::world::editor_catalog::{newmap, workspace::Workspace, triggers::{self,Trigger,TriggerWhen,TriggerAction}};
+        use crate::script::{self,Script,Action};
+        let raw=newmap::create(64,"grass").unwrap();
+        let workspace=Workspace::open(raw.clone()).unwrap();
+        let mut mission=workspace.state.mission.clone();
+        let mut registry=Registry::default();
+        registry.epochs.insert("survey".into(),2);
+        registry.nations.insert(17,super::super::mod_objects::Nation{
+            key:"survey:nation".into(),mod_id:"survey".into(),label:"Survey".into(),
+            ruleset:1,classes:[crate::world::class::PEON].into_iter().collect(),
+        });
+        assert!(!mission.kingdoms.iter().any(|k|k.civilization==17));
+        assert!(!mission.objects.iter().any(|o|o.civilization==17));
+        let header=Container::from_bytes(raw.clone()).unwrap().get("MAPS/opentzar.header").unwrap();
+        let trigger=Trigger{when:TriggerWhen::After(5),action:TriggerAction::Spawn{
+            class:crate::world::class::PEON as u16,count:5,owner:1,nation:17,rect:[10,10,20,20],
+        }};
+        let members=triggers::append(&header,&[],&[],&[],&trigger).unwrap();
+        mission.script=Script::parse(script::counts(&members.header),&members.events,&members.actions,&members.rules).unwrap();
+        assert!(matches!(&mission.script.actions[1].value,Action::Spawn{civilization:17,..}));
+        let container=Container::from_bytes(raw.clone()).unwrap();
+        let manifest=Requirements::read(&container,&registry).unwrap().with_objects(&mission,&registry).unwrap();
+        let decoded:Requirements=serde_json::from_slice(&manifest).unwrap();
+        assert_eq!(decoded.nations.get(&17).map(String::as_str),Some("survey:nation"));
+        assert_eq!(decoded.required_mods.get("survey"),Some(&2));
+        let saved=Container::from_bytes(set_root_member(&raw,MEMBER,manifest).unwrap()).unwrap();
+        assert!(Requirements::read(&saved,&registry).is_ok());
+        assert!(Requirements::read(&saved,&Registry::default()).err().unwrap().to_string().contains("survey"));
+        registry.epochs.insert("survey".into(),3);
+        assert!(Requirements::read(&saved,&registry).err().unwrap().to_string().contains("Niezgodny mod"));
+        registry.epochs.insert("survey".into(),2);
+        registry.nations.get_mut(&17).unwrap().key="survey:other".into();
+        assert!(Requirements::read(&saved,&registry).err().unwrap().to_string().contains("17"));
+    }
+
     #[test]
     fn editor_wmp_compat_manifest() {
         let source = fixture(&[(b"map.events", b"event"), (b"unknown", &[0,255,37])]);
