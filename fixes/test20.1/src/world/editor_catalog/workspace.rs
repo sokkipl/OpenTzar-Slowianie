@@ -364,6 +364,9 @@ impl Workspace{
     /// Group edits are atomic, with a single undo snapshot. A move is
     /// validated against the final arrangement, not the old positions.
     pub fn propose_group(&self,ids:&[u16],delta:Option<[i32;2]>,lib:&ObjectLibrary)->crate::Result<State>{
+        self.propose_group_checked(ids,delta,|grid,mission,i,cell|crate::gameplay::editor_can_move(grid,mission,lib,i,cell))
+    }
+    fn propose_group_checked(&self,ids:&[u16],delta:Option<[i32;2]>,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<State>{
         if ids.is_empty()||ids.len()>512{return Err("Wybierz od 1 do 512 obiektów".into());}
         let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
@@ -392,7 +395,7 @@ impl Workspace{
             }
             for &i in &indices{
                 let o=&expected.objects[i];
-                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,[o.x,o.y]){
+                if !can_move(&s.grid,&expected,i,[o.x,o.y]){
                     return Err("Grupa nie mieści się na docelowym terenie".into());
                 }
             }
@@ -614,5 +617,42 @@ mod object_stat_tests{
         assert_eq!(doc.state.bytes,initial.bytes);
         let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
         assert_eq!(doc.object_stats(1).unwrap(),stats);
+    }
+}
+
+#[cfg(test)]
+mod group_transaction_tests{
+    use super::*;
+    fn fixture()->Workspace{
+        let base=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let a=hpfs::read(&base.state.bytes).unwrap();
+        let on=key(&base.state.grid,"objects");let hn=key(&base.state.grid,"header");
+        let records:Vec<_>=(1..=3u16).map(|id|{
+            let mut p=vec![0u8;56];put_word(&mut p,0,56);put_word(&mut p,2,class::PEON as u16);
+            put_cell(&mut p,[10+id,12]);p[12]=1;p[13]=1;put_word(&mut p,14,id);put_word(&mut p,18,100);put_word(&mut p,20,100);
+            records::Record{marker:0,code:2<<16,payload:p}
+        }).collect();
+        let (o,h)=records::encode(&records,data(&a,&hn).unwrap()).unwrap();
+        let next=base.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap();
+        Workspace::open(next.bytes).unwrap()
+    }
+    #[test]
+    fn editor_group_transaction_final_positions_and_undo(){
+        let mut doc=fixture();let original=doc.state.bytes.clone();
+        let check=|_:&MapGrid,m:&MissionWorld,i:usize,cell:[u16;2]|m.objects.iter().enumerate().all(|(j,o)|j==i||[o.x,o.y]!=cell);
+        assert!(doc.propose_group_checked(&[1,2],Some([1,0]),check).is_err());
+        assert_eq!(doc.state.bytes,original);
+        let next=doc.propose_group_checked(&[1,2,3],Some([1,0]),check).unwrap();
+        assert_eq!(next.mission.objects.iter().map(|o|o.x).collect::<Vec<_>>(),vec![12,13,14]);
+        assert!(doc.propose_group_checked(&[1,1],Some([1,0]),check).is_err());
+        assert!(doc.propose_group_checked(&[1,2],Some([-100,0]),check).is_err());
+        doc.commit(next);let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
+        assert_eq!(doc.state.bytes,original);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
+        let next=doc.propose_group_checked(&[1,3],None,check).unwrap();
+        assert_eq!(next.mission.objects.len(),1);assert_eq!(next.mission.objects[0].id,2);
+        doc.commit(next);
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
+        assert_eq!(doc.state.mission.objects.len(),3);
     }
 }
