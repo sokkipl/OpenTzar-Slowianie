@@ -448,6 +448,14 @@ impl Workspace{
                 return Err("Wybierz aktywne królestwo".into());
             }
         }
+        if let TriggerAction::Move{ids,rect}=&trigger.action{
+            for &id in ids{
+                let i=object_pos(s,id)?;
+                let o=&s.mission.objects[i];
+                if !o.selectable()||o.health==0||!class::is_unit(o.class){return Err("Rozkaz wymaga istniejących jednostek".into());}
+            }
+            if rect.iter().any(|&v|v as usize>=s.grid.side as usize){return Err("Cel rozkazu poza mapą".into());}
+        }
         self.validate_spawn(&trigger.action)?;
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
