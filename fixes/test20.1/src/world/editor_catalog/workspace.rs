@@ -460,7 +460,17 @@ impl Workspace{
                 }
             }
         }
-        if let TriggerAction::Move{ids,rect}=&trigger.action{
+        if let TriggerAction::Attack{ids,target}=&trigger.action{
+            let target_object=&s.mission.objects[object_pos(s,*target)?];
+            if !target_object.selectable()||target_object.health==0||!(class::is_unit(target_object.class)||target_object.building())||ids.contains(target){
+                return Err("Wskaż istniejący cel ataku poza oddziałem".into());
+            }
+            for &id in ids{
+                let o=&s.mission.objects[object_pos(s,id)?];
+                if !o.selectable()||o.health==0||!class::is_unit(o.class){return Err("Rozkaz wymaga istniejących jednostek".into());}
+            }
+        }
+        if let TriggerAction::Move{ids,rect}|TriggerAction::Patrol{ids,rect}=&trigger.action{
             for &id in ids{
                 let i=object_pos(s,id)?;
                 let o=&s.mission.objects[i];
