@@ -162,7 +162,7 @@ fn trigger_message_error(values:&[u32])->Option<String>{
         Err(_)=>Some("Nieprawidłowa treść komunikatu".into()),
     }
 }
-fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,existing:Option<&TriggerAction>)->Form{
+fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,existing:Option<&TriggerAction>,picked:Option<[u16;4]>)->Form{
     let mut f=Form{title:"Utwórz jednostki / posiłki".into(),w:320,h:198,controls:vec![]};
     let max=u32::from(side.saturating_sub(1));let centre=max/2;
     let (unit,player,count,rect)=match existing{
@@ -172,6 +172,7 @@ fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,existing:
         }
         _=>(0,0,5,[centre.saturating_sub(2),centre.saturating_sub(2),(centre+2).min(max),(centre+2).min(max)]),
     };
+    let rect=picked.filter(|r|r.iter().all(|&v|v<side)&&r[0]<=r[2]&&r[1]<=r[3]).map(|r|r.map(u32::from)).unwrap_or(rect);
     f.label([8,8,304,10],"Jednostka i nacja (z aktywnego katalogu gry):");
     f.add(5500,[8,21,304,130],"",Kind::Combo(units.iter().map(|(_,_,label)|label.clone()).collect(),unit));
     f.label([8,43,120,10],"Królestwo:");
@@ -193,7 +194,7 @@ fn spawn_values(v:&[u32],players:&[(u8,String)],units:&[(u8,u16,String)],side:u1
     let owner=players.get(v[1]as usize)?.0;
     Some(TriggerAction::Spawn{class,count:v[2]as u16,owner,nation,rect:[v[3]as u16,v[4]as u16,v[5]as u16,v[6]as u16]})
 }
-pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Dialog<Trigger>{
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>)->Dialog<Trigger>{
     match show(owner,trigger_form(selected,players,!units.is_empty()&&side>0)){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
@@ -207,7 +208,7 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
                 TriggerAction::Message(message)
             }else if v[1]as usize==1+players.len()*2&&!players.is_empty()&&!units.is_empty()&&side>0{
-                match show(owner,spawn_form(players,units,side,None)){
+                match show(owner,spawn_form(players,units,side,None,picked)){
                     Dialog::Accepted(values)=>match spawn_values(&values,players,units,side){Some(action)=>action,None=>return Dialog::Unavailable},
                     Dialog::Cancelled=>return Dialog::Cancelled,
                     Dialog::Unavailable=>return Dialog::Unavailable,
@@ -275,7 +276,7 @@ pub fn edit_trigger_timer(owner:isize,choices:&[(String,u32)])->Dialog<(String,u
         _=>Dialog::Unavailable,
     }
 }
-pub fn edit_trigger_spawn(owner:isize,choices:&[(String,TriggerAction)],players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Dialog<(String,TriggerAction)>{
+pub fn edit_trigger_spawn(owner:isize,choices:&[(String,TriggerAction)],players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>)->Dialog<(String,TriggerAction)>{
     let available=choices.iter().filter(|(_,action)|match action{
         TriggerAction::Spawn{class,owner,nation,rect,..}=>units.iter().any(|(n,c,_)|n==nation&&c==class)&&players.iter().any(|(id,_)|id==owner)&&rect.iter().all(|&v|v<side),
         _=>false,
@@ -297,7 +298,7 @@ pub fn edit_trigger_spawn(owner:isize,choices:&[(String,TriggerAction)],players:
         _=>return Dialog::Unavailable,
     };
     let Some((name,action))=available.get(index).copied()else{return Dialog::Unavailable;};
-    match show(owner,spawn_form(players,units,side,Some(action))){
+    match show(owner,spawn_form(players,units,side,Some(action),picked)){
         Dialog::Accepted(values)=>spawn_values(&values,players,units,side).map_or(Dialog::Unavailable,|a|Dialog::Accepted((name.clone(),a))),
         Dialog::Cancelled=>Dialog::Cancelled,
         Dialog::Unavailable=>Dialog::Unavailable,
@@ -529,11 +530,14 @@ mod trigger_dialog_tests{
         for v in [[0,0,0,0,1,62,63],[0,0,5,0,1,64,63],[0,0,5,62,1,0,63],[1,0,5,0,1,62,63]]{
             assert!(spawn_values(&v,&players,&units,64).is_none());
         }
-        assert!(!template(&spawn_form(&players,&units,64,None)).is_empty());
+        assert!(!template(&spawn_form(&players,&units,64,None,None)).is_empty());
         let old=TriggerAction::Spawn{class:3,count:12,owner:2,nation:4,rect:[1,2,20,30]};
-        let f=spawn_form(&players,&units,64,Some(&old));
+        let f=spawn_form(&players,&units,64,Some(&old),None);
         let vals=f.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
         assert_eq!(vals,[12,1,2,20,30]);
+        let picked=spawn_form(&players,&units,64,Some(&old),Some([5,6,40,41]));
+        let vals=picked.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
+        assert_eq!(vals,[12,5,6,40,41]);
     }
     #[test]
     fn editor_trigger_dialog_choices(){
