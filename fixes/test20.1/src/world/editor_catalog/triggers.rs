@@ -1,13 +1,13 @@
 //! Native WMP trigger records, restricted to fully understood runtime operations.
 //! No changes to the interpreter. Existing scripts are preserved as raw bytes.
-use crate::script::{self,Action,Event,Named,Rule,Script,Selector};
+use crate::script::{self,Action,Event,Named,Rule,Script,Selector,Area};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum TriggerWhen{Start,Destroyed(u16),After(u32)}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8)}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]}}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -44,6 +44,12 @@ pub fn validate_message(message:&str)->Res<&str>{
     if message.is_empty()||message.chars().count()>500{return Err("Komunikat musi zawierać 1–500 znaków".into());}
     text(message)?;
     Ok(message)
+}
+fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u8>,Action)>{
+    if !(1..=1000).contains(&count)||!(1..=8).contains(&owner)||nation==0||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{return Err("Nieprawidłowe parametry posiłków".into());}
+    let mut body=class.to_le_bytes().to_vec();body.extend(text(&count.to_string())?);body.push(owner);
+    body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);body.push(nation);
+    Ok((body,Action::Spawn{class,count:count.to_string(),owner,area:Area{rect:rect.map(|v|v as i16),..Default::default()},civilization:nation}))
 }
 pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigger)->Res<Members>{
     if header.len()<20{return Err("Niepełny nagłówek mapy".into());}
@@ -83,6 +89,9 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
             (15,body,Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()})
+        }
+        TriggerAction::Spawn{class,count,owner,nation,rect}=>{
+            let (body,action)=spawn_record(*class,*count,*owner,*nation,*rect)?;(16,body,action)
         }
         TriggerAction::Win(player)|TriggerAction::Lose(player)=>{
             if !(1..=8).contains(player){return Err("Nieprawidłowe królestwo".into());}
@@ -214,6 +223,12 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 let mut body=mask.to_le_bytes().to_vec();body.push(0);
                 (record(&an,if win{9}else{8},&body)?,format!("{} – G{}",if win{"Zwycięstwo"}else{"Porażka"},mask.trailing_zeros()+1))
             }
+            Action::Spawn{class,count,owner,area,civilization} if !area.around&&area.object==0&&area.radius.is_empty()=>{
+                let n=count.parse::<u16>().map_err(|_|reject())?;
+                if count!=&n.to_string()||area.rect.iter().any(|&v|v<0){return Err(reject().into());}
+                let (body,_)=spawn_record(*class,n,*owner,*civilization,area.rect.map(|v|v as u16))?;
+                (record(&an,16,&body)?,format!("Posiłki: {n} × klasa {class}, G{owner}, nacja {civilization}"))
+            }
             _=>return Err(reject().into()),
         };
         if raw.as_slice()!=&actions[raw_range(actions,&an).ok_or_else(reject)?]{return Err(reject().into());}
@@ -281,6 +296,21 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_spawn_roundtrip(){
+        let h=vec![0;1570];
+        let class=crate::world::class::PEON as u16;
+        let action=TriggerAction::Spawn{class,count:12,owner:1,nation:4,rect:[10,11,20,21]};
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(5),action:action.clone()}).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.actions[1].value,Action::Spawn{class,count:"12".into(),owner:1,area:Area{rect:[10,11,20,21],..Default::default()},civilization:4});
+        assert_eq!(editable_timers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        let b=remove_trigger(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1").unwrap();
+        assert!(b.actions.is_empty()&&b.rules.is_empty());
+        for (count,rect) in [(0,[1,1,2,2]),(1001,[1,1,2,2]),(1,[2,1,1,2]),(1,[1,1,65535,2])]{
+            assert!(spawn_record(class,count,1,4,rect).is_err());
+        }
+    }
     #[test]
     fn editor_trigger_message_validation(){
         assert_eq!(validate_message("  Witaj!  ").unwrap(),"Witaj!");
