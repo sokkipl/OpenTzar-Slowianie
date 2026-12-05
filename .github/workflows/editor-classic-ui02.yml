@@ -54,8 +54,8 @@ jobs:
           try {
             & $rc /nologo /fo fixture.res fixture.rc
             if ($LASTEXITCODE) { throw 'Fixture resource compilation failed' }
-            & $csc /nologo /target:exe /platform:x64 /win32res:fixture.res /out:TzarEdit.exe fixture.cs
-            if ($LASTEXITCODE -or !(Test-Path TzarEdit.exe)) { throw 'Fixture executable compilation failed' }
+            & $csc /nologo /target:library /platform:x86 /win32res:fixture.res /out:Tzar.dll fixture.cs
+            if ($LASTEXITCODE -or !(Test-Path Tzar.dll)) { throw 'Fixture executable compilation failed' }
           } finally { Pop-Location }
           "OT_EDITOR_ART_FIXTURE=$((Resolve-Path editor-art-fixture).Path)" >> $env:GITHUB_ENV
       - name: Run editor, worker, font and camera regression tests
