@@ -162,20 +162,27 @@ fn trigger_message_error(values:&[u32])->Option<String>{
         Err(_)=>Some("Nieprawidłowa treść komunikatu".into()),
     }
 }
-fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Form{
+fn spawn_form(players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,existing:Option<&TriggerAction>)->Form{
     let mut f=Form{title:"Utwórz jednostki / posiłki".into(),w:320,h:198,controls:vec![]};
     let max=u32::from(side.saturating_sub(1));let centre=max/2;
+    let (unit,player,count,rect)=match existing{
+        Some(TriggerAction::Spawn{class,count,owner,nation,rect})=>{
+            f.title="Edytuj posiłki".into();
+            (units.iter().position(|(n,c,_)|n==nation&&c==class).unwrap_or(0),players.iter().position(|(id,_)|id==owner).unwrap_or(0),u32::from(*count),rect.map(u32::from))
+        }
+        _=>(0,0,5,[centre.saturating_sub(2),centre.saturating_sub(2),(centre+2).min(max),(centre+2).min(max)]),
+    };
     f.label([8,8,304,10],"Jednostka i nacja (z aktywnego katalogu gry):");
-    f.add(5500,[8,21,304,130],"",Kind::Combo(units.iter().map(|(_,_,label)|label.clone()).collect(),0));
+    f.add(5500,[8,21,304,130],"",Kind::Combo(units.iter().map(|(_,_,label)|label.clone()).collect(),unit));
     f.label([8,43,120,10],"Królestwo:");
-    f.add(5501,[130,40,182,100],"",Kind::Combo(players.iter().map(|(id,name)|format!("G{id} {name}")).collect(),0));
+    f.add(5501,[130,40,182,100],"",Kind::Combo(players.iter().map(|(id,name)|format!("G{id} {name}")).collect(),player));
     f.label([8,65,120,10],"Liczba jednostek (1–1000):");
-    f.add(5502,[130,62,70,13],"",Kind::Bounded(5,1000));
+    f.add(5502,[130,62,70,13],"",Kind::Bounded(count,1000));
     f.label([8,85,304,10],&format!("Obszar pojawienia się: współrzędne 0–{max} (włącznie)"));
     for (i,label) in ["X1","Y1","X2","Y2"].into_iter().enumerate(){
         let x=8+i as i16*76;
         f.label([x,103,23,10],label);
-        f.add(5503+i as u16,[x,116,68,13],"",Kind::Bounded(if i<2{centre.saturating_sub(2)}else{(centre+2).min(max)},max));
+        f.add(5503+i as u16,[x,116,68,13],"",Kind::Bounded(rect[i],max));
     }
     f.label([8,137,304,28],"Silnik losuje pola w tym prostokącie. Zostaw wolny teren; zajęte pola mogą ograniczyć liczbę utworzonych jednostek.");
     f.buttons([202,176,50,14],[262,176,50,14]);f
@@ -200,7 +207,7 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
                 TriggerAction::Message(message)
             }else if v[1]as usize==1+players.len()*2&&!players.is_empty()&&!units.is_empty()&&side>0{
-                match show(owner,spawn_form(players,units,side)){
+                match show(owner,spawn_form(players,units,side,None)){
                     Dialog::Accepted(values)=>match spawn_values(&values,players,units,side){Some(action)=>action,None=>return Dialog::Unavailable},
                     Dialog::Cancelled=>return Dialog::Cancelled,
                     Dialog::Unavailable=>return Dialog::Unavailable,
@@ -266,6 +273,34 @@ pub fn edit_trigger_timer(owner:isize,choices:&[(String,u32)])->Dialog<(String,u
         Dialog::Accepted(v) if v.len()==1&&(1..=MAX_DELAY_SECONDS).contains(&v[0])=>Dialog::Accepted((name.clone(),v[0])),
         Dialog::Cancelled=>Dialog::Cancelled,
         _=>Dialog::Unavailable,
+    }
+}
+pub fn edit_trigger_spawn(owner:isize,choices:&[(String,TriggerAction)],players:&[(u8,String)],units:&[(u8,u16,String)],side:u16)->Dialog<(String,TriggerAction)>{
+    let available=choices.iter().filter(|(_,action)|match action{
+        TriggerAction::Spawn{class,owner,nation,rect,..}=>units.iter().any(|(n,c,_)|n==nation&&c==class)&&players.iter().any(|(id,_)|id==owner)&&rect.iter().all(|&v|v<side),
+        _=>false,
+    }).collect::<Vec<_>>();
+    if available.is_empty(){return Dialog::Unavailable;}
+    let mut f=Form{title:"Wybierz posiłki".into(),w:320,h:82,controls:vec![]};
+    f.label([8,8,304,10],"Wybierz wyzwalacz do edycji:");
+    let labels=available.iter().map(|(name,action)|{
+        if let TriggerAction::Spawn{class,count,owner,nation,..}=action{
+            let label=units.iter().find(|(n,c,_)|n==nation&&c==class).map(|(_,_,s)|s.as_str()).unwrap_or("?");
+            format!("{name}: {count} × {label}, G{owner}")
+        }else{name.clone()}
+    }).collect();
+    f.add(5600,[8,22,304,130],"",Kind::Combo(labels,0));
+    f.buttons([202,60,50,14],[262,60,50,14]);
+    let index=match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1=>v[0]as usize,
+        Dialog::Cancelled=>return Dialog::Cancelled,
+        _=>return Dialog::Unavailable,
+    };
+    let Some((name,action))=available.get(index).copied()else{return Dialog::Unavailable;};
+    match show(owner,spawn_form(players,units,side,Some(action))){
+        Dialog::Accepted(values)=>spawn_values(&values,players,units,side).map_or(Dialog::Unavailable,|a|Dialog::Accepted((name.clone(),a))),
+        Dialog::Cancelled=>Dialog::Cancelled,
+        Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
 pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
@@ -494,7 +529,11 @@ mod trigger_dialog_tests{
         for v in [[0,0,0,0,1,62,63],[0,0,5,0,1,64,63],[0,0,5,62,1,0,63],[1,0,5,0,1,62,63]]{
             assert!(spawn_values(&v,&players,&units,64).is_none());
         }
-        assert!(!template(&spawn_form(&players,&units,64)).is_empty());
+        assert!(!template(&spawn_form(&players,&units,64,None)).is_empty());
+        let old=TriggerAction::Spawn{class:3,count:12,owner:2,nation:4,rect:[1,2,20,30]};
+        let f=spawn_form(&players,&units,64,Some(&old));
+        let vals=f.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
+        assert_eq!(vals,[12,1,2,20,30]);
     }
     #[test]
     fn editor_trigger_dialog_choices(){
