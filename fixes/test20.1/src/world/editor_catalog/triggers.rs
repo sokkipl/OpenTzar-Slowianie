@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 pub enum TriggerWhen{Start,Destroyed(u16),After(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]}}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8}}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -49,16 +49,30 @@ pub const MAX_AREA_UNITS:usize=512;
 fn object_area_event(id:u16,rect:[u16;4])->Res<(Vec<u8>,Event)>{
     group_area_event(&[id],true,rect)
 }
-fn group_area_event(ids:&[u16],all:bool,rect:[u16;4])->Res<(Vec<u8>,Event)>{
-    if ids.is_empty()||ids.len()>MAX_AREA_UNITS||ids.contains(&0)||ids.iter().copied().collect::<BTreeSet<_>>().len()!=ids.len()
-        ||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{
-        return Err("Nieprawidłowa grupa lub obszar zdarzenia".into());
+fn explicit_selector(ids:&[u16],all:bool)->Res<(Vec<u8>,Selector)>{
+    if ids.is_empty()||ids.len()>MAX_AREA_UNITS||ids.contains(&0)||ids.iter().copied().collect::<BTreeSet<_>>().len()!=ids.len(){
+        return Err("Nieprawidłowa lista obiektów".into());
     }
     let mut body=vec![0,0,0,0,0,0,u8::from(all),0];
     body.extend((ids.len() as u16).to_le_bytes());
     for id in ids{body.extend(id.to_le_bytes());}body.push(0);
+    Ok((body,Selector{all,ids:ids.to_vec(),..Default::default()}))
+}
+fn group_area_event(ids:&[u16],all:bool,rect:[u16;4])->Res<(Vec<u8>,Event)>{
+    if rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{
+        return Err("Nieprawidłowy obszar zdarzenia".into());
+    }
+    let (mut body,selector)=explicit_selector(ids,all)?;
     body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);
-    Ok((body,Event::InArea(Selector{all,ids:ids.to_vec(),..Default::default()},Area{rect:rect.map(|v|v as i16),..Default::default()})))
+    Ok((body,Event::InArea(selector,Area{rect:rect.map(|v|v as i16),..Default::default()})))
+}
+fn owner_record(ids:&[u16],owner:u8)->Res<(Vec<u8>,Action)>{
+    if !(1..=8).contains(&owner){return Err("Nieprawidłowe królestwo".into());}
+    // Any surviving object is eligible; a missing ID must not block transfer
+    // of the other objects (the runtime checks the selector's holds flag).
+    let (mut body,selector)=explicit_selector(ids,false)?;
+    body.push(owner);
+    Ok((body,Action::Owner(selector,owner)))
 }
 fn move_record(ids:&[u16],rect:[u16;4])->Res<(Vec<u8>,Action)>{
     let (mut body,event)=group_area_event(ids,false,rect)?;
@@ -120,6 +134,9 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
             (15,body,Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()})
+        }
+        TriggerAction::Owner{ids,owner}=>{
+            let (body,action)=owner_record(ids,*owner)?;(3,body,action)
         }
         TriggerAction::Move{ids,rect}=>{
             let (body,action)=move_record(ids,*rect)?;(18,body,action)
@@ -265,6 +282,11 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 let mut body=mask.to_le_bytes().to_vec();body.push(0);
                 (record(&an,if win{9}else{8},&body)?,format!("{} – G{}",if win{"Zwycięstwo"}else{"Porażka"},mask.trailing_zeros()+1))
             }
+            Action::Owner(selector,owner)=>{
+                let (body,value)=owner_record(&selector.ids,*owner)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,3,&body)?,format!("Przekaż {} obiektów do G{owner}",selector.ids.len()))
+            }
             Action::Order(selector,area,kind) if *kind==script::order::MOVE&&!area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
                 let (body,value)=move_record(&selector.ids,area.rect.map(|v|v as u16))?;
                 if a.value!=value{return Err(reject().into());}
@@ -373,6 +395,21 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_owner_roundtrip(){
+        let h=vec![0;1570];
+        let trigger=Trigger{when:TriggerWhen::After(5),action:TriggerAction::Owner{ids:vec![17,18,42],owner:2}};
+        let a=append(&h,&[],&[],&[],&trigger).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.actions[1].value,Action::Owner(Selector{all:false,ids:vec![17,18,42],..Default::default()},2));
+        let b=edit_timer(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",10).unwrap();
+        assert_eq!(editable_timers(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_rule_1".into(),10)]);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1").unwrap();
+        assert!(c.actions.is_empty()&&c.rules.is_empty());
+        for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
+            assert!(owner_record(&ids,owner).is_err());
+        }
+    }
     #[test]
     fn editor_trigger_move_roundtrip(){
         let h=vec![0;1570];
