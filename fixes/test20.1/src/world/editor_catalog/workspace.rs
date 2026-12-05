@@ -448,6 +448,18 @@ impl Workspace{
                 return Err("Wybierz aktywne królestwo".into());
             }
         }
+        if let TriggerAction::Owner{ids,owner}=&trigger.action{
+            if !(1..=8).contains(owner)||!s.mission.kingdoms.get(*owner as usize-1).is_some_and(|k|k.active){
+                return Err("Wybierz aktywne królestwo".into());
+            }
+            for &id in ids{
+                let i=object_pos(s,id)?;
+                let o=&s.mission.objects[i];
+                if !o.selectable()||o.health==0||!(class::is_unit(o.class)||o.building()){
+                    return Err("Wskaż istniejące jednostki lub budynki".into());
+                }
+            }
+        }
         if let TriggerAction::Move{ids,rect}=&trigger.action{
             for &id in ids{
                 let i=object_pos(s,id)?;
