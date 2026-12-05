@@ -1,0 +1,89 @@
+name: Announce OpenTzar 0.15 and WMP-1.2 on Discord
+on:
+  push:
+    branches: [announce/pf-public-01]
+    paths: [.github/workflows/discord-pf-public-01.yml]
+permissions:
+  contents: write
+concurrency:
+  group: opentzar-discord-release-notifications
+  cancel-in-progress: false
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_NOTIFY_ROLE_ID: ${{ vars.DISCORD_NOTIFY_ROLE_ID }}
+    steps:
+      - name: Confirm these exact public release assets and announce once
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys, urllib.request, urllib.error
+          from urllib.parse import urlsplit
+          repo = os.environ['GITHUB_REPOSITORY']
+          token = os.environ['GH_TOKEN']
+          webhook = os.environ.get('DISCORD_WEBHOOK_URL', '')
+          u = urlsplit(webhook)
+          if u.scheme != 'https' or u.hostname not in ('discord.com', 'discordapp.com') or not re.fullmatch(r'/api/webhooks/[0-9]+/[A-Za-z0-9_.-]+', u.path) or u.query or u.fragment:
+              sys.exit('DISCORD_WEBHOOK_URL is missing or invalid.')
+          def send(payload):
+              req = urllib.request.Request(webhook + '?wait=true', data=json.dumps(payload, ensure_ascii=False).encode(), headers={'Content-Type':'application/json','User-Agent':'OpenTzar-Release-Notifier'}, method='POST')
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      if res.status not in (200, 204):
+                          raise RuntimeError('Discord rejected the message')
+                      return json.load(res) if res.status == 200 else {}
+              except urllib.error.HTTPError as e:
+                  sys.exit(f'Discord HTTP {e.code}; check webhook or permissions.')
+              except Exception:
+                  sys.exit('Discord connection failed; check webhook or retry.')
+          def api(path, method='GET', data=None, missing_ok=False):
+              req = urllib.request.Request('https://api.github.com/repos/' + repo + ('/' + path if path else ''),
+                  data=json.dumps(data).encode() if data is not None else None,
+                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'OpenTzar-Release-Notifier'}, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      return json.load(res)
+              except urllib.error.HTTPError as e:
+                  if missing_ok and e.code == 404:
+                      return None
+                  raise RuntimeError(f'GitHub API HTTP {e.code}') from None
+          assert repo == 'sokkipl/OpenTzar-Slowianie' and not api('')['private']
+          specs = [
+              (470716317, 'launcher-v0.15', 'OpenTzar_Launcher_0.15.zip', 'b773e7f4766dab63f4dcf63bd50e68aa7e9854cbbbee87457e33626800ea684a', 'Launcher 0.15'),
+              (470716290, 'wmp-public-1-2', 'OpenTzar_WMP_1_2_Windows_x64.zip', '648057f34a9dc9f135c9d43b53635cf8f9c866abdee287d79fa7195e0715b4fc', 'Gra WMP-1.2'),
+          ]
+          state_path = 'contents/discord-announced.json'
+          state_branch = 'discord-notify-state'
+          state = api(state_path + '?ref=' + state_branch)
+          sent = set(json.loads(base64.b64decode(state['content']))['release_ids'])
+          links = []
+          new = []
+          for i, tag, filename, digest, label in specs:
+              release = api('releases/tags/' + tag)
+              assert release['id'] == i and release['published_at'] and not release['draft'] and not release['prerelease']
+              url = 'https://github.com/' + repo + '/releases/download/' + tag + '/' + filename
+              assert any(a['state']=='uploaded' and a['size']>0 and a['name']==filename and a['digest']=='sha256:'+digest and a['browser_download_url']==url for a in release['assets'])
+              if i not in sent:
+                  links.append('['+label+' (ZIP)]('+url+')')
+                  new.append(i)
+          if not new:
+              print('Both release IDs are already recorded as announced.')
+              sys.exit(0)
+          role = os.environ.get('DISCORD_NOTIFY_ROLE_ID','').strip()
+          assert not role or re.fullmatch(r'[0-9]{17,22}', role), 'Invalid release notification role'
+          description = ('Jednostki gracza i AI mogą wcześniej szukać drogi wokół przeszkód. '
+              'Po aktualizacji launchera i gry przejdź do **Mody → Ulepszone poruszanie**. '
+              'Mod jest domyślnie wyłączony. Zmiana działa od następnego uruchomienia gry.\n\n'
+              + ' · '.join(links))
+          result = send({'content': '<@&'+role+'>' if role else '', 'allowed_mentions': {'parse': [], 'roles': [role] if role else []},
+                         'embeds': [{'title':'⚔️ OpenTzar: ulepszone poruszanie jednostek', 'description':description, 'color':13937221}]})
+          assert result.get('id') and result.get('channel_id')
+          print('Discord message confirmed: https://discord.com/channels/' + str(result.get('guild_id') or '@me') + '/' + result['channel_id'] + '/' + result['id'])
+          api(state_path, 'PUT', {'message':'Record confirmed Discord release announcement [skip ci]', 'branch':state_branch,
+              'sha':state['sha'], 'content':base64.b64encode(json.dumps({'release_ids':sorted(sent.union(new))},indent=2).encode()).decode()})
+          print('Recorded new release IDs:', new)
+          PY
