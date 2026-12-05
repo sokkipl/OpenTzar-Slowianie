@@ -4,6 +4,9 @@
 use super::{hpfs, records, save, templates};
 use crate::{hpfs::Container, map::MapGrid, world::{self, class, MissionWorld, MapObject, ObjectLibrary}};
 use std::{collections::BTreeMap, io, path::Path};
+use super::triggers::DiplomaticRelation;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct InitialDiplomacy{pub from:u8,pub to:u8,pub relation:DiplomaticRelation,pub sharing:u32,pub mutual:bool,pub shared_victory:bool}
 
 const HISTORY_COUNT: usize = 64;
 const HISTORY_BYTES: usize = 64*1024*1024;
@@ -197,7 +200,7 @@ impl Workspace{
         let mut replacements=BTreeMap::new();
         let hn=key(&self.state.grid,"header");
         let scripts=["events","actions","rules"].map(|s|key(&self.state.grid,s));
-        let allowed=["objects","header","tiles","kingdominfo","events","actions","rules"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k))||
             changes.keys().any(|k|!allowed.contains(k)){
@@ -396,6 +399,36 @@ impl Workspace{
             if data(&check,&kn)?!=k.as_slice(){return Err("Dane graczy nie zgadzaja sie".into());}
         }
         Ok(Proposal{state:next,selected})
+    }
+    pub fn initial_diplomacy(&self)->crate::Result<[u32;64]>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let bytes=data(&archive,&key(&s.grid,"diplomacy"))?;
+        if bytes.len()!=256{return Err("Nieobsługiwany rozmiar dyplomacji WMP".into());}
+        let mut matrix=[0u32;64];
+        for (i,b) in bytes.chunks_exact(4).enumerate(){matrix[i]=u32::from_le_bytes(b.try_into().unwrap());}
+        if s.mission.diplomacy.as_slice()!=matrix{return Err("Dyplomacja różni się od odczytu silnika".into());}
+        Ok(matrix)
+    }
+    pub fn propose_initial_diplomacy(&self,value:InitialDiplomacy)->crate::Result<State>{
+        let s=&self.state;let mut matrix=self.initial_diplomacy()?;
+        if value.from==value.to||[value.from,value.to].iter().any(|&p|!(1..=8).contains(&p)||!s.mission.kingdoms.get(p as usize-1).is_some_and(|k|k.active)){
+            return Err("Wybierz dwa różne aktywne królestwa".into());
+        }
+        if value.sharing&!7!=0||value.relation!=DiplomaticRelation::Ally&&value.sharing!=0{return Err("Współdzielenie dostępne tylko dla sojuszu".into());}
+        let a=value.from as usize-1;let b=value.to as usize-1;
+        let update=|old:u32|old&!(0x7000_0077)|value.relation.attitude()|value.sharing;
+        matrix[a*8+b]=update(matrix[a*8+b]);
+        if value.mutual{matrix[b*8+a]=update(matrix[b*8+a]);}
+        matrix[a*9]=(matrix[a*9]&!8)|if value.shared_victory{8}else{0};
+        let archive=hpfs::read(&s.bytes)?;
+        let bytes=matrix.iter().flat_map(|v|v.to_le_bytes()).collect::<Vec<_>>();
+        let member=key(&s.grid,"diplomacy");
+        let next=self.rewrite(&archive,BTreeMap::from([(member.clone(),bytes)]))?;
+        let checked=hpfs::read(&next.bytes)?;
+        if next.mission.diplomacy.as_slice()!=matrix||archive.files.iter().any(|(k,m)|k!=&member&&checked.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Kontrola zapisu dyplomacji nieudana".into());
+        }
+        Ok(next)
     }
     pub fn scenario_settings(&self)->crate::Result<ScenarioSettings>{
         let a=hpfs::read(&self.state.bytes)?;
@@ -921,6 +954,24 @@ mod group_transaction_tests{
 #[cfg(test)]
 mod scenario_editor_tests{
     use super::*;
+    #[test]
+    fn editor_scenario_initial_diplomacy_roundtrip(){
+        let mut w=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let original=w.state.bytes.clone();
+        let value=InitialDiplomacy{from:1,to:2,relation:DiplomaticRelation::Ally,sharing:7,mutual:true,shared_victory:true};
+        let next=w.propose_initial_diplomacy(value).unwrap();w.commit(next);
+        let matrix=w.initial_diplomacy().unwrap();
+        assert_eq!(matrix[1]&0x77,0x47);assert_eq!(matrix[8]&0x77,0x47);assert_eq!(matrix[0]&8,8);
+        let neutral=InitialDiplomacy{relation:DiplomaticRelation::Neutral,sharing:0,mutual:false,..value};
+        let next=w.propose_initial_diplomacy(neutral).unwrap();w.commit(next);
+        assert_eq!(w.initial_diplomacy().unwrap()[1]&0x77,0x20);
+        assert_eq!(w.initial_diplomacy().unwrap()[8]&0x77,0x47);
+        assert!(w.propose_initial_diplomacy(InitialDiplomacy{to:1,..value}).is_err());
+        assert!(w.propose_initial_diplomacy(InitialDiplomacy{to:3,..value}).is_err());
+        let next=w.undo_preview().unwrap().unwrap();w.commit_undo(next);
+        let next=w.undo_preview().unwrap().unwrap();w.commit_undo(next);
+        assert_eq!(w.state.bytes,original);
+    }
     #[test]
     fn editor_scenario_settings_and_scripts_roundtrip(){
         let original=include_bytes!("fixtures/legacy-scenario-v0.wmp").to_vec();
