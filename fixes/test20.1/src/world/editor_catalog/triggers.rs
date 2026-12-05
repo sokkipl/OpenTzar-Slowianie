@@ -98,6 +98,70 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     if actual!=expected{return Err("Interpreter nie potwierdził wyzwalacza".into());}
     Ok(result)
 }
+/// Read only the fully understood, canonical OpenTzar message actions.
+fn parsed_members(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Script>{
+    if header.len()<20{return Err("Niepełny nagłówek mapy".into());}
+    let counts=script::counts(header);
+    strict_lengths(events,counts[2])?;strict_lengths(actions,counts[1])?;strict_lengths(rules,counts[0])?;
+    let parsed=Script::parse(counts,events,actions,rules)?;
+    let mut names=BTreeSet::new();
+    for n in parsed.events.iter().map(|n|&n.name).chain(parsed.actions.iter().map(|n|&n.name)).chain(parsed.rules.iter().map(|n|&n.name)){
+        if n.is_empty()||!names.insert(n.to_ascii_lowercase()){return Err("Niejednoznaczne nazwy skryptu".into());}
+    }
+    if parsed.rules.iter().any(|r|r.actions.iter().any(|a|parsed.action(a).is_none())){return Err("Brak akcji reguły".into());}
+    Ok(parsed)
+}
+fn message_record(name:&str,message:&str)->Res<Vec<u8>>{
+    let mut body=text(validate_message(message)?)?;
+    body.extend(text("")?);body.extend(text("OpenTzar")?);
+    record(name,15,&body)
+}
+fn raw_range(data:&[u8],name:&str)->Option<std::ops::Range<usize>>{
+    let mut at=0usize;
+    while at<data.len(){
+        let h=data.get(at..at+36)?;
+        let end=at+36+u16::from_le_bytes([h[34],h[35]])as usize;
+        let n=h[..32].iter().position(|&b|b==0).unwrap_or(32);
+        if &h[..n]==name.as_bytes(){data.get(at..end)?;return Some(at..end);}
+        at=end;
+    }
+    None
+}
+pub fn editable_messages(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let mut out=Vec::new();
+    for a in &parsed.actions{
+        let Some(serial)=a.name.strip_prefix("ot_action_").and_then(|n|n.parse::<u16>().ok())else{continue;};
+        if serial==0||a.name!=format!("ot_action_{serial}"){continue;}
+        let Action::Message{text:message,image,title}=&a.value else{continue;};
+        if !image.is_empty()||title!="OpenTzar"{continue;}
+        let refs=parsed.rules.iter().filter(|r|r.actions.iter().any(|n|n.eq_ignore_ascii_case(&a.name))).collect::<Vec<_>>();
+        if refs.len()!=1||refs[0].name!=format!("ot_rule_{serial}")||refs[0].actions.len()!=1||refs[0].actions[0]!=a.name{continue;}
+        let Some(range)=raw_range(actions,&a.name)else{continue;};
+        if message_record(&a.name,message).is_ok_and(|bytes|bytes.as_slice()==&actions[range]){
+            out.push((a.name.clone(),message.clone()));
+        }
+    }
+    Ok(out)
+}
+pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str,message:&str)->Res<Members>{
+    let message=validate_message(message)?;
+    let choices=editable_messages(header,events,actions,rules)?;
+    if !choices.iter().any(|(n,_)|n==name){return Err("Akcja nie jest obsługiwanym komunikatem OpenTzara".into());}
+    let range=raw_range(actions,name).ok_or("Brak rekordu akcji")?;
+    let new_record=message_record(name,message)?;
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.actions.splice(range,new_record);
+    let mut counts=script::counts(header);
+    // Keep the old maximum as a safe upper bound; expand only if needed.
+    counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
+    result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    let a=expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji")?;
+    a.value=Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()};
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji komunikatu".into());}
+    Ok(result)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -109,6 +173,20 @@ mod tests{
         assert!(validate_message("🙂").is_err());
         assert!(validate_message(&"x".repeat(501)).is_err());
         assert!(validate_message(&"x".repeat(500)).is_ok());
+    }
+    #[test]
+    fn editor_trigger_edit_message(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::Destroyed(123),action:TriggerAction::Win(4)}).unwrap();
+        assert_eq!(editable_messages(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_action_1".into(),"Witaj".into())]);
+        let c=edit_message(&b.header,&b.events,&b.actions,&b.rules,"ot_action_1",&"a".repeat(500)).unwrap();
+        assert_eq!(c.events,b.events);assert_eq!(c.rules,b.rules);
+        assert!(c.actions.ends_with(&b.actions[a.actions.len()..]));
+        assert_eq!(&c.header[..18],&b.header[..18]);assert_eq!(&c.header[20..],&b.header[20..]);
+        assert_eq!(editable_messages(&c.header,&c.events,&c.actions,&c.rules).unwrap()[0].1,"a".repeat(500));
+        assert!(edit_message(&b.header,&b.events,&b.actions,&b.rules,"ot_action_2","x").is_err());
+        assert!(edit_message(&b.header,&b.events,&b.actions,&b.rules,"ot_action_1"," ").is_err());
     }
     #[test]
     fn editor_trigger_native_records(){

@@ -438,8 +438,23 @@ impl Workspace{
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
-        let changes=BTreeMap::from([(hn,result.header),(en,result.events),(an,result.actions),(rn,result.rules)]);
-        let next=self.rewrite(&archive,changes.clone())?;
+        self.rewrite_trigger(&archive,result)
+    }
+    pub fn editable_trigger_messages(&self)->crate::Result<Vec<(String,String)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::editable_messages(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_trigger_message(&self,name:&str,message:&str)->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::edit_message(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,message)?;
+        self.rewrite_trigger(&archive,result)
+    }
+    fn rewrite_trigger(&self,archive:&hpfs::Archive,result:super::triggers::Members)->crate::Result<State>{
+        let s=&self.state;
+        let changes=BTreeMap::from([(key(&s.grid,"header"),result.header),(key(&s.grid,"events"),result.events),(key(&s.grid,"actions"),result.actions),(key(&s.grid,"rules"),result.rules)]);
+        let next=self.rewrite(archive,changes.clone())?;
         let check=hpfs::read(&next.bytes)?;
         if archive.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
             changes.iter().any(|(k,m)|check.files.get(k).map(|v|&v.data)!=Some(m))||
@@ -827,6 +842,21 @@ mod scenario_editor_tests{
 mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_edit_message_reopen(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();
+        doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let mut doc=Workspace::open(before.clone()).unwrap();
+        let next=doc.propose_trigger_message("ot_action_1","Nowy tekst").unwrap();doc.commit(next);
+        let reopened=Workspace::open(doc.state.bytes.clone()).unwrap();
+        assert_eq!(reopened.editable_trigger_messages().unwrap()[0].1,"Nowy tekst");
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);
+        assert_eq!(doc.state.bytes,before);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
+        assert_eq!(doc.editable_trigger_messages().unwrap()[0].1,"Nowy tekst");
+    }
     #[test]
     fn editor_trigger_workspace_roundtrip_and_undo(){
         let original=super::super::newmap::create(64,"grass").unwrap();

@@ -181,6 +181,35 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
+pub fn edit_trigger_message(owner:isize,choices:&[(String,String)])->Dialog<(String,String)>{
+    if choices.is_empty(){return Dialog::Unavailable;}
+    let mut f=Form{title:"Wybierz komunikat wyzwalacza".into(),w:320,h:82,controls:vec![]};
+    f.label([8,8,304,10],"Wybierz akcję OpenTzara do edycji:");
+    let labels=choices.iter().map(|(name,msg)|format!("{name}: {}",msg.chars().take(60).collect::<String>())).collect();
+    f.add(5200,[8,22,304,130],"",Kind::Combo(labels,0));
+    f.buttons([202,60,50,14],[262,60,50,14]);
+    let index=match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1=>v[0]as usize,
+        Dialog::Cancelled=>return Dialog::Cancelled,
+        _=>return Dialog::Unavailable,
+    };
+    let Some((name,old))=choices.get(index)else{return Dialog::Unavailable;};
+    let mut f=Form{title:"Edytuj komunikat wyzwalacza".into(),w:320,h:98,controls:vec![]};
+    f.label([8,8,304,10],name);
+    f.label([8,22,304,10],"Treść komunikatu (1–500 znaków):");
+    f.add(5201,[8,36,304,14],"",Kind::Text(old.clone()));
+    f.buttons([202,76,50,14],[262,76,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v)=>{
+            if v.is_empty()||v.len()!=1+v[0]as usize{return Dialog::Unavailable;}
+            let units=v[1..].iter().map(|&u|u as u16).collect::<Vec<_>>();
+            let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
+            match validate_message(&message){Ok(m)=>Dialog::Accepted((name.clone(),m.to_owned())),Err(_)=>Dialog::Unavailable}
+        }
+        Dialog::Cancelled=>Dialog::Cancelled,
+        _=>Dialog::Unavailable,
+    }
+}
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
@@ -287,6 +316,13 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                 if let Some(error)=trigger_message_error(&result){
                     MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,5102));return 1;
+                }
+            }
+            if state.form.controls.iter().any(|c|c.id==5201){
+                let mut values=vec![0,0];values.extend(&result);
+                if let Some(error)=trigger_message_error(&values){
+                    MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5201));return 1;
                 }
             }
             state.result=Some(result);EndDialog(hwnd,1);1

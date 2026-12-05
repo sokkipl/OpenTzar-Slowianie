@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -150,7 +150,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 07)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 09)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     // The map editor is a resizable desktop tool, independent of game fullscreen.
@@ -317,7 +317,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -397,6 +397,30 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 }
                 native_dialog::Dialog::Unavailable=>e.status="Natywne okno tworzenia wyzwalacza niedostępne".into(),
                 native_dialog::Dialog::Cancelled=>{}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
+        Action::EditTriggerMessage=>{
+            match e.edit.editable_trigger_messages(){
+                Ok(choices) if choices.is_empty()=>{e.status="Brak obsługiwanych komunikatów OpenTzara.".into();file_dialog::error(file_dialog::owner(w),&e.status);}
+                Ok(choices)=>match native_dialog::edit_trigger_message(file_dialog::owner(w),&choices){
+                    native_dialog::Dialog::Accepted((name,message))=>{
+                        if !choices.iter().any(|(n,m)|n==&name&&m==&message){
+                        let result=(||->Result<_>{
+                            let next=e.edit.propose_trigger_message(&name,&message)?;
+                            let rendered=prepare(&e.assets,&next,&e.stem)?;
+                            Ok((next,rendered))
+                        })();
+                        match result{
+                            Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono komunikat wyzwalacza.".into();}
+                            Err(err)=>{e.status=format!("Odrzucono edycję komunikatu: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
+                        }
+                        }
+                    }
+                    native_dialog::Dialog::Unavailable=>e.status="Okno edycji komunikatu niedostępne".into(),
+                    native_dialog::Dialog::Cancelled=>{}
+                },
+                Err(err)=>{e.status=format!("Nie można odczytać komunikatów: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }

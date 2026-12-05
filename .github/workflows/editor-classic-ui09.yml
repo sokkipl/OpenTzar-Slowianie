@@ -1,12 +1,12 @@
-name: OpenTzar Classic UI 08 - isolated editor validation
+name: OpenTzar Classic UI 09 - isolated editor validation
 on:
   push:
-    branches: [dev/editor-original-ui-08]
+    branches: [dev/editor-original-ui-09]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: editor-classic-ui08-${{ github.ref }}
+  group: editor-classic-ui09-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -139,10 +139,10 @@ jobs:
           Copy-Item editor/CLASSIC-UI04.md output/
           Copy-Item editor/CLASSIC-UI05.md output/
           Copy-Item editor/CLASSIC-UI06.md output/
-          Copy-Item editor/CLASSIC-UI08.md output/
-          Compress-Archive -Path output/* -DestinationPath OpenTzar_Classic_UI08_x64.zip
+          Copy-Item editor/CLASSIC-UI09.md output/
+          Compress-Archive -Path output/* -DestinationPath OpenTzar_Classic_UI09_x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar_Classic_UI08_x64
-          path: OpenTzar_Classic_UI08_x64.zip
+          name: OpenTzar_Classic_UI09_x64
+          path: OpenTzar_Classic_UI09_x64.zip
           if-no-files-found: error
