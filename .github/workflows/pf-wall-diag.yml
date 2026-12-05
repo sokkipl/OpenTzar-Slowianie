@@ -27,9 +27,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse 'HEAD^') -ne 'a7e88c370bc5ae901b204de0502033816a5939c2') { throw 'Wrong diagnostic parent' }
-          python scripts/assemble_editor_wmp.py build-editor
+          if ((git rev-parse 'HEAD^') -ne 'cb58d227d26be667ace446e06304a3396471a296') { throw 'Wrong diagnostic parent' }
+          # git apply from the nested checkout can silently skip the engine patch.
+          $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-diag-assembled'
+          python scripts/assemble_editor_wmp.py $assembled
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $assembled -Destination 'build-editor'
+          $movement = 'build-editor/src/src/gameplay/movement.rs'
+          if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
           $ground = 'build-editor/src/src/gameplay/ground_move.rs'
           if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_wall_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
           $groundHash = git hash-object --no-filters $ground
@@ -83,7 +88,7 @@ jobs:
           exit /b %errorlevel%
           '@ | Set-Content -Encoding ascii out/START_PATHFINDING_MUR_DIAG.cmd
           @'
-          OpenTzar WMP-1: Pathfinding MUR DIAG (silnik TEST03), Windows x64, prywatny test.
+          OpenTzar WMP-1: Pathfinding MUR DIAG (kod cad3c03), Windows x64, prywatny test.
           Rozpakuj ZIP do osobnej kopii folderu gry WMP-1 (nie do oryginalnego Tzara).
           Uruchom START_PATHFINDING_MUR_DIAG.cmd, nie launcher. Oryginalny OpenTzar.exe zostaje nietkniety.
           Zacznij nowa gre. Nie wczytuj ani nie nadpisuj normalnych zapisow.
