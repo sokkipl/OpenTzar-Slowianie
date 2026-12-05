@@ -212,6 +212,36 @@ mod tests{
         assert_eq!((title.as_str(),description.as_str(),side),("Obrona","Opis misji",96));
     }
     #[test]
+    fn editor_campaign_linked_two_missions(){
+        use crate::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction};
+        let raw=newmap::create(64,"grass").unwrap();
+        let archive=hpfs::read(&raw).unwrap();
+        let h=&archive.files[b"maps/opentzar.header".as_slice()].data;
+        let player=Workspace::open(raw.clone()).unwrap().state.mission.player();
+        assert!((1..=8).contains(&player));
+        let members=triggers::append(h,&[],&[],&[],&Trigger{when:TriggerWhen::After(5),action:TriggerAction::Win(player)}).unwrap();
+        let linked_source=hpfs::rewrite(&raw,&BTreeMap::from([(b"maps/opentzar.header".to_vec(),members.header)])).unwrap();
+        let linked_source=hpfs::add_script_members(&linked_source,b"maps/opentzar.header",&BTreeMap::from([
+            (b"maps/opentzar.events".to_vec(),members.events),(b"maps/opentzar.actions".to_vec(),members.actions),(b"maps/opentzar.rules".to_vec(),members.rules),
+        ])).unwrap();
+        let mut d=Draft{description:"Test przejścia".into(),missions:vec![]};
+        d.import("Pierwsza",linked_source.clone()).unwrap();
+        d.import("Druga",newmap::create(96,"grass").unwrap()).unwrap();
+        assert!(d.build().is_err());
+        let choices=d.victory_choices(0).unwrap();
+        assert_eq!(choices.len(),1);
+        d.link_victory(0,&choices[0].0,1).unwrap();
+        assert_eq!(d.links().unwrap(),vec![vec![1],vec![]]);
+        let raw=d.build().unwrap();
+        let c=Container::from_bytes(raw.clone()).unwrap();
+        let map=c.open_nested("MAPS/Pierwsza.wmp").unwrap();
+        let parsed=Script::parse(script::counts(&map.get("MAPS/opentzar.header").unwrap()),&map.get("MAPS/opentzar.events").unwrap(),&map.get("MAPS/opentzar.actions").unwrap(),&map.get("MAPS/opentzar.rules").unwrap()).unwrap();
+        assert_eq!(parsed.actions[1].value,Action::LoadMap("MAPS\\Druga.wmp".into()));
+        let original=Workspace::open(linked_source).unwrap();
+        assert!(matches!(&original.state.mission.script.actions[1].value,Action::Win(..)));
+        assert_eq!(Draft::open(&raw).unwrap(),d);
+    }
+    #[test]
     fn editor_campaign_missing_link_rejected(){
         let a=newmap::create(64,"grass").unwrap();
         let b=newmap::create(64,"grass").unwrap();
