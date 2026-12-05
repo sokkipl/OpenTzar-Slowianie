@@ -1,12 +1,12 @@
-name: OpenTzar Classic UI 15 - isolated editor validation
+name: OpenTzar UI15 - script compatibility validation
 on:
   push:
-    branches: [dev/editor-original-ui-15]
+    branches: [dev/editor-ui15-compat-validation]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: editor-classic-ui15-${{ github.ref }}
+  group: editor-ui15-compat-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -164,9 +164,9 @@ jobs:
           Copy-Item editor/CLASSIC-UI13.md output/
           Copy-Item editor/CLASSIC-UI14.md output/
           Copy-Item editor/CLASSIC-UI15.md output/
-          Compress-Archive -Path output/* -DestinationPath OpenTzar_Classic_UI15_x64.zip
+          Compress-Archive -Path output/* -DestinationPath OpenTzar_UI15_Compat_Test_x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar_Classic_UI15_x64
-          path: OpenTzar_Classic_UI15_x64.zip
+          name: OpenTzar_UI15_Compat_Test_x64
+          path: OpenTzar_UI15_Compat_Test_x64.zip
           if-no-files-found: error
