@@ -8,7 +8,7 @@ pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),InArea{id:u16,re
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16}}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String)}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -147,6 +147,18 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
             (15,body,Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()})
+        }
+        TriggerAction::AddQuest(message)=>{
+            let message=validate_message(message)?;
+            if old.actions.iter().any(|a|matches!(&a.value,Action::AddQuest{..})&&script::quest_id(&a.name)==script::quest_id(&an)){
+                return Err("Konflikt identyfikatora celu misji".into());
+            }
+            let mut body=text(message)?;body.extend(text("")?);
+            (0,body,Action::AddQuest{text:message.into(),portrait:String::new()})
+        }
+        TriggerAction::RemoveQuest(name)=>{
+            if !quest_choices(header,events,actions,rules)?.iter().any(|(n,_)|n==name){return Err("Brak dostępnego celu misji".into());}
+            (1,text(name)?,Action::RemoveQuest(name.clone()))
         }
         TriggerAction::Owner{ids,owner}=>{
             let (body,action)=owner_record(ids,*owner)?;(3,body,action)
@@ -314,6 +326,16 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 let mut body=mask.to_le_bytes().to_vec();body.push(0);
                 (record(&an,if win{9}else{8},&body)?,format!("{} – G{}",if win{"Zwycięstwo"}else{"Porażka"},mask.trailing_zeros()+1))
             }
+            Action::AddQuest{text:msg,portrait} if portrait.is_empty()=>{
+                let message=validate_message(msg)?;
+                let mut body=text(message)?;body.extend(text("")?);
+                (record(&an,0,&body)?,format!("Cel: {}",msg.chars().take(48).collect::<String>()))
+            }
+            Action::RemoveQuest(name)=>{
+                let target=parsed.actions.iter().find(|a|a.name==*name&&matches!(&a.value,Action::AddQuest{..})).ok_or_else(reject)?;
+                if target.name==an{return Err(reject().into());}
+                (record(&an,1,&text(name)?)?,format!("Zakończ cel {name}"))
+            }
             Action::Owner(selector,owner)=>{
                 let (body,value)=owner_record(&selector.ids,*owner)?;
                 if a.value!=value{return Err(reject().into());}
@@ -406,11 +428,25 @@ pub fn edit_spawn(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji posiłków".into());}
     Ok(result)
 }
+/// Only list editor-owned objectives when all references are understood.
+pub fn quest_choices(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
+    canonical_removals(header,events,actions,rules)?;
+    let parsed=parsed_members(header,events,actions,rules)?;
+    Ok(parsed.actions.iter().filter_map(|a|match &a.value{
+        Action::AddQuest{text,..}=>Some((a.name.clone(),text.clone())),
+        _=>None,
+    }).collect())
+}
+fn quest_referenced(script:&Script,name:&str)->bool{
+    script.actions.iter().any(|a|matches!(&a.value,Action::RemoveQuest(target) if target.eq_ignore_ascii_case(name)))
+}
 pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
-    Ok(canonical_removals(header,events,actions,rules)?.into_iter().map(|r|(r.rule,r.label)).collect())
+    let parsed=parsed_members(header,events,actions,rules)?;
+    Ok(canonical_removals(header,events,actions,rules)?.into_iter().filter(|r|!quest_referenced(&parsed,&r.action)).map(|r|(r.rule,r.label)).collect())
 }
 pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str)->Res<Members>{
     let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==name).ok_or("Brak wyzwalacza")?;
+    if quest_referenced(&parsed_members(header,events,actions,rules)?,&choice.action){return Err("Najpierw usuń wyzwalacze zakończenia tego celu".into());}
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
     result.rules.drain(raw_range(rules,&choice.rule).ok_or("Brak reguły")?);
     result.actions.drain(raw_range(actions,&choice.action).ok_or("Brak akcji")?);
@@ -451,6 +487,23 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_quest_roundtrip(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::AddQuest("Obroń miasto".into())}).unwrap();
+        assert_eq!(quest_choices(&a.header,&a.events,&a.actions,&a.rules).unwrap(),vec![("ot_action_1".into(),"Obroń miasto".into())]);
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::After(60),action:TriggerAction::RemoveQuest("ot_action_1".into())}).unwrap();
+        let parsed=Script::parse(script::counts(&b.header),&b.events,&b.actions,&b.rules).unwrap();
+        assert_eq!(parsed.actions[0].value,Action::AddQuest{text:"Obroń miasto".into(),portrait:String::new()});
+        assert_eq!(parsed.actions[2].value,Action::RemoveQuest("ot_action_1".into()));
+        assert!(remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1").is_err());
+        assert_eq!(removable_triggers(&b.header,&b.events,&b.actions,&b.rules).unwrap().len(),1);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_2").unwrap();
+        assert_eq!(c.actions,a.actions);
+        assert!(remove_trigger(&c.header,&c.events,&c.actions,&c.rules,"ot_rule_1").is_ok());
+        assert!(append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::RemoveQuest("missing".into())}).is_err());
+        assert!(append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::AddQuest(" ".into())}).is_err());
     }
     #[test]
     fn editor_trigger_periodic_spawn(){
