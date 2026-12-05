@@ -1,7 +1,7 @@
 //! Native modal editor dialogs recreated from measured original dialog layouts.
 //! Only our own controls/procedure are instantiated. No original DLL code runs.
 #[derive(Clone,Debug)]
-enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32)}
+enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32)}
 #[derive(Clone,Debug)]
 struct Control{id:u16,x:i16,y:i16,w:i16,h:i16,label:String,kind:Kind}
 #[derive(Debug)]
@@ -71,6 +71,36 @@ pub fn resources(owner:isize,values:&[[u32;4];8])->Dialog<[[u32;4];8]>{
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable
     }
 }
+use retzar::world::editor_catalog::workspace::ObjectStats;
+fn stats_form(label:&str,id:u16,owner:u8,stats:ObjectStats)->Form{
+    // Recreated classic modal layout, not a byte-for-byte original template.
+    let mut f=Form{title:"Właściwości obiektu".into(),w:260,h:214,controls:vec![]};
+    f.label([8,8,244,10],label);
+    f.label([8,22,244,10],&format!("ID: {id}     Właściciel: {owner} (tylko odczyt)"));
+    f.label([8,36,244,20],"Parametry: 0 = aktualny balans klasy; widzenie: 255 = balans, 0 = 5.");
+    for (i,(label,value,max)) in [
+        ("Punkty życia",stats.hp as u32,65535),
+        ("Maks. punkty życia",stats.max_hp as u32,65535),
+        ("Atak",stats.attack as u32,65535),
+        ("Obrona",stats.defense as u32,65535),
+        ("Pole widzenia",stats.sight as u32,255),
+        ("Mana",stats.mana as u32,65535),
+        ("Maks. mana",stats.max_mana as u32,65535),
+    ].into_iter().enumerate(){
+        let y=60+17*i as i16;
+        f.label([12,y+2,130,10],label);
+        f.add(3100+i as u16,[150,y,88,13],"",Kind::Bounded(value,max));
+    }
+    f.label([8,181,244,10],"Zakres 0–65535; widzenie 0–255. Mana: obie 0 lub obie > 0.");
+    f.buttons([141,195,50,14],[201,195,50,14]);f
+}
+pub fn object_stats(owner:isize,label:&str,id:u16,player:u8,stats:ObjectStats)->Dialog<ObjectStats>{
+    match show(owner,stats_form(label,id,player,stats)){
+        Dialog::Accepted(v) if v.len()==7&&v.iter().all(|n|*n<=65535)&&v[4]<=255=>
+            Dialog::Accepted(ObjectStats{hp:v[0]as u16,max_hp:v[1]as u16,attack:v[2]as u16,defense:v[3]as u16,sight:v[4]as u8,mana:v[5]as u16,max_mana:v[6]as u16}),
+        Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
+    }
+}
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
@@ -90,7 +120,7 @@ fn template(form:&Form)->Vec<u32>{
             Kind::Disabled=>(0x58000000,0x80),
             Kind::Button=>(0x50010000|u32::from(c.id==1),0x80),
             Kind::Combo(..)=>(0x50210003,0x85), // dropdown list
-            Kind::Number(..)=>(0x50812080,0x81), // bordered numeric edit
+            Kind::Number(..)|Kind::Bounded(..)=>(0x50812080,0x81), // bordered numeric edit
         };
         dword(&mut b,style);dword(&mut b,0);
         for v in [c.x,c.y,c.w,c.h]{word(&mut b,v as u16);}
@@ -134,7 +164,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                             for label in list{let s=wide(label);if SendDlgItemMessageW(hwnd,c.id as i32,0x143,0,s.as_ptr()as isize)<0{EndDialog(hwnd,-2);return 1;}}
                             if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
                         }
-                        Kind::Number(n)=>{SendDlgItemMessageW(hwnd,c.id as i32,0xc5,10,0);if SetDlgItemTextW(hwnd,c.id as i32,wide(&n.to_string()).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
+                        Kind::Number(n)|Kind::Bounded(n,_)=>{SendDlgItemMessageW(hwnd,c.id as i32,0xc5,10,0);if SetDlgItemTextW(hwnd,c.id as i32,wide(&n.to_string()).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
                         _=>{}
                     }
                 }
@@ -151,11 +181,11 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
             for c in &state.form.controls{
                 let value=match &c.kind{
                     Kind::Combo(list,_)=>{let i=SendDlgItemMessageW(hwnd,c.id as i32,0x147,0,0);if i>=0&&(i as usize)<list.len(){Some(i as u32)}else{None}},
-                    Kind::Number(_)=>{let mut buf=[0u16;16];let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=1_000_000_000)},
+                    Kind::Number(_)|Kind::Bounded(..)=>{let max=match &c.kind{Kind::Bounded(_,m)=>*m,_=>1_000_000_000};let mut buf=[0u16;16];let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=max)},
                     _=>continue,
                 };
                 let Some(value)=value else{
-                    MessageBoxW(hwnd,wide("Wybierz prawidłową wartość. Surowce: 0–1 000 000 000.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
+                    MessageBoxW(hwnd,wide("Wpisz prawidłową wartość z zakresu podanego w oknie.").as_ptr(),wide("OpenTzar").as_ptr(),0x30);
                     SetFocus(GetDlgItem(hwnd,c.id as i32));return 1;
                 };
                 result.push(value);
@@ -184,6 +214,20 @@ mod tests{
         assert_eq!(&values[..4],&[33,44,11,22]);
         assert_eq!(values.len(),32);
         assert_eq!((f.w,f.h),(432,242));
+        assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
+        assert!(!template(&f).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod object_dialog_tests{
+    use super::*;
+    #[test]
+    fn editor_object_stats_dialog_bounds(){
+        let stats=ObjectStats{hp:0,max_hp:150,attack:30,defense:10,sight:255,mana:0,max_mana:0};
+        let f=stats_form("Woj",1,2,stats);
+        let fields:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(v,m)=>Some((*v,*m)),_=>None}).collect();
+        assert_eq!(fields,vec![(0,65535),(150,65535),(30,65535),(10,65535),(255,255),(0,65535),(0,65535)]);
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
         assert!(!template(&f).is_empty());
     }
