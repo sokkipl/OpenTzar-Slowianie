@@ -459,9 +459,12 @@ impl Workspace{
     pub fn propose_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
         use super::triggers::{self,TriggerWhen,TriggerAction};
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
-        if let TriggerWhen::Destroyed(id)=trigger.when{
+        if let TriggerWhen::Destroyed(id)|TriggerWhen::Exists(id)=trigger.when{
             let i=object_pos(s,id)?;
             if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
+        }
+        if let TriggerWhen::KingdomOutcome{player,..}=trigger.when{
+            if !(1..=8).contains(&player)||!s.mission.kingdoms.get(player as usize-1).is_some_and(|k|k.active){return Err("Wybierz aktywne królestwo".into());}
         }
         let area=match &trigger.when{
             TriggerWhen::InArea{id,rect}=>Some((std::slice::from_ref(id),rect)),
@@ -475,6 +478,16 @@ impl Workspace{
                 if !o.selectable()||o.health==0||!class::is_unit(o.class){return Err("Wskaż istniejące jednostki".into());}
             }
             if rect.iter().any(|&v|v as usize>=s.grid.side as usize){return Err("Obszar zdarzenia poza mapą".into());}
+        }
+        if let TriggerAction::Status{kingdom,..}=&trigger.action{
+            if !(1..=8).contains(kingdom)||!s.mission.kingdoms.get(*kingdom as usize-1).is_some_and(|k|k.active){return Err("Wybierz aktywne królestwo".into());}
+        }
+        if let TriggerAction::Destroy{ids}|TriggerAction::Lock{ids,..}=&trigger.action{
+            for &id in ids{
+                let o=&s.mission.objects[object_pos(s,id)?];
+                if !o.selectable()||o.health==0||!(class::is_unit(o.class)||o.building())||
+                    matches!(&trigger.action,TriggerAction::Lock{..})&&!class::is_unit(o.class){return Err("Nieprawidłowy obiekt akcji".into());}
+            }
         }
         if let TriggerAction::Diplomacy{from,to,..}=&trigger.action{
             if from==to||[*from,*to].iter().any(|&p|!(1..=8).contains(&p)||!s.mission.kingdoms.get(p as usize-1).is_some_and(|k|k.active)){
