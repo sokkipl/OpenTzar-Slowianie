@@ -1,7 +1,7 @@
 //! Native modal editor dialogs recreated from measured original dialog layouts.
 //! Only our own controls/procedure are instantiated. No original DLL code runs.
 #[derive(Clone,Debug)]
-enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String)}
+enum Kind{Label,Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String),Text(String)}
 #[derive(Clone,Debug)]
 struct Control{id:u16,x:i16,y:i16,w:i16,h:i16,label:String,kind:Kind}
 #[derive(Debug)]
@@ -128,6 +128,48 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     f.add(1,[380,248,52,14],"Zamknij",Kind::Button);
     !matches!(show(owner,f),Dialog::Unavailable)
 }
+use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction};
+fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
+    let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:196,controls:vec![]};
+    f.label([8,8,284,10],"Zdarzenie → akcja → reguła (jednorazowa)");
+    f.label([12,32,90,10],"Warunek:");
+    let mut when=vec!["Rozpoczęcie mapy".into()];
+    if let Some(id)=selected{when.push(format!("Zniszczenie obiektu #{id}"));}
+    f.add(5100,[110,29,177,70],"",Kind::Combo(when,0));
+    f.label([12,54,90,10],"Akcja:");
+    let mut actions=vec!["Wyświetl komunikat".into()];
+    for (id,name) in players{
+        actions.push(format!("Zwycięstwo – G{id} {name}"));
+        actions.push(format!("Porażka – G{id} {name}"));
+    }
+    f.add(5101,[110,51,177,120],"",Kind::Combo(actions,0));
+    f.label([12,77,270,10],"Treść (tylko dla komunikatu, do 500 znaków):");
+    f.add(5102,[12,90,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
+    f.label([12,114,275,44],"Nowy wyzwalacz otrzyma własne nazwy i zostanie dodany do istniejących reguł. Najpierw ukończ rozmieszczenie obiektów: edycja obiektów na mapach ze skryptami jest jeszcze ograniczona.");
+    f.buttons([180,175,50,14],[240,175,50,14]);f
+}
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->Dialog<Trigger>{
+    match show(owner,trigger_form(selected,players)){
+        Dialog::Accepted(v) if v.len()>=3&&v.len()==3+v[2]as usize=>{
+            let when=match v[0]{
+                0=>TriggerWhen::Start,
+                1=>match selected{Some(id)=>TriggerWhen::Destroyed(id),None=>return Dialog::Unavailable},
+                _=>return Dialog::Unavailable,
+            };
+            let action=if v[1]==0{
+                let units=v[3..].iter().map(|&u|u as u16).collect::<Vec<_>>();
+                let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
+                TriggerAction::Message(message)
+            }else{
+                let n=v[1]as usize-1;
+                let Some((id,_))=players.get(n/2)else{return Dialog::Unavailable;};
+                if n%2==0{TriggerAction::Win(*id)}else{TriggerAction::Lose(*id)}
+            };
+            Dialog::Accepted(Trigger{when,action})
+        }
+        Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
+    }
+}
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
@@ -147,6 +189,7 @@ fn template(form:&Form)->Vec<u32>{
             Kind::Disabled=>(0x58000000,0x80),
             Kind::Button=>(0x50010000|u32::from(c.id==1),0x80),
             Kind::Combo(..)=>(0x50210003,0x85), // dropdown list
+            Kind::Text(..)=>(0x50810080,0x81), // editable single-line text
             Kind::ReadOnly(..)=>(0x50b11044,0x81), // read-only multiline edit with both scrollbars
             Kind::Number(..)|Kind::Bounded(..)=>(0x50812080,0x81), // bordered numeric edit
         };
@@ -192,6 +235,10 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                             for label in list{let s=wide(label);if SendDlgItemMessageW(hwnd,c.id as i32,0x143,0,s.as_ptr()as isize)<0{EndDialog(hwnd,-2);return 1;}}
                             if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
                         }
+                        Kind::Text(text)=>{
+                            SendDlgItemMessageW(hwnd,c.id as i32,0xc5,500,0);
+                            if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}
+                        }
                         Kind::ReadOnly(text)=>{if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
                         Kind::Number(n)|Kind::Bounded(n,_)=>{SendDlgItemMessageW(hwnd,c.id as i32,0xc5,10,0);if SetDlgItemTextW(hwnd,c.id as i32,wide(&n.to_string()).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
                         _=>{}
@@ -208,6 +255,12 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
             if ptr.is_null(){EndDialog(hwnd,-2);return 1;}
             let state=&mut *ptr;let mut result=Vec::new();
             for c in &state.form.controls{
+                if matches!(&c.kind,Kind::Text(..)){
+                    let mut buf=[0u16;501];
+                    let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;
+                    result.push(n as u32);result.extend(buf[..n].iter().map(|&v|v as u32));
+                    continue;
+                }
                 let value=match &c.kind{
                     Kind::Combo(list,_)=>{let i=SendDlgItemMessageW(hwnd,c.id as i32,0x147,0,0);if i>=0&&(i as usize)<list.len(){Some(i as u32)}else{None}},
                     Kind::Number(_)|Kind::Bounded(..)=>{let max=match &c.kind{Kind::Bounded(_,m)=>*m,_=>1_000_000_000};let mut buf=[0u16;16];let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=max)},
@@ -272,5 +325,18 @@ mod scenario_dialog_tests{
         assert!(f.controls.iter().any(|c|matches!(c.kind,Kind::Bounded(300,65535))));
         assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
         assert!(!template(&f).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod trigger_dialog_tests{
+    use super::*;
+    #[test]
+    fn editor_trigger_dialog_choices(){
+        let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())]);
+        let lists:Vec<_>=f.controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect();
+        assert_eq!(lists,[2,5]);assert!(!template(&f).is_empty());
+        assert_eq!(trigger_form(None,&[]).controls.iter().filter_map(|c|match &c.kind{Kind::Combo(v,_)=>Some(v.len()),_=>None}).collect::<Vec<_>>(),[1,1]);
+        assert!(f.controls.iter().all(|c|c.x>=0&&c.y>=0&&c.x+c.w<=f.w&&c.y+c.h<=f.h));
     }
 }
