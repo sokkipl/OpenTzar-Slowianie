@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse 'HEAD^') -ne 'efc564ac98a74c21970435e1ec06fd69b2c13559') { throw 'Wrong diagnostic parent' }
+          if ((git rev-parse 'HEAD^') -ne '6d13cfe9c4d648d7f81e499a18595832f1f22284') { throw 'Wrong diagnostic parent' }
           # git apply from the nested checkout can silently skip the engine patch.
           $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
           python diagnostics/pathfinding/assemble_for_trace.py $assembled
@@ -36,7 +36,7 @@ jobs:
           $movement = 'build-editor/src/src/gameplay/movement.rs'
           if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
           $ground = 'build-editor/src/src/gameplay/ground_move.rs'
-          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_wall_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
+          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_clearance_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
           $groundHash = git hash-object --no-filters $ground
           if ($groundHash -notin @('0ef83731e204aae5990a456183895805923dc320','8fa374d08db30df53644d9be40bf50ee397e3090')) { throw "Assembled wall source hash mismatch: $groundHash" }
           python diagnostics/pathfinding/install_pf_diag.py build-editor
