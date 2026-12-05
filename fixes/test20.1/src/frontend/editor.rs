@@ -3,6 +3,7 @@
 mod file_dialog;
 mod ui_font;
 mod native_menu;
+mod original_art;
 use ui_font::UiFont;
 use super::{scene,gpu_image,graphics_settings};
 use bevy::{
@@ -34,7 +35,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -47,7 +48,7 @@ struct Editor{
     show_toolbar:bool,show_players:bool,show_brushes:bool,show_workspace:bool,show_status:bool,
     workspace_width:i32,resize_workspace:bool,locator_offset:usize,
     last_folder:PathBuf,
-    assets:Arc<GameAssets>,font:UiFont,edit:Workspace,
+    assets:Arc<GameAssets>,font:UiFont,original_art:original_art::OriginalArt,edit:Workspace,
     opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
     camera:Option<Entity>,overlay:Option<Entity>,marker:Option<Entity>,
     image:Option<Handle<Image>>,ui_dirty:bool,last_size:[i32;2],last_pixels:[u32;2],
@@ -125,18 +126,21 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
     let biome_index=biomes.iter().position(|s|s==&edit.state.biome).unwrap_or(0);
     let center=start_center(&edit.state)-Layout::new(PANEL,true,true).offset();
     let pending=Some(prepare(&assets,&edit.state,&stem)?);
+    let original_art=original_art::load(&locations.source);
+    // Report only command mappings, not extracted proprietary images.
+    if fs::create_dir_all(&locations.root).is_ok(){let _=fs::write(locations.root.join("editor-original-art.log"),&original_art.report);}
     let e=Editor{
         show_toolbar:true,show_players:true,show_brushes:true,show_workspace:true,show_status:true,
         workspace_width:PANEL,resize_workspace:false,locator_offset:0,
         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),
-        assets,font,edit,opened:None,pending,camera:None,overlay:None,marker:None,
+        assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
         pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 01)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 02)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     // The map editor is a resizable desktop tool, independent of game fullscreen.
@@ -315,7 +319,7 @@ fn checked(e:&Editor,a:Action)->bool{match a{
 fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     let before=e.layout();
     if !matches!(a,Action::Menu(_)){e.popup=None;}
-    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::Properties){
+    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties){
         e.pan_mode=false;e.pan_drag=None;
     }
     match a{
@@ -397,6 +401,8 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Rotate=>{e.orientation=(e.orientation+1)%4;if e.brush==Brush::Cliff{e.cliff=(e.cliff+1)%84;}}
         Action::Radius(d)=>e.radius=(e.radius as i32+d as i32).clamp(0,8)as u8,
         Action::Tree(d)=>{e.tree=step_u8(e.tree,d,31);e.brush=Brush::Tree;}
+        Action::TreePick(n)=>{e.tree=n.min(31);e.brush=Brush::Tree;}
+        Action::CliffPick(n)=>{e.cliff=n.min(83);e.brush=Brush::Cliff;}
         Action::Cliff(d)=>{e.cliff=step_u8(e.cliff,d,83);e.brush=Brush::Cliff;}
         Action::Amount(d)=>e.amount=(e.amount as i64+d as i64).clamp(100,1_000_000)as u32,
         Action::Size(d)=>e.size_index=(e.size_index as i32+d as i32).rem_euclid(newmap::SIZES.len()as i32)as usize,
@@ -703,16 +709,14 @@ fn tree_rows(e:&Editor)->Vec<TreeRow>{
             match i{
                 0=>for k in 0..8u8{add(if k==0{"Woda".into()}else{format!("Teren {k}")},Action::Brush(Brush::Surface(k)),e.brush==Brush::Surface(k));},
                 1=>{
-                    add("Usuń drzewa".into(),Action::Tree(-(e.tree as i8)),e.brush==Brush::Tree&&e.tree==0);
-                    add(format!("Drzewo {}",e.tree),Action::Brush(Brush::Tree),e.brush==Brush::Tree&&e.tree!=0);
-                    add("Poprzednie drzewo".into(),Action::Tree(-1),false);
-                    add("Następne drzewo".into(),Action::Tree(1),false);
+                    add("Usuń drzewa".into(),Action::TreePick(0),e.brush==Brush::Tree&&e.tree==0);
+                    // Expose the same supported frame indices as the old cycling tool.
+                    // Placement still passes through the authoritative engine validator.
+                    for frame in 1..=31u8{add(format!("Drzewo {frame}"),Action::TreePick(frame),e.brush==Brush::Tree&&e.tree==frame);}
                 },
                 2=>{
-                    add(format!("Klif {}",e.cliff),Action::Brush(Brush::Cliff),e.brush==Brush::Cliff);
-                    add("Poprzedni klif".into(),Action::Cliff(-1),false);
-                    add("Następny klif".into(),Action::Cliff(1),false);
                     add("Usuń klif".into(),Action::Brush(Brush::EraseCliff),e.brush==Brush::EraseCliff);
+                    for frame in 0..=83u8{add(format!("Klif {frame}"),Action::CliffPick(frame),e.brush==Brush::Cliff&&e.cliff==frame);}
                 },
                 _=>for &(id,label) in templates::NEUTRAL_CLASSES{
                     add(label.into(),Action::Brush(Brush::Neutral(id)),e.brush==Brush::Neutral(id));
@@ -741,9 +745,14 @@ fn tree_rows(e:&Editor)->Vec<TreeRow>{
 const COLORS:[[u8;4];8]=[[0,0,192,255],[224,0,0,255],[0,176,0,255],[176,0,176,255],[238,218,0,255],[0,184,184,255],[144,80,0,255],[242,144,0,255]];
 const BLACK:[u8;3]=[0,0,0];
 const GREY:[u8;4]=[192,192,192,255];
-fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool){
+fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool,art:&original_art::OriginalArt){
     c.bevel(r,active);c.hit(r,a);
-    let x=r.x+5;let y=r.y+5;
+    if let Some(icon)=art.icon(id){
+        let x=r.x+(r.w-icon.width as i32)/2;let y=r.y+(r.h-icon.height as i32)/2;
+        c.blit(x,y,icon);
+        return;
+    }
+    let x=r.x+(r.w-16)/2;let y=r.y+(r.h-16)/2;
     let mut fill=|dx,dy,w,h,col|c.fill(Rect{x:x+dx,y:y+dy,w,h},col);
     let k=[0,0,0,255];let white=[255,255,255,255];let dark=[80,80,80,255];
     match id{
@@ -836,7 +845,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
     let tools=[(0,Action::New),(1,Action::Open),(2,Action::Save),(3,Action::Select),(12,Action::Pan),(4,Action::Delete),
         (5,Action::Properties),(6,Action::ToggleWorkspace),(7,Action::Mini),(13,Action::Page(Page::Locator)),(11,Action::Help),(8,Action::Undo),(9,Action::Redo),(10,Action::Fit)];
     for (i,a) in tools{
-        toolbar_icon(&mut c,Rect{x:tx,y:23,w:22,h:26},i,a,i==3&&e.brush==Brush::Select&&!e.pan_mode||i==12&&e.pan_mode||i==7&&e.show_minimap||i==6&&e.show_workspace);
+        toolbar_icon(&mut c,Rect{x:tx,y:23,w:22,h:26},i,a,i==3&&e.brush==Brush::Select&&!e.pan_mode||i==12&&e.pan_mode||i==7&&e.show_minimap||i==6&&e.show_workspace,&e.original_art);
         tx+=23;
         if i==2||i==5||i==9{tx+=5;}
     }
@@ -881,7 +890,8 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
         c.text(x+16,y+1,panel-x-41,&row.label,if row.active{[255,255,255]}else{BLACK});
         c.hit(Rect{x:5,y,w:panel-24,h:18},row.action);
     }
-    if e.category==3&&rows.is_empty(){c.text(10,tree_top+4,panel-35,"Przedmioty: jeszcze brak",BLACK);}
+    if e.category==3&&rows.is_empty(){c.text(10,tree_top+4,panel-35,"Brak zarejestrowanych obiektów modów.",BLACK);}
+    // No item proxies: original inventory items require native record support.
     let sy=tree_top;let sh=tree_end-tree_top;
     c.fill(Rect{x:panel-18,y:sy,w:15,h:sh},[220,220,220,255]);
     c.button(Rect{x:panel-18,y:sy,w:15,h:18},"^",Action::Scroll(-1),false);
