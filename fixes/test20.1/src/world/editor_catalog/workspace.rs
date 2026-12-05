@@ -361,6 +361,57 @@ impl Workspace{
         }
         Ok(Proposal{state:next,selected})
     }
+    /// Group edits are atomic, with a single undo snapshot. A move is
+    /// validated against the final arrangement, not the old positions.
+    pub fn propose_group(&self,ids:&[u16],delta:Option<[i32;2]>,lib:&ObjectLibrary)->crate::Result<State>{
+        if ids.is_empty()||ids.len()>512{return Err("Wybierz od 1 do 512 obiektów".into());}
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
+        let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
+        let header=data(&a,&hn)?;
+        let mut recs=records::decode(data(&a,&on)?,header)?;
+        let mut indices=std::collections::BTreeSet::new();
+        for &id in ids{
+            let i=object_pos(s,id)?;
+            if !indices.insert(i){return Err("Powtórzony obiekt w grupie".into());}
+            let o=&s.mission.objects[i];let r=recs.get(i).ok_or("Brak rekordu")?;
+            if !o.selectable()||!o.name.is_empty()||!o.subtitle.is_empty()||
+                r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||
+                r.payload.len()!=56||!templates::supported_layout(o.class)||
+                !safe_remove(r){
+                return Err("Grupa zawiera nieobsługiwany rekord; nic nie zmieniono".into());
+            }
+        }
+        let mut expected=s.mission.clone();
+        if let Some([dx,dy])=delta{
+            for &i in &indices{
+                let o=&mut expected.objects[i];
+                let x=i64::from(o.x)+i64::from(dx);let y=i64::from(o.y)+i64::from(dy);
+                if x<0||y<0||x>=s.grid.side as i64||y>=s.grid.side as i64{return Err("Grupa wychodzi poza mapę".into());}
+                let cell=[x as u16,y as u16];
+                o.x=cell[0];o.y=cell[1];put_cell(&mut o.data,cell);put_cell(&mut recs[i].payload,cell);
+            }
+            for &i in &indices{
+                let o=&expected.objects[i];
+                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,[o.x,o.y]){
+                    return Err("Grupa nie mieści się na docelowym terenie".into());
+                }
+            }
+        }else{
+            // Same reference safety as the existing single-object delete.
+            if recs.iter().any(|r|!safe_remove(r)){return Err("Usuwanie zablokowane: nieznane odwołania".into());}
+            for &i in indices.iter().rev(){recs.remove(i);expected.objects.remove(i);}
+        }
+        let (objects,h)=records::encode(&recs,header)?;
+        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone()),(hn.clone(),h.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&on)?!=objects.as_slice()||data(&check,&hn)?!=h.as_slice()||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=expected.objects.len()||
+            next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Silnik nie potwierdził operacji grupowej".into());
+        }
+        Ok(next)
+    }
     /// Edit only constructor-backed common unit/building records. Unknown
     /// extensions, named/scripted objects and ambiguous IDs remain read-only.
     pub fn object_stats(&self,id:u16)->crate::Result<ObjectStats>{
