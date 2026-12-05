@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 pub enum TriggerWhen{Start,Destroyed(u16),After(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]}}
+pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]}}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Trigger{pub when:TriggerWhen,pub action:TriggerAction}
 type Res<T>=crate::Result<T>;
@@ -59,6 +59,12 @@ fn group_area_event(ids:&[u16],all:bool,rect:[u16;4])->Res<(Vec<u8>,Event)>{
     for id in ids{body.extend(id.to_le_bytes());}body.push(0);
     body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);
     Ok((body,Event::InArea(Selector{all,ids:ids.to_vec(),..Default::default()},Area{rect:rect.map(|v|v as i16),..Default::default()})))
+}
+fn move_record(ids:&[u16],rect:[u16;4])->Res<(Vec<u8>,Action)>{
+    let (mut body,event)=group_area_event(ids,false,rect)?;
+    let Event::InArea(selector,area)=event else{unreachable!()};
+    body.push(script::order::MOVE);
+    Ok((body,Action::Order(selector,area,script::order::MOVE)))
 }
 fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u8>,Action)>{
     if !(1..=1000).contains(&count)||!(1..=8).contains(&owner)||nation==0||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{return Err("Nieprawidłowe parametry posiłków".into());}
@@ -114,6 +120,9 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
             (15,body,Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()})
+        }
+        TriggerAction::Move{ids,rect}=>{
+            let (body,action)=move_record(ids,*rect)?;(18,body,action)
         }
         TriggerAction::Spawn{class,count,owner,nation,rect}=>{
             let (body,action)=spawn_record(*class,*count,*owner,*nation,*rect)?;(16,body,action)
@@ -256,6 +265,11 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
                 let mut body=mask.to_le_bytes().to_vec();body.push(0);
                 (record(&an,if win{9}else{8},&body)?,format!("{} – G{}",if win{"Zwycięstwo"}else{"Porażka"},mask.trailing_zeros()+1))
             }
+            Action::Order(selector,area,kind) if *kind==script::order::MOVE&&!area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
+                let (body,value)=move_record(&selector.ids,area.rect.map(|v|v as u16))?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,18,&body)?,format!("Ruch: {} jednostek",selector.ids.len()))
+            }
             Action::Spawn{class,count,owner,area,civilization} if !area.around&&area.object==0&&area.radius.is_empty()=>{
                 let n=count.parse::<u16>().map_err(|_|reject())?;
                 if count!=&n.to_string()||area.rect.iter().any(|&v|v<0){return Err(reject().into());}
@@ -359,6 +373,20 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_move_roundtrip(){
+        let h=vec![0;1570];
+        let trigger=Trigger{when:TriggerWhen::After(7),action:TriggerAction::Move{ids:vec![17,18,42],rect:[5,6,9,10]}};
+        let a=append(&h,&[],&[],&[],&trigger).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.actions[1].value,Action::Order(Selector{all:false,ids:vec![17,18,42],..Default::default()},Area{rect:[5,6,9,10],..Default::default()},script::order::MOVE));
+        assert_eq!(editable_timers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        let b=remove_trigger(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1").unwrap();
+        assert!(b.actions.is_empty()&&b.rules.is_empty());
+        assert!(move_record(&[],[0,0,1,1]).is_err());
+        assert!(move_record(&[17,17],[0,0,1,1]).is_err());
+        assert!(move_record(&[17],[2,1,1,2]).is_err());
+    }
     #[test]
     fn editor_trigger_group_in_area_roundtrip(){
         let h=vec![0;1570];
