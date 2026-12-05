@@ -402,7 +402,11 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 .filter_map(|(nation,class,label)|u16::try_from(*class).ok().map(|id|(*nation,id,format!("{}: {label}",race(*nation))))).collect::<Vec<_>>();
             let picked=e.picked_spawn_area.take();
             let selected_unit=selected.is_some_and(|id|e.edit.state.mission.objects.iter().any(|o|o.id==id&&world::class::is_unit(o.class)));
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit){
+            let group=if e.group.len()>1&&e.group.len()<=world::editor_catalog::triggers::MAX_AREA_UNITS&&e.group.iter().all(|&id|{
+                let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
+                found.next().is_some_and(|o|o.selectable()&&o.health>0&&world::class::is_unit(o.class))&&found.next().is_none()
+            }){e.group.clone()}else{vec![]};
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
                         let next=e.edit.propose_trigger(&trigger)?;
