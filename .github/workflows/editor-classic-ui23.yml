@@ -1,7 +1,7 @@
 name: OpenTzar Classic UI 23 - isolated editor validation
 on:
   push:
-    branches: [dev/editor-original-ui-22]
+    branches: [dev/editor-original-ui-23]
   workflow_dispatch:
 permissions:
   contents: read
