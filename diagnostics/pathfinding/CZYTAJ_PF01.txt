@@ -1,0 +1,16 @@
+OPENTZAR – PATHFINDING PF01 – PRYWATNA PACZKA WINDOWS x64
+
+1. W publicznym launcherze kliknij Graj -> Otwórz folder gry.
+2. Zamknij grę. Skopiuj cały folder gry OpenTzar WMP-1.1 do osobnego miejsca.
+3. Rozpakuj CAŁY ZIP do tej kopii, obok OpenTzar.exe, nie do oryginalnego Tzara z GOG.
+4. Uruchom OpenTzarLauncher_PATHFINDING_PF01.exe. Otworzy się zakładka Mody.
+5. Ustaw Ulepszone poruszanie na ON lub OFF. Wróć do Graj i uruchom grę.
+   Przed zmianą trybu zamknij grę. Launcher zapamiętuje wybór.
+
+ON: gra poprawia omijanie przeszkód dla gracza oraz zwykłe marsze AI.
+OFF: klasyczne trasowanie. Żaden tryb nie zmienia decyzji AI o celu ataku.
+Zbiórka wokół kliknięcia jest dla gracza; nie jest to moduł formacji.
+
+Paczka nie podmienia OpenTzar.exe ani publicznego launchera, nie aktualizuje gry
+i nie zmienia zapisów oryginalnej instalacji. Profil tej kopii jest nowy i
+znajduje się w PathfindingPreview. Nie wyłączaj zabezpieczeń systemu.
