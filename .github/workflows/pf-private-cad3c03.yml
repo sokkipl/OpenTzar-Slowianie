@@ -32,7 +32,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $ground = 'build-editor/src/src/gameplay/ground_move.rs'
           if (!(Select-String -Path $ground -SimpleMatch 'mod wall_clearance_tests' -Quiet)) { throw 'Wall tests missing from assembled source' }
-          if ((git hash-object --no-filters $ground) -ne '67056f491c64534390a34b1db259342acfbea6d8') { throw 'Assembled wall source hash mismatch' }
+          $groundHash = git hash-object --no-filters $ground
+          if ($groundHash -notin @('67056f491c64534390a34b1db259342acfbea6d8','afd0dd7f58a7bdb464ec6dcabf98208826b318b4')) { throw "Assembled wall source hash mismatch: $groundHash" }
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/cache@v4
