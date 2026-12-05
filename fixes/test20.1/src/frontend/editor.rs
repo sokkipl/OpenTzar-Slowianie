@@ -411,7 +411,11 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
                 found.next().is_some_and(|o|o.selectable()&&o.health>0&&(world::class::is_unit(o.class)||o.building()))&&found.next().is_none()
             }){candidates}else{vec![]};
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group,&ownership_ids){
+            let mut target_counts=std::collections::BTreeMap::new();
+            for o in &e.edit.state.mission.objects{*target_counts.entry(o.id).or_insert(0usize)+=1;}
+            let targets=e.edit.state.mission.objects.iter().filter(|o|o.id!=0&&o.selectable()&&o.health>0&&(world::class::is_unit(o.class)||o.building())&&target_counts.get(&o.id)==Some(&1))
+                .map(|o|(o.id,format!("#{} – {} – G{}",o.id,world::CLASSES.get(o.class).copied().unwrap_or("?"),o.owner))).collect::<Vec<_>>();
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group,&ownership_ids,&targets){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
                         let next=e.edit.propose_trigger(&trigger)?;
