@@ -4,7 +4,7 @@ use crate::script::{self,Action,Event,Named,Rule,Script,Selector,Area};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum TriggerWhen{Start,Destroyed(u16),After(u32)}
+pub enum TriggerWhen{Start,Destroyed(u16),After(u32),InArea{id:u16,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]}}
@@ -45,6 +45,15 @@ pub fn validate_message(message:&str)->Res<&str>{
     text(message)?;
     Ok(message)
 }
+fn object_area_event(id:u16,rect:[u16;4])->Res<(Vec<u8>,Event)>{
+    if id==0||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{
+        return Err("Nieprawidłowy obiekt lub obszar zdarzenia".into());
+    }
+    let mut body=vec![0,0,0,0,0,0,1,0,1,0];
+    body.extend(id.to_le_bytes());body.push(0);
+    body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);
+    Ok((body,Event::InArea(Selector{all:true,ids:vec![id],..Default::default()},Area{rect:rect.map(|v|v as i16),..Default::default()})))
+}
 fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u8>,Action)>{
     if !(1..=1000).contains(&count)||!(1..=8).contains(&owner)||nation==0||rect.iter().any(|&v|v>i16::MAX as u16)||rect[0]>rect[2]||rect[1]>rect[3]{return Err("Nieprawidłowe parametry posiłków".into());}
     let mut body=class.to_le_bytes().to_vec();body.extend(text(&count.to_string())?);body.push(owner);
@@ -82,6 +91,11 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             body.extend(id.to_le_bytes());body.push(0);
             largest=largest.max(body.len());result.events.extend(record(&en,1001,&body)?);
             (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value:Event::Destroyed(Selector{all:true,ids:vec![id],..Default::default()})}))
+        }
+        TriggerWhen::InArea{id,rect}=>{
+            let (body,value)=object_area_event(id,rect)?;
+            largest=largest.max(body.len());result.events.extend(record(&en,1004,&body)?);
+            (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value}))
         }
     };
     let (kind,body,expected_action)=match &trigger.action{
@@ -207,12 +221,21 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let event=if r.condition=="1"{None}else{
             if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
             let ev=parsed.events.iter().find(|x|x.name==en).ok_or_else(reject)?;
-            let Event::Destroyed(selector)=&ev.value else{return Err(reject().into());};
+            let selector=match &ev.value{Event::Destroyed(s)|Event::InArea(s,_)=>s,_=>return Err(reject().into())};
             if selector.ids.len()!=1||selector.ids[0]==0{return Err(reject().into());}
             let id=selector.ids[0];
-            if ev.value!=Event::Destroyed(Selector{all:true,ids:vec![id],..Default::default()}){return Err(reject().into());}
-            let mut body=vec![0,0,0,0,0,0,1,0,1,0];body.extend(id.to_le_bytes());body.push(0);
-            if record(&en,1001,&body)?.as_slice()!=&events[raw_range(events,&en).ok_or_else(reject)?]{return Err(reject().into());}
+            let (kind,body,expected)=match &ev.value{
+                Event::Destroyed(_)=>{
+                    let mut body=vec![0,0,0,0,0,0,1,0,1,0];body.extend(id.to_le_bytes());body.push(0);
+                    (1001,body,Event::Destroyed(Selector{all:true,ids:vec![id],..Default::default()}))
+                }
+                Event::InArea(_,area) if !area.around&&area.object==0&&area.radius.is_empty()&&area.rect.iter().all(|&v|v>=0)=>{
+                    let (body,value)=object_area_event(id,area.rect.map(|v|v as u16))?;
+                    (1004,body,value)
+                }
+                _=>return Err(reject().into()),
+            };
+            if ev.value!=expected||record(&en,kind,&body)?.as_slice()!=&events[raw_range(events,&en).ok_or_else(reject)?]{return Err(reject().into());}
             Some(en)
         };
         let a=parsed.actions.iter().find(|x|x.name==an).ok_or_else(reject)?;
@@ -326,6 +349,21 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_in_area_roundtrip(){
+        let h=vec![0;1570];
+        let trigger=Trigger{when:TriggerWhen::InArea{id:17,rect:[3,4,8,9]},action:TriggerAction::Message("Cel".into())};
+        let a=append(&h,&[],&[],&[],&trigger).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.events[0].value,Event::InArea(Selector{all:true,ids:vec![17],..Default::default()},Area{rect:[3,4,8,9],..Default::default()}));
+        assert_eq!(parsed.rules[0].condition,"ot_event_1");
+        assert_eq!(removable_triggers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        let b=remove_trigger(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1").unwrap();
+        assert!(b.events.is_empty()&&b.actions.is_empty()&&b.rules.is_empty());
+        assert!(object_area_event(0,[3,4,8,9]).is_err());
+        assert!(object_area_event(17,[8,4,3,9]).is_err());
+        assert!(object_area_event(17,[3,4,65535,9]).is_err());
+    }
     #[test]
     fn editor_trigger_edit_spawn(){
         let h=vec![0;1570];let class=crate::world::class::PEON as u16;
