@@ -123,6 +123,27 @@ impl ObjectStats{
         p[4..8].copy_from_slice(&flags.to_le_bytes());Ok(())
     }
 }
+/// Only fields whose exact original header representation is known.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ScenarioSettings {
+    pub no_fog:bool,pub explored:bool,pub population:u16,
+}
+impl ScenarioSettings {
+    fn read(h:&[u8])->EditResult<Self>{
+        if h.len()<0x132{return Err("Niepełny nagłówek scenariusza");}
+        Ok(Self{no_fog:h[0x4e]!=0,explored:h[0x4f]!=0,
+            population:u16::from_le_bytes([h[0x128],h[0x129]])})
+    }
+    fn patch(self,h:&mut [u8])->EditResult<()>{
+        let old=Self::read(h)?;
+        if self.population==0&&old.population!=0{return Err("Limit populacji musi być większy od zera");}
+        // Preserve even noncanonical legacy boolean representations if unchanged.
+        if self.no_fog!=old.no_fog{h[0x4e]=u8::from(self.no_fog);}
+        if self.explored!=old.explored{h[0x4f]=u8::from(self.explored);}
+        if self.population!=old.population{put_word(h,0x128,self.population);}
+        Ok(())
+    }
+}
 pub struct Proposal{ pub state:State, pub selected:Option<u16> }
 pub struct Workspace{
     original:Vec<u8>,
@@ -360,6 +381,70 @@ impl Workspace{
             if data(&check,&kn)?!=k.as_slice(){return Err("Dane graczy nie zgadzaja sie".into());}
         }
         Ok(Proposal{state:next,selected})
+    }
+    pub fn scenario_settings(&self)->crate::Result<ScenarioSettings>{
+        let a=hpfs::read(&self.state.bytes)?;
+        Ok(ScenarioSettings::read(data(&a,&key(&self.state.grid,"header"))?)?)
+    }
+    /// Header-only edits are independent of script IDs and record offsets.
+    /// Keep all existing members, including scripts, byte-identical.
+    pub fn propose_scenario_settings(&self,value:ScenarioSettings)->crate::Result<State>{
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+        let hn=key(&s.grid,"header");let mut header=data(&a,&hn)?.to_vec();
+        value.patch(&mut header)?;
+        let next=self.rewrite(&a,BTreeMap::from([(hn.clone(),header.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if a.files.keys().ne(check.files.keys())||data(&check,&hn)?!=header.as_slice()||
+            a.files.iter().any(|(k,m)|k!=&hn&&check.files[k].data!=m.data)||
+            next.grid.side!=s.grid.side||next.grid.cells!=s.grid.cells||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Zmiana ustawień naruszyła dane mapy".into());
+        }
+        let mut rules=s.mission.game_rules.clone();
+        rules.no_fog=value.no_fog;rules.explored=value.explored;rules.population=value.population as usize;
+        if next.mission.game_rules!=rules{return Err("Silnik nie potwierdził ustawień".into());}
+        Ok(next)
+    }
+    /// Parse through the same interpreter as the game. Do not silently use the
+    /// empty fallback script installed by the map loader on a malformed member.
+    pub fn scenario_report(&self)->crate::Result<String>{
+        use std::fmt::Write as _;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+        let h=data(&a,&key(&s.grid,"header"))?;
+        let counts=crate::script::counts(h);
+        let member=|suffix:&str|a.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let mut report=format!("ZDARZENIA: {} | AKCJE: {} | REGUŁY: {}\n",counts[0],counts[1],counts[2]);
+        for suffix in ["events","actions","rules"]{
+            let _=writeln!(report,".{suffix}: {} bajtów",member(suffix).len());
+        }
+        match crate::script::Script::parse(counts,member("events"),member("actions"),member("rules")){
+            Ok(script)=>{
+                let _=writeln!(report,"\nOdczyt silnika: {} zdarzeń, {} akcji, {} reguł.\n",script.events.len(),script.actions.len(),script.rules.len());
+                // Bound the text while formatting, even for large maps.
+                struct Limited{ text:String,remaining:usize }
+                impl std::fmt::Write for Limited{
+                    fn write_str(&mut self,s:&str)->std::fmt::Result{
+                        if s.len()>self.remaining{return Err(std::fmt::Error);}
+                        self.text.push_str(s);self.remaining-=s.len();Ok(())
+                    }
+                }
+                let mut out=Limited{text:String::new(),remaining:24000};
+                for (i,event) in script.events.iter().enumerate(){
+                    if writeln!(out,"Zdarzenie {}: {event:?}",i+1).is_err(){break;}
+                }
+                for (i,action) in script.actions.iter().enumerate(){
+                    if writeln!(out,"Akcja {}: {action:?}",i+1).is_err(){break;}
+                }
+                for (i,rule) in script.rules.iter().enumerate(){
+                    if writeln!(out,"Reguła {}: {rule:?}",i+1).is_err(){break;}
+                }
+                report.push_str(&out.text);
+                if out.remaining<24000{report.push_str("\nPodgląd tekstowy ograniczony do 24 kB. Dane mapy nie są zmieniane.\n");}
+            }
+            Err(err)=>{let _=writeln!(report,"\nNie można odczytać skryptu: {err:?}.\nEdycja wyzwalaczy jest niedostępna; dane pozostają nienaruszone.");}
+        }
+        Ok(report)
     }
     /// Group edits are atomic, with a single undo snapshot. A move is
     /// validated against the final arrangement, not the old positions.
@@ -654,5 +739,41 @@ mod group_transaction_tests{
         doc.commit(next);
         let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
         assert_eq!(doc.state.mission.objects.len(),3);
+    }
+}
+
+#[cfg(test)]
+mod scenario_editor_tests{
+    use super::*;
+    #[test]
+    fn editor_scenario_settings_and_scripts_roundtrip(){
+        let original=include_bytes!("fixtures/legacy-scenario-v0.wmp").to_vec();
+        let mut doc=Workspace::open(original.clone()).unwrap();
+        let old=doc.scenario_settings().unwrap();
+        let settings=ScenarioSettings{no_fog:!old.no_fog,explored:!old.explored,population:300};
+        let report=doc.scenario_report().unwrap();
+        assert!(report.contains("1 zdarzeń, 1 akcji, 1 reguł"));
+        let next=doc.propose_scenario_settings(settings).unwrap();
+        let a=hpfs::read(&original).unwrap();let b=hpfs::read(&next.bytes).unwrap();
+        let hn=key(&doc.state.grid,"header");
+        for (k,m) in &a.files{
+            if k!=&hn{assert_eq!(m.data,b.files[k].data);}
+            else{
+                for (i,(x,y)) in m.data.iter().zip(&b.files[k].data).enumerate(){
+                    if ![0x4e,0x4f,0x128,0x129].contains(&i){assert_eq!(x,y);}
+                }
+            }
+        }
+        doc.commit(next);assert_eq!(doc.scenario_settings().unwrap(),settings);
+        assert_eq!(doc.scenario_report().unwrap(),report);
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,original);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
+        assert_eq!(doc.scenario_settings().unwrap(),settings);
+        assert!(doc.propose_scenario_settings(ScenarioSettings{population:0,..settings}).is_err());
+    }
+    #[test]
+    fn editor_scenario_legacy_header_noop(){
+        let mut h=vec![0;0x132];h[0x4e]=7;h[0x4f]=2;put_word(&mut h,0x128,200);
+        let old=h.clone();ScenarioSettings::read(&h).unwrap().patch(&mut h).unwrap();assert_eq!(h,old);
     }
 }
