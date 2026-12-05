@@ -10,12 +10,14 @@ pixels = (bytes((0, 0, 255))*16 + bytes((0, 255, 0))*16)*h
 header = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(pixels), 0, 0, 0, 0)
 (out / "toolbar.bmp").write_bytes(struct.pack("<2sIHHI", b"BM", 54+len(pixels), 0, 0, 54)+header+pixels)
 (out / "fixture.rc").write_text("""
-101 BITMAP "toolbar.bmp"
-101 241
+128 BITMAP "toolbar.bmp"
+128 TOOLBAR 16, 16
 BEGIN
-    1, 16, 16, 3, 33001, 0, 33002
+    BUTTON 33001
+    SEPARATOR
+    BUTTON 33002
 END
-102 MENU
+128 MENU
 BEGIN
     POPUP "&File"
     BEGIN
