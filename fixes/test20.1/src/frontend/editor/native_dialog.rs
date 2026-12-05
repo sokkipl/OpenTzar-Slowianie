@@ -250,8 +250,45 @@ fn diplomacy_form(players:&[(u8,String)])->Form{
     f.add(6001,[102,32,210,100],"",Kind::Combo(names,1));
     f.label([8,60,90,10],"Relacja:");
     f.add(6002,[102,57,210,70],"",Kind::Combo(vec!["Wróg".into(),"Neutralność".into(),"Sojusz".into()],2));
-    f.label([8,84,304,30],"Relacja jest kierunkowa. Dla wzajemnej zmiany utwórz drugi wyzwalacz z odwrotnymi królestwami.");
+    f.label([8,84,304,30],"Wypowiedzenie wojny działa jednostronnie. Neutralność i sojusz wymagają dwóch zgodnych ofert.");
     f.buttons([202,126,50,14],[262,126,50,14]);f
+}
+use retzar::world::editor_catalog::workspace::InitialDiplomacy;
+fn initial_diplomacy_form(from:u8,to:u8,word:u32,diagonal:u32)->Form{
+    let mut f=Form{title:format!("Dyplomacja początkowa G{from} → G{to}"),w:340,h:218,controls:vec![]};
+    let relation=match DiplomaticRelation::from_attitude(word){DiplomaticRelation::Enemy=>0,DiplomaticRelation::Neutral=>1,DiplomaticRelation::Ally=>2};
+    f.label([8,10,140,10],"Relacja:");
+    f.add(6400,[154,7,178,70],"",Kind::Combo(vec!["Wróg".into(),"Neutralność".into(),"Sojusz".into()],relation));
+    for (i,(label,bit)) in [("Wspólna wizja",1),("Wspólne zasoby",2),("Sterowanie jednostkami",4),("Wspólne zwycięstwo G źródłowego",8)].into_iter().enumerate(){
+        let y=35+i as i16*23;
+        f.label([8,y,145,10],label);
+        let set=if bit==8{diagonal&8!=0}else{word&bit!=0};
+        f.add(6401+i as u16,[154,y-3,178,50],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],usize::from(set)));
+    }
+    f.label([8,127,145,10],"Zastosuj także odwrotnie:");
+    f.add(6405,[154,124,178,50],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],1));
+    f.label([8,151,324,37],"Współdzielenie wizji, zasobów i jednostek działa tylko dla sojuszu. Wspólne zwycięstwo dotyczy królestwa źródłowego.");
+    f.buttons([222,196,50,14],[282,196,50,14]);f
+}
+fn initial_diplomacy_values(from:u8,to:u8,v:&[u32])->Option<InitialDiplomacy>{
+    if v.len()!=6||from==to||!(1..=8).contains(&from)||!(1..=8).contains(&to)||v[1..].iter().any(|&x|x>1){return None;}
+    let relation=match v[0]{0=>DiplomaticRelation::Enemy,1=>DiplomaticRelation::Neutral,2=>DiplomaticRelation::Ally,_=>return None};
+    let sharing=if relation==DiplomaticRelation::Ally{v[1]|v[2]<<1|v[3]<<2}else{0};
+    Some(InitialDiplomacy{from,to,relation,sharing,mutual:v[5]==1,shared_victory:v[4]==1})
+}
+pub fn initial_diplomacy(owner:isize,players:&[(u8,String)],matrix:&[u32;64])->Dialog<InitialDiplomacy>{
+    if players.len()<2{return Dialog::Unavailable;}
+    let mut pairs=Vec::new();
+    for (a,an) in players{for (b,bn) in players{if a!=b{pairs.push((*a,*b,format!("G{a} {an} → G{b} {bn}")));}}}
+    let i=match campaign_combo(owner,"Dyplomacja początkowa","Wybierz dwa aktywne królestwa:",pairs.iter().map(|(_,_,s)|s.clone()).collect()){
+        Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+    };
+    let Some(&(from,to,_))=pairs.get(i)else{return Dialog::Unavailable;};
+    let a=from as usize-1;let b=to as usize-1;
+    match show(owner,initial_diplomacy_form(from,to,matrix[a*8+b],matrix[a*9])){
+        Dialog::Accepted(v)=>initial_diplomacy_values(from,to,&v).map_or(Dialog::Unavailable,Dialog::Accepted),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
 }
 fn diplomacy_values(v:&[u32],players:&[(u8,String)])->Option<TriggerAction>{
     if v.len()!=3{return None;}
@@ -848,6 +885,14 @@ mod trigger_dialog_tests{
         let picked=spawn_form(&players,&units,64,Some(&old),Some([5,6,40,41]));
         let vals=picked.controls.iter().filter_map(|c|match &c.kind{Kind::Bounded(n,_)=>Some(*n),_=>None}).collect::<Vec<_>>();
         assert_eq!(vals,[12,5,6,40,41]);
+    }
+    #[test]
+    fn editor_scenario_initial_diplomacy_dialog(){
+        let f=initial_diplomacy_form(1,2,0x47,8);
+        assert!(!template(&f).is_empty());
+        assert_eq!(initial_diplomacy_values(1,2,&[2,1,1,1,1,1]),Some(InitialDiplomacy{from:1,to:2,relation:DiplomaticRelation::Ally,sharing:7,mutual:true,shared_victory:true}));
+        assert_eq!(initial_diplomacy_values(1,2,&[0,1,1,1,0,0]).unwrap().sharing,0);
+        assert!(initial_diplomacy_values(1,1,&[2,1,1,1,1,1]).is_none());
     }
     #[test]
     fn editor_campaign_native_form(){
