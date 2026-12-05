@@ -443,6 +443,11 @@ impl Workspace{
             }
             if rect.iter().any(|&v|v as usize>=s.grid.side as usize){return Err("Obszar zdarzenia poza mapą".into());}
         }
+        if let TriggerAction::Diplomacy{from,to,..}=&trigger.action{
+            if from==to||[*from,*to].iter().any(|&p|!(1..=8).contains(&p)||!s.mission.kingdoms.get(p as usize-1).is_some_and(|k|k.active)){
+                return Err("Wybierz dwa różne aktywne królestwa".into());
+            }
+        }
         if let TriggerAction::Win(p)|TriggerAction::Lose(p)=&trigger.action{
             if *p==0||!s.mission.kingdoms.get(*p as usize-1).is_some_and(|k|k.active){
                 return Err("Wybierz aktywne królestwo".into());
