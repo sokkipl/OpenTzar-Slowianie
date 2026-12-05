@@ -325,6 +325,35 @@ impl Workspace{
         }
         Ok(Proposal{state:next,selected})
     }
+    /// One transaction for the full Kingdom Resources dialog. Do not touch
+    /// any other kingdom fields, objects, scripts, IDs or original file.
+    pub fn propose_resources(&self,values:[[u32;4];8])->crate::Result<State>{
+        let s=&self.state;
+        let a=hpfs::read(&s.bytes)?;
+        no_scripts(s,&a)?;
+        let kn=key(&s.grid,"kingdominfo");
+        let mut bytes=data(&a,&kn)?.to_vec();
+        if bytes.len()!=8*152{return Err("Nieprawidłowe dane graczy".into());}
+        for (p,row) in bytes.chunks_exact_mut(152).zip(values){
+            for (i,n) in row.into_iter().enumerate(){
+                if n>1_000_000_000{return Err("Nieprawidłowa ilość surowca".into());}
+                p[68+4*i..72+4*i].copy_from_slice(&n.to_le_bytes());
+            }
+        }
+        let next=self.rewrite(&a,BTreeMap::from([(kn.clone(),bytes.clone())]))?;
+        if next.grid.side!=s.grid.side||next.grid.cells!=s.grid.cells||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Zmiana surowców naruszyła dane mapy".into());
+        }
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&kn)?!=bytes.as_slice()||
+            next.mission.kingdoms.len()!=8||
+            next.mission.kingdoms.iter().zip(values).any(|(k,v)|k.resources!=v){
+            return Err("Kontrola surowców przez silnik nieudana".into());
+        }
+        Ok(next)
+    }
     pub fn save_as(&self,path:&Path)->crate::Result<()>{
         let expected=&self.state;
         let container = Container::from_bytes(expected.bytes.clone())?;
@@ -376,5 +405,38 @@ mod tests{
         assert!(safe_remove(&r));
         r.payload[30]=1;assert!(!safe_remove(&r));
         r.payload[30]=0;r.payload.resize(88,0);assert!(!safe_remove(&r));
+    }
+}
+
+#[cfg(test)]
+mod native_resource_tests{
+    use super::*;
+    #[test]
+    fn editor_native_dialog_resources_transaction(){
+        let raw=super::super::newmap::create(64,"grass").unwrap();
+        let mut doc=Workspace::open(raw.clone()).unwrap();
+        let values=std::array::from_fn(|i|std::array::from_fn(|j|(i*100+j*7)as u32));
+        let next=doc.propose_resources(values).unwrap();
+        assert_eq!(doc.state.bytes,raw);
+        let before=hpfs::read(&raw).unwrap();
+        let after=hpfs::read(&next.bytes).unwrap();
+        let kn=key(&doc.state.grid,"kingdominfo");
+        for (k,v) in &before.files{
+            if k!=&kn{assert_eq!(after.files[k].data,v.data);}
+            else{
+                for (p,q) in v.data.chunks_exact(152).zip(after.files[k].data.chunks_exact(152)){
+                    assert_eq!(&p[..68],&q[..68]);assert_eq!(&p[84..],&q[84..]);
+                }
+            }
+        }
+        doc.commit(next);
+        for (k,row) in doc.state.mission.kingdoms.iter().zip(values){assert_eq!(k.resources,row);}
+        let undo=doc.undo_preview().unwrap().unwrap();
+        doc.commit_undo(undo);assert_eq!(doc.state.bytes,raw);
+        let redo=doc.redo_preview().unwrap().unwrap();
+        doc.commit_redo(redo);
+        let mut invalid=values;invalid[7][3]=1_000_000_001;
+        let saved=doc.state.bytes.clone();
+        assert!(doc.propose_resources(invalid).is_err());assert_eq!(doc.state.bytes,saved);
     }
 }
