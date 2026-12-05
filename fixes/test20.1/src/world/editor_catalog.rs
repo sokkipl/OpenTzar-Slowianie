@@ -12,6 +12,7 @@ pub mod paint;
 pub mod workspace;
 pub mod newmap;
 pub mod triggers;
+pub mod campaign;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
