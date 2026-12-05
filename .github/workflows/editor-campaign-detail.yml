@@ -1,0 +1,41 @@
+name: OpenTzar campaign format detail
+on:
+  push:
+    branches: [dev/editor-campaign-01]
+    paths:
+      - '.github/workflows/editor-campaign-detail.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect campaign catalog, transitions, archive and editor contracts
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for name in ["scenario.rs","archive.rs","world/editor_catalog.rs","frontend/editor/file_dialog.rs"]:
+              p=root/name
+              if not p.exists(): continue
+              print(f"--- {name} ---")
+              for i,line in enumerate(p.read_text(encoding="utf-8").splitlines()):
+                  print(f"{i+1}: {line}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
