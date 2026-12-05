@@ -170,7 +170,20 @@ mod tests{
         assert_eq!(validate_message("  Witaj!  ").unwrap(),"Witaj!");
         assert!(validate_message("   ").is_err());
         assert!(validate_message("a\0b").is_err());
-        assert!(validate_message("🙂").is_err());
+        // The engine can preserve UTF-8 in legacy text. Test the actual
+        // codec contract rather than assuming every non-CP1250 character fails.
+        for sample in ["Zażółć gęślą jaźń","🙂","漢字"]{
+            let bytes=crate::assets::legacy_bytes(sample);
+            let lossless=crate::assets::legacy_text(&bytes)==sample;
+            assert_eq!(validate_message(sample).is_ok(),lossless);
+            if lossless{
+                let h=vec![0;1570];
+                let trigger=Trigger{when:TriggerWhen::Start,action:TriggerAction::Message(sample.into())};
+                let m=append(&h,&[],&[],&[],&trigger).unwrap();
+                let parsed=Script::parse(script::counts(&m.header),&m.events,&m.actions,&m.rules).unwrap();
+                assert!(matches!(&parsed.actions[0].value,Action::Message{text,..} if text==sample));
+            }
+        }
         assert!(validate_message(&"x".repeat(501)).is_err());
         assert!(validate_message(&"x".repeat(500)).is_ok());
     }
