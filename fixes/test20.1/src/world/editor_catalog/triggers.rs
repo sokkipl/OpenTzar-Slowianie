@@ -269,6 +269,36 @@ pub fn edit_timer(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji czasu".into());}
     Ok(result)
 }
+/// Only edit canonical editor-owned Spawn records; never rewrite foreign script dependencies.
+pub fn editable_spawns(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,TriggerAction)>>{
+    let choices=canonical_removals(header,events,actions,rules)?;
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let mut out=Vec::new();
+    for choice in choices{
+        let a=parsed.actions.iter().find(|a|a.name==choice.action).ok_or("Brak akcji")?;
+        if let Action::Spawn{class,count,owner,area,civilization}=&a.value{
+            out.push((choice.rule,TriggerAction::Spawn{class:*class,count:count.parse::<u16>()?,owner:*owner,nation:*civilization,rect:area.rect.map(|v|v as u16)}));
+        }
+    }
+    Ok(out)
+}
+pub fn edit_spawn(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,action:&TriggerAction)->Res<Members>{
+    let TriggerAction::Spawn{class,count,owner,nation,rect}=action else{return Err("Wymagana akcja posiłków".into());};
+    let (body,value)=spawn_record(*class,*count,*owner,*nation,*rect)?;
+    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak wyzwalacza")?;
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    let a=expected.actions.iter_mut().find(|a|a.name==choice.action).ok_or("Brak akcji")?;
+    if !matches!(&a.value,Action::Spawn{..}){return Err("Wyzwalacz nie tworzy jednostek".into());}
+    a.value=value;
+    let range=raw_range(actions,&choice.action).ok_or("Brak rekordu akcji")?;
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.actions.splice(range,record(&choice.action,16,&body)?);
+    let mut counts=script::counts(header);
+    counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
+    result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji posiłków".into());}
+    Ok(result)
+}
 pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
     Ok(canonical_removals(header,events,actions,rules)?.into_iter().map(|r|(r.rule,r.label)).collect())
 }
@@ -296,6 +326,23 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_edit_spawn(){
+        let h=vec![0;1570];let class=crate::world::class::PEON as u16;
+        let old=TriggerAction::Spawn{class,count:5,owner:1,nation:1,rect:[2,3,8,9]};
+        let new=TriggerAction::Spawn{class,count:42,owner:2,nation:4,rect:[10,11,30,31]};
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(5),action:old.clone()}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::Start,action:TriggerAction::Win(1)}).unwrap();
+        assert_eq!(editable_spawns(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_rule_1".into(),old)]);
+        let c=edit_spawn(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1",&new).unwrap();
+        assert_eq!(c.events,b.events);assert_eq!(c.rules,b.rules);
+        assert!(c.actions.ends_with(&b.actions[a.actions.len()..]));
+        assert_eq!(editable_spawns(&c.header,&c.events,&c.actions,&c.rules).unwrap(),vec![("ot_rule_1".into(),new.clone())]);
+        assert_eq!(editable_timers(&c.header,&c.events,&c.actions,&c.rules).unwrap(),vec![("ot_rule_1".into(),5)]);
+        assert!(edit_spawn(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_2",&new).is_err());
+        let mut foreign=b.rules.clone();foreign[0]=b'x';
+        assert!(edit_spawn(&b.header,&b.events,&b.actions,&foreign,"ot_rule_1",&new).is_err());
+    }
     #[test]
     fn editor_trigger_spawn_roundtrip(){
         let h=vec![0;1570];
