@@ -162,6 +162,67 @@ pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&st
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji komunikatu".into());}
     Ok(result)
 }
+// Deletion is deliberately limited to scripts consisting entirely of the
+// canonical records written by this editor. No foreign references are guessed.
+struct Removal{rule:String,action:String,event:Option<String>,label:String}
+fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<Removal>>{
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let reject=||"Usuwanie dostępne tylko dla prostych wyzwalaczy OpenTzara bez obcych zależności";
+    let mut out=Vec::new();let mut used_actions=BTreeSet::new();let mut used_events=BTreeSet::new();
+    for r in &parsed.rules{
+        let serial=r.name.strip_prefix("ot_rule_").and_then(|n|n.parse::<u16>().ok()).filter(|n|*n>0).ok_or_else(reject)?;
+        if r.name!=format!("ot_rule_{serial}"){return Err(reject().into());}
+        let an=format!("ot_action_{serial}");let en=format!("ot_event_{serial}");
+        if r.actions.len()!=1||r.actions[0]!=an||!used_actions.insert(an.clone()){return Err(reject().into());}
+        let mut body=text(&r.condition)?;body.extend(text(&an)?);
+        if record(&r.name,1,&body)?.as_slice()!=&rules[raw_range(rules,&r.name).ok_or_else(reject)?]{return Err(reject().into());}
+        let event=if r.condition=="1"{None}else{
+            if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
+            let ev=parsed.events.iter().find(|x|x.name==en).ok_or_else(reject)?;
+            let Event::Destroyed(selector)=&ev.value else{return Err(reject().into());};
+            if selector.ids.len()!=1||selector.ids[0]==0{return Err(reject().into());}
+            let id=selector.ids[0];
+            if ev.value!=Event::Destroyed(Selector{all:true,ids:vec![id],..Default::default()}){return Err(reject().into());}
+            let mut body=vec![0,0,0,0,0,0,1,0,1,0];body.extend(id.to_le_bytes());body.push(0);
+            if record(&en,1001,&body)?.as_slice()!=&events[raw_range(events,&en).ok_or_else(reject)?]{return Err(reject().into());}
+            Some(en)
+        };
+        let a=parsed.actions.iter().find(|x|x.name==an).ok_or_else(reject)?;
+        let (raw,label)=match &a.value{
+            Action::Message{text:msg,image,title} if image.is_empty()&&title=="OpenTzar"=>(message_record(&an,msg)?,format!("Komunikat: {}",msg.chars().take(48).collect::<String>())),
+            Action::Win(mask,extra)|Action::Lose(mask,extra) if extra.is_empty()&&mask.is_power_of_two()&&*mask<=128=>{
+                let win=matches!(&a.value,Action::Win(..));
+                let mut body=mask.to_le_bytes().to_vec();body.push(0);
+                (record(&an,if win{9}else{8},&body)?,format!("{} – G{}",if win{"Zwycięstwo"}else{"Porażka"},mask.trailing_zeros()+1))
+            }
+            _=>return Err(reject().into()),
+        };
+        if raw.as_slice()!=&actions[raw_range(actions,&an).ok_or_else(reject)?]{return Err(reject().into());}
+        out.push(Removal{rule:r.name.clone(),action:an,event,label});
+    }
+    if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
+    Ok(out)
+}
+pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
+    Ok(canonical_removals(header,events,actions,rules)?.into_iter().map(|r|(r.rule,r.label)).collect())
+}
+pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str)->Res<Members>{
+    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==name).ok_or("Brak wyzwalacza")?;
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.rules.drain(raw_range(rules,&choice.rule).ok_or("Brak reguły")?);
+    result.actions.drain(raw_range(actions,&choice.action).ok_or("Brak akcji")?);
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    expected.rules.retain(|r|r.name!=choice.rule);
+    expected.actions.retain(|a|a.name!=choice.action);
+    if let Some(event)=&choice.event{
+        result.events.drain(raw_range(events,event).ok_or("Brak zdarzenia")?);
+        expected.events.retain(|e|&e.name!=event);
+    }
+    let counts=[expected.rules.len()as u16,expected.actions.len()as u16,expected.events.len()as u16,script::counts(header)[3]];
+    for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził usunięcia wyzwalacza".into());}
+    Ok(result)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -186,6 +247,22 @@ mod tests{
         }
         assert!(validate_message(&"x".repeat(501)).is_err());
         assert!(validate_message(&"x".repeat(500)).is_ok());
+    }
+    #[test]
+    fn editor_trigger_remove_preserves_other_records(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::Destroyed(123),action:TriggerAction::Win(4)}).unwrap();
+        assert_eq!(removable_triggers(&b.header,&b.events,&b.actions,&b.rules).unwrap().len(),2);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1").unwrap();
+        assert_eq!(c.events,b.events);assert_eq!(&c.actions[..],&b.actions[a.actions.len()..]);assert_eq!(&c.rules[..],&b.rules[a.rules.len()..]);
+        assert_eq!(script::counts(&c.header)[..3],[1,1,1]);
+        let d=remove_trigger(&c.header,&c.events,&c.actions,&c.rules,"ot_rule_2").unwrap();
+        assert!(d.actions.is_empty()&&d.events.is_empty()&&d.rules.is_empty());
+        assert_eq!(script::counts(&d.header)[..3],[0,0,0]);
+        assert!(remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"missing").is_err());
+        let mut foreign=b.rules.clone();foreign[0]=b'x';
+        assert!(remove_trigger(&b.header,&b.events,&b.actions,&foreign,"ot_rule_2").is_err());
     }
     #[test]
     fn editor_trigger_edit_message(){

@@ -451,6 +451,17 @@ impl Workspace{
         let result=super::triggers::edit_message(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,message)?;
         self.rewrite_trigger(&archive,result)
     }
+    pub fn removable_triggers(&self)->crate::Result<Vec<(String,String)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::removable_triggers(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_remove_trigger(&self,name:&str)->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::remove_trigger(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name)?;
+        self.rewrite_trigger(&archive,result)
+    }
     fn rewrite_trigger(&self,archive:&hpfs::Archive,result:super::triggers::Members)->crate::Result<State>{
         let s=&self.state;
         let changes=BTreeMap::from([(key(&s.grid,"header"),result.header),(key(&s.grid,"events"),result.events),(key(&s.grid,"actions"),result.actions),(key(&s.grid,"rules"),result.rules)]);
@@ -842,6 +853,22 @@ mod scenario_editor_tests{
 mod trigger_workspace_tests{
     use super::*;
     use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+    #[test]
+    fn editor_trigger_remove_reopen_and_undo(){
+        let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let mut doc=Workspace::open(before.clone()).unwrap();
+        let next=doc.propose_remove_trigger("ot_rule_1").unwrap();doc.commit(next);
+        assert!(doc.state.mission.script.rules.is_empty());
+        let reopened=Workspace::open(doc.state.bytes.clone()).unwrap();
+        assert!(reopened.removable_triggers().unwrap().is_empty());
+        let archive=hpfs::read(&reopened.state.bytes).unwrap();
+        assert!(no_scripts(&reopened.state,&archive).is_ok());
+        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);assert_eq!(doc.state.bytes,before);
+        let next=doc.redo_preview().unwrap().unwrap();doc.commit_redo(next);
+        assert!(doc.state.mission.script.rules.is_empty());
+    }
     #[test]
     fn editor_trigger_edit_message_reopen(){
         let mut doc=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();

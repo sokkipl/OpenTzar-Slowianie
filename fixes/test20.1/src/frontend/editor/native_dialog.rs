@@ -210,6 +210,20 @@ pub fn edit_trigger_message(owner:isize,choices:&[(String,String)])->Dialog<(Str
         _=>Dialog::Unavailable,
     }
 }
+pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
+    if choices.is_empty(){return Dialog::Unavailable;}
+    let mut f=Form{title:"Usuń wyzwalacz".into(),w:320,h:110,controls:vec![]};
+    f.label([8,8,304,10],"Wybierz regułę do usunięcia:");
+    let labels=choices.iter().map(|(name,label)|format!("{name}: {label}")).collect();
+    f.add(5300,[8,22,304,130],"",Kind::Combo(labels,0));
+    f.label([8,44,304,25],"OK usuwa regułę i jej własną akcję oraz zdarzenie. Można cofnąć zmianę.");
+    f.buttons([202,88,50,14],[262,88,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1=>choices.get(v[0]as usize).map_or(Dialog::Unavailable,|(name,_)|Dialog::Accepted(name.clone())),
+        Dialog::Cancelled=>Dialog::Cancelled,
+        _=>Dialog::Unavailable,
+    }
+}
 // Standard DLGTEMPLATE, serialized into DWORD-aligned storage.
 fn template(form:&Form)->Vec<u32>{
     fn word(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
