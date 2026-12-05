@@ -108,3 +108,8 @@ pub fn error(_owner:isize,text:&str){
     #[cfg(windows)] {message(_owner,text,0x10);}
     #[cfg(not(windows))] {retzar::picker::error(text);}
 }
+
+pub fn info(_owner:isize,text:&str){
+    #[cfg(windows)] {message(_owner,text,0x40);}
+    #[cfg(not(windows))] {retzar::picker::error(text);}
+}
