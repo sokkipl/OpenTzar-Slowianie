@@ -32,7 +32,7 @@ enum Page{Objects,Terrain,Players,New,Properties,Locator}
 enum Brush{Select,Place(u8,usize),Scenery(usize),Neutral(usize),Duplicate(u16),Surface(u8),Tree,Cliff,EraseCliff,Start}
 #[derive(Clone,Copy)]
 enum Action{
-    Open,New,Save,SaveAs,Undo,Redo,Fit,Delete,Copy,Select,Page(Page),Owner(i8),Category,
+    Open,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Select,Page(Page),Owner(i8),Category,
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
@@ -48,7 +48,7 @@ struct Editor{
     opening:Option<std::thread::JoinHandle<Result<Option<OpenedMap>>>>,
     show_toolbar:bool,show_players:bool,show_brushes:bool,show_workspace:bool,show_status:bool,
     workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,
-    last_folder:PathBuf,
+    last_folder:PathBuf,campaign_folder:PathBuf,
     assets:Arc<GameAssets>,font:UiFont,original_art:original_art::OriginalArt,edit:Workspace,
     opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
     camera:Option<Entity>,overlay:Option<Entity>,marker:Option<Entity>,
@@ -144,7 +144,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
     let e=Editor{
         show_toolbar:true,show_players:true,show_brushes:true,show_workspace:true,show_status:true,
         workspace_width:PANEL,workspace_right:false,resize_workspace:false,locator_offset:0,
-        opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),
+        opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),campaign_folder:locations.root.join("editor-campaigns"),
         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
         pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,picking_spawn_area:false,spawn_area_start:None,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
@@ -152,7 +152,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
     };
-    let mut window=Window{title:"OpenTzar - Edytor map (Classic UI 12)".into(),resizable:true,
+    let mut window=Window{title:"OpenTzar - Edytor map i kampanii (DEV)".into(),resizable:true,
         resize_constraints:WindowResizeConstraints{min_width:800.,min_height:600.,..default()},..default()};
     super::window_settings(&mut window,&menu.settings);
     // The map editor is a resizable desktop tool, independent of game fullscreen.
@@ -317,7 +317,7 @@ fn player(w:&mut World,e:&mut Editor,change:PlayerEdit){let owner=e.owner;apply(
 fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as u8}
 fn menu_items(i:u8)->Vec<(&'static str,Action)>{
     match i{
-            0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs)],
+            0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
             3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
@@ -350,6 +350,15 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             else{e.status="Zaznaczanie obiektów".into();}
         }
         Action::Open=>begin_open(w,e),
+        Action::CampaignEditor=>{
+            let owner=file_dialog::owner(w);
+            let result=fs::create_dir_all(&e.campaign_folder).map_err(|err|->Box<dyn std::error::Error+Send+Sync>{Box::new(err)});
+            match result.and_then(|_|native_dialog::campaign_editor(owner,&e.campaign_folder)){
+                Ok(())=>e.status="Zamknięto edytor kampanii; mapa bez zmian.".into(),
+                Err(err)=>{e.status=format!("Edytor kampanii: {err}");file_dialog::error(owner,&e.status);}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
         Action::New=>{
             let owner=file_dialog::owner(w);
             match native_dialog::new_map(owner,&newmap::SIZES,&e.biomes,e.size_index,e.biome_index){
