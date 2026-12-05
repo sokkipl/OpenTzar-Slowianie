@@ -383,7 +383,9 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             })};
             let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8)
                 .filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players){
+            let units=e.palette.iter().filter(|(_,class,_)|world::class::is_unit(*class))
+                .filter_map(|(nation,class,label)|u16::try_from(*class).ok().map(|id|(*nation,id,format!("{}: {label}",race(*nation))))).collect::<Vec<_>>();
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
                         let next=e.edit.propose_trigger(&trigger)?;
