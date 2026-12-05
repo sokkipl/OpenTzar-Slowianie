@@ -222,6 +222,37 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
     if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
     Ok(out)
 }
+/// Edit only timers from completely canonical scripts; no foreign action references.
+pub fn editable_timers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,u32)>>{
+    let choices=canonical_removals(header,events,actions,rules)?;
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let mut out=Vec::new();
+    for choice in choices{
+        if let Some(name)=choice.delay{
+            let action=parsed.actions.iter().find(|a|a.name==name).ok_or("Brak akcji czasu")?;
+            let Action::Delay(ms)=&action.value else{return Err("Nieprawidłowa akcja czasu".into());};
+            let seconds=ms.parse::<u32>()?/1000;
+            out.push((choice.rule,seconds));
+        }
+    }
+    Ok(out)
+}
+pub fn edit_timer(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,seconds:u32)->Res<Members>{
+    if !(1..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Czas musi wynosić 1–86400 sekund".into());}
+    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak wyzwalacza")?;
+    let name=choice.delay.ok_or("Wyzwalacz nie jest czasowy")?;
+    let range=raw_range(actions,&name).ok_or("Brak akcji czasu")?;
+    let duration=(seconds*1000).to_string();
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.actions.splice(range,record(&name,27,&text(&duration)?)?);
+    let mut counts=script::counts(header);
+    counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
+    result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji czasu")?.value=Action::Delay(duration);
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji czasu".into());}
+    Ok(result)
+}
 pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
     Ok(canonical_removals(header,events,actions,rules)?.into_iter().map(|r|(r.rule,r.label)).collect())
 }
@@ -270,6 +301,22 @@ mod tests{
         }
         assert!(validate_message(&"x".repeat(501)).is_err());
         assert!(validate_message(&"x".repeat(500)).is_ok());
+    }
+    #[test]
+    fn editor_trigger_edit_timer(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(1),action:TriggerAction::Win(1)}).unwrap();
+        let b=append(&a.header,&a.events,&a.actions,&a.rules,&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Witaj".into())}).unwrap();
+        assert_eq!(editable_timers(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_rule_1".into(),1)]);
+        let c=edit_timer(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1",MAX_DELAY_SECONDS).unwrap();
+        assert_eq!(c.events,b.events);assert_eq!(c.rules,b.rules);
+        assert!(c.actions.ends_with(&b.actions[raw_range(&b.actions,"ot_action_1").unwrap().start..]));
+        assert_eq!(editable_timers(&c.header,&c.events,&c.actions,&c.rules).unwrap()[0].1,MAX_DELAY_SECONDS);
+        assert_eq!(&c.header[..18],&b.header[..18]);assert_eq!(&c.header[20..],&b.header[20..]);
+        for seconds in [0,MAX_DELAY_SECONDS+1,u32::MAX]{assert!(edit_timer(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1",seconds).is_err());}
+        assert!(edit_timer(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_2",5).is_err());
+        let mut foreign=b.rules.clone();foreign[0]=b'x';
+        assert!(edit_timer(&b.header,&b.events,&b.actions,&foreign,"ot_rule_1",5).is_err());
     }
     #[test]
     fn editor_trigger_timed_roundtrip(){
