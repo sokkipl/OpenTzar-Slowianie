@@ -12,8 +12,12 @@ pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u1
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum DiplomaticRelation{Enemy,Neutral,Ally}
 impl DiplomaticRelation{
-    pub fn flags(self)->u32{match self{Self::Enemy=>0x10,Self::Neutral=>0x20,Self::Ally=>0x40}}
-    fn from_flags(flags:u32)->Option<Self>{match flags{0x10=>Some(Self::Enemy),0x20=>Some(Self::Neutral),0x40=>Some(Self::Ally),_=>None}}
+    pub fn attitude(self)->u32{match self{Self::Enemy=>0x10,Self::Neutral=>0x20,Self::Ally=>0x40}}
+    /// Runtime requests are high bits; the interpreter combines these with
+    /// the current attitude and resolves mutual offers through merge_relation.
+    pub fn flags(self)->u32{self.attitude()<<24}
+    pub fn from_attitude(flags:u32)->Self{if flags&0x40!=0{Self::Ally}else if flags&0x20!=0{Self::Neutral}else{Self::Enemy}}
+    fn from_flags(flags:u32)->Option<Self>{match flags{0x1000_0000=>Some(Self::Enemy),0x2000_0000=>Some(Self::Neutral),0x4000_0000=>Some(Self::Ally),_=>None}}
     pub fn label(self)->&'static str{match self{Self::Enemy=>"Wróg",Self::Neutral=>"Neutralność",Self::Ally=>"Sojusz"}}
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -582,6 +586,9 @@ mod tests{
         let b=remove_trigger(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_2").unwrap();
         assert_eq!(removable_triggers(&b.header,&b.events,&b.actions,&b.rules).unwrap().len(),2);
         for (from,to) in [(0,1),(1,1),(1,9)]{assert!(diplomacy_record(from,to,DiplomaticRelation::Ally).is_err());}
+        assert_eq!(DiplomaticRelation::Ally.flags(),0x4000_0000);
+        assert_eq!(DiplomaticRelation::Neutral.flags(),0x2000_0000);
+        assert_eq!(DiplomaticRelation::Enemy.flags(),0x1000_0000);
         assert!(DiplomaticRelation::from_flags(0x30).is_none());
     }
     #[test]
