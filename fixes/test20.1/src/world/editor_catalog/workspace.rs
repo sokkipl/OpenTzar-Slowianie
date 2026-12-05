@@ -430,10 +430,17 @@ impl Workspace{
             let i=object_pos(s,id)?;
             if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
         }
-        if let TriggerWhen::InArea{id,rect}=trigger.when{
-            let i=object_pos(s,id)?;
-            let o=&s.mission.objects[i];
-            if !o.selectable()||o.health==0||!class::is_unit(o.class){return Err("Wskaż istniejącą jednostkę".into());}
+        let area=match &trigger.when{
+            TriggerWhen::InArea{id,rect}=>Some((std::slice::from_ref(id),rect)),
+            TriggerWhen::GroupInArea{ids,rect,..}=>Some((ids.as_slice(),rect)),
+            _=>None,
+        };
+        if let Some((ids,rect))=area{
+            for &id in ids{
+                let i=object_pos(s,id)?;
+                let o=&s.mission.objects[i];
+                if !o.selectable()||o.health==0||!class::is_unit(o.class){return Err("Wskaż istniejące jednostki".into());}
+            }
             if rect.iter().any(|&v|v as usize>=s.grid.side as usize){return Err("Obszar zdarzenia poza mapą".into());}
         }
         if let TriggerAction::Win(p)|TriggerAction::Lose(p)=&trigger.action{
