@@ -1,5 +1,5 @@
 //! Point orders for groups of single-cell ground units.
-use super::pathing::{Cells, OCCUPIED, TRANSIT, WALL};
+use super::pathing::{BRIDGE, Cells, GATEWAY, OCCUPIED, TRANSIT, WALL};
 use super::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap};
@@ -91,7 +91,7 @@ fn wall_distances(cells: &Cells, target: [i32; 2], starts: &[bool], reachable: &
     costs
 }
 
-fn wall_prefix(cells: &Cells, costs: &[u32], start: [i32; 2], end: [i32; 2], radius: i32)
+fn wall_prefix(cells: &Cells, costs: &[u32], start: [i32; 2], end: [i32; 2], radius: i32, traffic: &[u16])
     -> VecDeque<[u16; 2]>
 {
     let mut cursor = start;
@@ -104,12 +104,56 @@ fn wall_prefix(cells: &Cells, costs: &[u32], start: [i32; 2], end: [i32; 2], rad
         let next = DIRECTIONS.iter().map(|&d| adjacent(cursor, d))
             .filter(|&q| step_clear(cells, cursor, q)
                 && costs[cells.index(q)].checked_add(10 + wall_penalty(cells, q)) == Some(current))
-            .min_by_key(|&q| (cells.at(q) & OCCUPIED[1] != 0, distance(q, end), distance(cursor, q), q));
+            .min_by_key(|&q| (cells.at(q) & OCCUPIED[1] != 0,
+                traffic.get(cells.index(q)).copied().unwrap_or(0), distance(q, end), distance(cursor, q), q));
         let Some(q) = next else { break; };
         path.push_back(q.map(|v| v as u16));
         cursor = q;
     }
     path
+}
+
+// Do not turn a bridge, an open gate or a one-cell passage into a parking spot.
+fn parking(cells: &Cells, p: [i32; 2]) -> bool {
+    if !cells.inside(p) || !cells.passable(p) || cells.at(p) & (GATEWAY | BRIDGE) != 0 {
+        return false;
+    }
+    let open = [DIRECTIONS[0], DIRECTIONS[1], DIRECTIONS[2], DIRECTIONS[3]]
+        .map(|d| step_clear(cells, p, adjacent(p, d)));
+    !(open[0] && open[2] && !open[1] && !open[3]
+        || open[1] && open[3] && !open[0] && !open[2])
+}
+
+fn collect_rally_fields(
+    cells: &Cells, target: [i32; 2], starts: &[bool], needed: usize,
+) -> (Vec<[i32; 2]>, Vec<u32>) {
+    let mut depth = vec![u32::MAX; cells.word.len()];
+    let mut queue = VecDeque::from([target]);
+    depth[cells.index(target)] = 0;
+    let mut remaining = starts.iter().filter(|&&b| b).count();
+    let mut fields = Vec::new();
+    let mut cutoff = None;
+    while let Some(p) = queue.pop_front() {
+        let i = cells.index(p);
+        if starts[i] { remaining -= 1; }
+        if cutoff.is_none_or(|max| depth[i] <= max)
+            && parking(cells, p) && (cells.free(1, p) || starts[i])
+        {
+            fields.push(p);
+            if fields.len() == needed { cutoff = Some(depth[i]); }
+        }
+        if remaining == 0 && cutoff.is_some_and(|max| depth[i] > max) { break; }
+        for d in DIRECTIONS {
+            let q = adjacent(p, d);
+            if step_clear(cells, p, q) && depth[cells.index(q)] == u32::MAX {
+                depth[cells.index(q)] = depth[i] + 1;
+                queue.push_back(q);
+            }
+        }
+    }
+    fields.sort_unstable_by_key(|&p| (depth[cells.index(p)], distance(p, target), p));
+    fields.truncate(needed);
+    (fields, depth)
 }
 
 /// Pick separate end cells connected to the click. Traverse the terrain once
@@ -142,63 +186,38 @@ pub(super) fn assign(
     }
     let start = |i: usize| [i32::from(m.objects[i].x), i32::from(m.objects[i].y)];
     let mut starts = vec![false; cells.word.len()];
-    let mut missing = 0;
-    for &i in &units {
-        let index = cells.index(start(i));
-        if !starts[index] {
-            starts[index] = true;
-            missing += 1;
+    for &i in &units { starts[cells.index(start(i))] = true; }
+    let (fields, depth) = collect_rally_fields(cells, target, &starts, units.len());
+    let mut remaining: Vec<_> = units.iter().copied()
+        .filter(|&i| depth[cells.index(start(i))] != u32::MAX).collect();
+    let mut assigned = BTreeMap::new();
+    // A selected unit already on one of the chosen cells can keep it.
+    // This leaves its own cell unambiguous and avoids crossovers in place.
+    for &end in &fields {
+        if let Some(k) = remaining.iter().position(|&i| start(i) == end) {
+            assigned.insert(remaining.swap_remove(k), end);
         }
     }
-    let mut queue = VecDeque::from([target]);
-    let mut depth = vec![u32::MAX; cells.side*cells.side];
-    depth[cells.index(target)] = 0;
-    let mut free = Vec::new();
+    // Reserve the first free cell in each ring exactly once, with stable IDs
+    // breaking ties. Nobody is routed to the centre as a temporary destination.
+    for &end in &fields {
+        if starts[cells.index(end)] { continue; }
+        if let Some((k, _)) = remaining.iter().enumerate()
+            .min_by_key(|&(_, &i)| (distance(start(i), end), i)) {
+            assigned.insert(remaining.swap_remove(k), end);
+        }
+    }
     let radius = (units.len() as u32).isqrt() as i32 + 1;
-    while let Some(p) = queue.pop_front() {
-        let index = cells.index(p);
-        if starts[index] {
-            missing -= 1;
-        }
-        if free.len() < units.len() * 3 && (cells.free(1, p) || starts[index]) {
-            free.push(p);
-        }
-        if missing == 0 && free.len() >= units.len() * 3 {
-            break;
-        }
-        for d in DIRECTIONS {
-            let q = adjacent(p, d);
-            if cells.inside(q) && depth[cells.index(q)] == u32::MAX && step_clear(cells,p,q) {
-                depth[cells.index(q)] = depth[cells.index(p)] + 1;
-                queue.push_back(q);
-            }
-        }
-    }
-    let n = units.len() as i64;
-    let centre = [0, 1].map(|axis| {
-        ((units
-            .iter()
-            .map(|&i| i64::from(start(i)[axis]))
-            .sum::<i64>()
-            + n / 2)
-            / n) as i32
-    });
     let mut wall_depth = None;
+    let mut traffic = vec![0u16; cells.word.len()];
+    // Plan the farther slots first; prefer less used tiles when two legal
+    // approaches make equal progress. No extra block or detour is imposed.
+    let mut units = units;
+    units.sort_unstable_by_key(|&i| (Reverse(distance(start(i),
+        assigned.get(&i).copied().unwrap_or_else(|| start(i)))), i));
     for i in units {
         let p = start(i);
-        let end = if depth[cells.index(p)] == u32::MAX || free.is_empty() {
-            p
-        } else {
-            let ideal =
-                [0, 1].map(|axis| target[axis] + (p[axis] - centre[axis]).clamp(-radius, radius));
-            let k = free
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, q)| (movement::chebyshev(**q, target) > radius, distance(**q, ideal), distance(**q, target), **q))
-                .unwrap()
-                .0;
-            free.swap_remove(k)
-        };
+        let end = assigned.get(&i).copied().unwrap_or(p);
         group.slots.insert(i, end.map(|v| v as u16));
         // Descend the terrain distances already computed for this command.
         // The last few cells are planned from the unit's actual position.
@@ -208,7 +227,7 @@ pub(super) fn assign(
             && depth[cells.index(cursor)] > radius as u32 + 2 && distance(cursor,end) > 30 {
             let next = DIRECTIONS.iter().map(|&d| adjacent(cursor,d))
                 .filter(|&q| step_clear(cells,cursor,q) && depth[cells.index(q)] < depth[cells.index(cursor)])
-                .min_by_key(|&q|(cells.at(q)&OCCUPIED[1]!=0, distance(q,end),distance(cursor,q),q));
+                .min_by_key(|&q|(cells.at(q)&OCCUPIED[1]!=0, traffic[cells.index(q)], distance(q,end),distance(cursor,q),q));
             let Some(q) = next else {break;};
             prefix.push_back(q.map(|v| v as u16));
             cursor=q;
@@ -216,11 +235,15 @@ pub(super) fn assign(
         let close = wall_steps(cells, &prefix);
         if close != 0 {
             let costs = wall_depth.get_or_insert_with(|| wall_distances(cells, target, &starts, &depth));
-            let candidate = wall_prefix(cells, costs, p, end, radius);
+            let candidate = wall_prefix(cells, costs, p, end, radius, &traffic);
             if !candidate.is_empty() && modest_detour(prefix.len(), candidate.len())
                 && wall_steps(cells, &candidate) < close {
                 prefix = candidate;
             }
+        }
+        for &q in &prefix {
+            let n = &mut traffic[cells.index(q.map(i32::from))];
+            *n = n.saturating_add(1);
         }
         if !prefix.is_empty(){group.approaches.insert(i,prefix);}
     }
@@ -289,6 +312,7 @@ pub(super) fn alternative(
     while let Some(p) = queue.pop_front() {
         let pos = p.map(|v| v as u16);
         if movement::chebyshev(p, slot) <= 2 && movement::chebyshev(p, click) <= radius
+            && parking(cells, p) && (p == start || cells.free(1, p))
             && !group.slots.values().any(|&taken| taken == pos) {
             let mut path = VecDeque::new();
             let mut q = p;
@@ -360,11 +384,58 @@ mod wall_clearance_tests {
         let reachable = vec![0; cells.word.len()];
         let costs = wall_distances(&cells, target, &starts, &reachable);
         for start in [[2, 9], [2, 10]] {
-            let prefix = wall_prefix(&cells, &costs, start, target, 2);
+            let prefix = wall_prefix(&cells, &costs, start, target, 2, &[]);
             assert!(!prefix.is_empty());
             assert_eq!(wall_steps(&cells, &prefix), 0);
             let mut p = start;
             for q in prefix { let q = q.map(i32::from); assert!(step_clear(&cells, p, q)); p = q; }
         }
+    }
+}
+
+#[cfg(test)]
+mod gather_slots_tests {
+    use super::*;
+    use super::super::pathing::{BLOCKED, LAND};
+
+    fn flat() -> Cells {
+        Cells { side: 24, word: vec![LAND; 24*24], trunks: 0, marks: vec![] }
+    }
+    #[test]
+    fn center_then_eight_and_outer_rings() {
+        let cells = flat();
+        let starts = vec![false; cells.word.len()];
+        let target = [12,12];
+        let (fields, _) = collect_rally_fields(&cells, target, &starts, 50);
+        assert_eq!(fields.len(), 50);
+        assert_eq!(fields[0], target);
+        assert_eq!(fields.iter().filter(|&&p| movement::chebyshev(p,target)<=1).count(), 9);
+        assert_eq!(fields.iter().filter(|&&p| movement::chebyshev(p,target)<=2).count(), 25);
+        assert_eq!(fields.iter().collect::<BTreeSet<_>>().len(), 50);
+    }
+    #[test]
+    fn occupied_center_moves_out_to_first_ring() {
+        let mut cells = flat();
+        let starts = vec![false; cells.word.len()];
+        let target = [12,12];
+        cells.set(target, OCCUPIED[1], true);
+        let (fields, _) = collect_rally_fields(&cells, target, &starts, 8);
+        assert_eq!(fields.len(), 8);
+        assert!(fields.iter().all(|&p| movement::chebyshev(p,target)==1));
+    }
+    #[test]
+    fn gate_and_corridor_are_routes_not_destinations() {
+        let mut cells = flat();
+        for x in 9..=14 { for y in 0..24 {
+            if y != 12 { cells.set([x,y], BLOCKED, true); }
+        }}
+        let target = [12,12];
+        cells.set(target, GATEWAY, true);
+        let mut starts = vec![false; cells.word.len()];
+        starts[cells.index([8,12])] = true;
+        let (fields, depth) = collect_rally_fields(&cells, target, &starts, 12);
+        assert_eq!(fields.len(), 12);
+        assert!(fields.iter().all(|&p| p[0] < 9 || p[0] > 14));
+        assert_ne!(depth[cells.index([15,12])], u32::MAX);
     }
 }
