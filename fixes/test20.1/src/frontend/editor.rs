@@ -406,7 +406,12 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
                 found.next().is_some_and(|o|o.selectable()&&o.health>0&&world::class::is_unit(o.class))&&found.next().is_none()
             }){e.group.clone()}else{vec![]};
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group){
+            let candidates=if e.group.len()>1{e.group.clone()}else{selected.into_iter().collect::<Vec<_>>()};
+            let ownership_ids=if candidates.len()<=world::editor_catalog::triggers::MAX_AREA_UNITS&&candidates.iter().all(|&id|{
+                let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
+                found.next().is_some_and(|o|o.selectable()&&o.health>0&&(world::class::is_unit(o.class)||o.building()))&&found.next().is_none()
+            }){candidates}else{vec![]};
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group,&ownership_ids){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
                         let next=e.edit.propose_trigger(&trigger)?;
