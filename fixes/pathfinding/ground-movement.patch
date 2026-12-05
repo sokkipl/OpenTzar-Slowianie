@@ -121,7 +121,7 @@ index 75925ea..33dbf43 100644
      if sim.gameplay.pathing.cells.side != g.side {
          refresh(sim, m, g, lib);
      }
-@@ -985,6 +1004,10 @@ fn request(
+@@ -985,9 +1004,27 @@ fn request(
      repath: bool,
  ) -> Option<VecDeque<[u16; 2]>> {
      let o = &m.objects[i];
@@ -132,7 +132,24 @@ index 75925ea..33dbf43 100644
      let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
      let p = &mut sim.gameplay.pathing;
      let path = pathing::search(&p.cells, &mut p.regions, &q);
-@@ -1103,6 +1126,14 @@ fn occupant(
++    // The native single-unit path is still the fallback. Only ordinary point
++    // moves by one-cell ground units may prefer a less wall-adjacent route.
++    if range == 0 && o.class != class::NINJA && lib.layer(o) == 1
++        && footprint(lib, o) == [1, 1]
++        && sim.gameplay.actors[i].move_target.is_none()
++        && !super::ai_managed(sim, m, i)
++        && matches!(sim.gameplay.actors[i].intent, Some(Intent::Move(click))
++            if rect == [i32::from(click[0]), i32::from(click[1]), i32::from(click[0]), i32::from(click[1])])
++        && let Some(original) = path.as_deref()
++        && let Some(preferred) = super::ground_move::prefer_wall_route(
++            &sim.gameplay.pathing.cells, at([o.x, o.y]), [rect[0], rect[1]], repath, original)
++    {
++        return Some(preferred);
++    }
+     // 0x4df5f0: a land unit of a computer player (not of the story) may
+     // break through the walls (0x4171e0).
+     if q.cost == Cost::Land && o.flags & FLAG_DYING == 0 && super::ai_managed(sim, m, i) {
+@@ -1103,6 +1140,14 @@ fn occupant(
              && unit_block(lib, o).any(|c| c == at(p))
      })
  }
@@ -147,7 +164,7 @@ index 75925ea..33dbf43 100644
  fn clear_transit(sim: &mut Simulation, m: &MissionWorld, lib: &ObjectLibrary, i: usize) {
      if std::mem::take(&mut sim.gameplay.actors[i].transit) {
          let o = &m.objects[i];
-@@ -1193,6 +1224,28 @@ fn begin(
+@@ -1193,6 +1238,28 @@ fn begin(
      if enters(cells, lib, &m.objects[i], next) {
          return step(sim, m, lib, i, next, t, jump);
      }
@@ -176,7 +193,7 @@ index 75925ea..33dbf43 100644
      // 0x4dec92: a unit entering one of the cells (a large unit looks at
      // each cell of its rect there) is waited for.
      let entering = block(next, footprint(lib, &m.objects[i]))
-@@ -1400,6 +1453,11 @@ fn op(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary, i: usize,
+@@ -1400,6 +1467,11 @@ fn op(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary, i: usize,
                  if enters(cells, lib, &m.objects[i], next) {
                      return begun(begin(sim, m, lib, i, t));
                  }
@@ -188,7 +205,7 @@ index 75925ea..33dbf43 100644
                  // 0x4df043: a gate's cells keep the unit waiting too.
                  if waits < 10
                      && block(next, footprint(lib, &m.objects[i]))
-@@ -1511,6 +1569,57 @@ pub(super) fn walk(
+@@ -1511,6 +1583,57 @@ pub(super) fn walk(
              }
              Op::End(done) => {
                  clear_transit(sim, m, lib, i);
