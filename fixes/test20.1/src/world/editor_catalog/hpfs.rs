@@ -232,6 +232,56 @@ pub fn set_root_member(raw: &[u8], name: &str, bytes: Vec<u8>) -> EditResult<Vec
     }
     Ok(out)
 }
+/// Append missing native script members beside an existing mission header.
+/// Never rebuild the archive directory tree or change unrelated payloads.
+pub fn add_script_members(raw:&[u8],header_key:&[u8],additions:&BTreeMap<Vec<u8>,Vec<u8>>)->EditResult<Vec<u8>>{
+    if additions.is_empty(){return Ok(raw.to_vec());}
+    let old=read(raw)?;
+    let stem=header_key.strip_suffix(b".header").ok_or("invalid mission header key")?;
+    if !old.files.contains_key(header_key){return Err("missing mission header");}
+    let allowed=[b".events".as_slice(),b".actions",b".rules"].map(|suffix|[stem,suffix].concat());
+    if additions.keys().any(|k|!allowed.contains(k)||old.names.contains(k)){
+        return Err("invalid or conflicting script member");
+    }
+    let parts:Vec<_>=header_key.split(|&v|v==b'/').collect();
+    if parts.is_empty()||parts.len()>32{return Err("invalid mission path");}
+    let mut reader=Reader{raw,used:BTreeSet::new(),names:BTreeSet::new(),files:BTreeMap::new()};
+    let mut inode=1usize;
+    for part in &parts[..parts.len()-1]{
+        let directory=reader.member(inode)?;
+        let mut p=directory.as_slice();let mut found=None;
+        while !p.is_empty(){
+            if p.len()<8{return Err("short directory entry");}
+            let len=u16_at(p,6)as usize;
+            if len==0||len>p.len()-8{return Err("invalid directory entry");}
+            if p[8..8+len].eq_ignore_ascii_case(part){
+                if u16_at(p,4)!=1||found.is_some(){return Err("ambiguous mission directory");}
+                found=Some(u32_at(p,0)as usize);
+            }
+            p=&p[8+len..];
+        }
+        inode=found.ok_or("missing mission directory")?;
+    }
+    let mut directory=reader.member(inode)?;
+    let mut out=raw.to_vec();out.resize(out.len().div_ceil(PAGE)*PAGE,0);
+    for (name,data) in additions{
+        let leaf=name.rsplit(|&v|v==b'/').next().ok_or("invalid script name")?;
+        if leaf.is_empty()||leaf.len()>255{return Err("invalid script name");}
+        let entry=build_inode(&mut out,data)?;let number=append_page(&mut out,&entry)?;
+        directory.extend(number.to_le_bytes());directory.extend(0u16.to_le_bytes());
+        directory.extend((leaf.len()as u16).to_le_bytes());directory.extend(leaf);
+    }
+    let updated=build_inode(&mut out,&directory)?;
+    out[inode*PAGE..(inode+1)*PAGE].copy_from_slice(&updated);
+    let count=(out.len()/PAGE)as u32;put32(&mut out,8,count);
+    let check=read(&out)?;
+    if check.files.len()!=old.files.len()+additions.len()||
+        old.files.iter().any(|(k,m)|check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
+        additions.iter().any(|(k,m)|check.files.get(k).map(|v|&v.data)!=Some(m)){
+        return Err("script insertion changed unrelated members");
+    }
+    Ok(out)
+}
 /// Construct a new native MAPS directory without copying any original
 /// installation or user archive. OpenTzar's own reader verifies the result.
 pub fn create_maps(files:&BTreeMap<String,Vec<u8>>)->EditResult<Vec<u8>>{
@@ -307,5 +357,21 @@ mod tests {
         assert_eq!(same.len(), raw.len());
         assert_eq!(same.iter().zip(&raw).filter(|(a,b)| a != b).count(), 1);
         assert_eq!(read(&same).unwrap().files[b"map.objects".as_slice()].data, b"Old");
+    }
+}
+
+#[cfg(test)]
+mod script_member_tests{
+    use super::*;
+    #[test]
+    fn editor_trigger_insert_missing_members(){
+        let input=create_maps(&BTreeMap::from([("map.header".into(),vec![1,2,3]),("map.objects".into(),vec![4,5])])).unwrap();
+        let additions=BTreeMap::from([(b"maps/map.events".to_vec(),vec![]),(b"maps/map.actions".to_vec(),vec![8,9]),(b"maps/map.rules".to_vec(),vec![6])]);
+        let out=add_script_members(&input,b"maps/map.header",&additions).unwrap();
+        let a=read(&input).unwrap();let b=read(&out).unwrap();
+        assert_eq!(b.files.len(),5);
+        for (k,v) in &a.files{assert_eq!(b.files[k].data,v.data);}
+        assert!(add_script_members(&out,b"maps/map.header",&additions).is_err());
+        assert!(add_script_members(&input,b"maps/map.header",&BTreeMap::from([(b"maps/map.unknown".to_vec(),vec![0])])).is_err());
     }
 }
