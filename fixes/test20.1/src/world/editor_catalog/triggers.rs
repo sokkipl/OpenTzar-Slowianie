@@ -37,6 +37,13 @@ fn text(s:&str)->Res<Vec<u8>>{
     if crate::assets::legacy_text(&bytes)!=s{return Err("Tekstu nie można zapisać w kodowaniu Tzara".into());}
     let mut out=bytes;out.push(0);Ok(out)
 }
+/// Validate exactly the message the game will receive, before a dialog closes.
+pub fn validate_message(message:&str)->Res<&str>{
+    let message=message.trim();
+    if message.is_empty()||message.chars().count()>500{return Err("Komunikat musi zawierać 1–500 znaków".into());}
+    text(message)?;
+    Ok(message)
+}
 pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigger)->Res<Members>{
     if header.len()<20{return Err("Niepełny nagłówek mapy".into());}
     let [nr,na,ne,max]=script::counts(header);
@@ -65,8 +72,7 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     };
     let (kind,body,expected_action)=match &trigger.action{
         TriggerAction::Message(message)=>{
-            let message=message.trim();
-            if message.is_empty()||message.chars().count()>500{return Err("Komunikat musi zawierać 1–500 znaków".into());}
+            let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
             (15,body,Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()})
         }
@@ -95,6 +101,15 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_trigger_message_validation(){
+        assert_eq!(validate_message("  Witaj!  ").unwrap(),"Witaj!");
+        assert!(validate_message("   ").is_err());
+        assert!(validate_message("a\0b").is_err());
+        assert!(validate_message("🙂").is_err());
+        assert!(validate_message(&"x".repeat(501)).is_err());
+        assert!(validate_message(&"x".repeat(500)).is_ok());
+    }
     #[test]
     fn editor_trigger_native_records(){
         let h=vec![0;1570];

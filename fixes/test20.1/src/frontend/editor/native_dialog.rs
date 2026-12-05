@@ -128,7 +128,7 @@ pub fn script_inspector(owner:isize,report:&str)->bool{
     f.add(1,[380,248,52,14],"Zamknij",Kind::Button);
     !matches!(show(owner,f),Dialog::Unavailable)
 }
-use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction};
+use retzar::world::editor_catalog::triggers::{Trigger,TriggerWhen,TriggerAction,validate_message};
 fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
     let mut f=Form{title:"Nowy wyzwalacz".into(),w:300,h:196,controls:vec![]};
     f.label([8,8,284,10],"Zdarzenie → akcja → reguła (jednorazowa)");
@@ -147,6 +147,17 @@ fn trigger_form(selected:Option<u16>,players:&[(u8,String)])->Form{
     f.add(5102,[12,90,275,14],"",Kind::Text("Witaj w scenariuszu!".into()));
     f.label([12,114,275,44],"Nowy wyzwalacz otrzyma własne nazwy i zostanie dodany do istniejących reguł. Najpierw ukończ rozmieszczenie obiektów: edycja obiektów na mapach ze skryptami jest jeszcze ograniczona.");
     f.buttons([180,175,50,14],[240,175,50,14]);f
+}
+// The generic dialog returns combo indices followed by UTF-16 length and text.
+// Only the message action needs text validation; Win/Lose ignore this field.
+fn trigger_message_error(values:&[u32])->Option<String>{
+    if values.get(1)!=Some(&0){return None;}
+    if values.len()<3||values.len()!=3+values[2]as usize{return Some("Nieprawidłowa treść komunikatu".into());}
+    let units=values[3..].iter().map(|&u|u as u16).collect::<Vec<_>>();
+    match String::from_utf16(&units){
+        Ok(message)=>validate_message(&message).err().map(|e|e.to_string()),
+        Err(_)=>Some("Nieprawidłowa treść komunikatu".into()),
+    }
 }
 pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)])->Dialog<Trigger>{
     match show(owner,trigger_form(selected,players)){
@@ -272,6 +283,12 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                 };
                 result.push(value);
             }
+            if state.form.controls.iter().any(|c|c.id==5102){
+                if let Some(error)=trigger_message_error(&result){
+                    MessageBoxW(hwnd,wide(&error).as_ptr(),wide("OpenTzar – komunikat wyzwalacza").as_ptr(),0x30);
+                    SetFocus(GetDlgItem(hwnd,5102));return 1;
+                }
+            }
             state.result=Some(result);EndDialog(hwnd,1);1
         }
     }
@@ -331,6 +348,16 @@ mod scenario_dialog_tests{
 #[cfg(test)]
 mod trigger_dialog_tests{
     use super::*;
+    #[test]
+    fn editor_trigger_dialog_message_validation(){
+        assert!(trigger_message_error(&[0,0,0]).is_some());
+        assert!(trigger_message_error(&[0,0,1,32]).is_some());
+        assert!(trigger_message_error(&[0,0,1,0xd800]).is_some());
+        assert!(trigger_message_error(&[0,0,2,65]).is_some());
+        assert!(trigger_message_error(&[0,0,1,65]).is_none());
+        assert!(trigger_message_error(&[0,1,0]).is_none());
+        assert!(trigger_message_error(&[1,2,0]).is_none());
+    }
     #[test]
     fn editor_trigger_dialog_choices(){
         let f=trigger_form(Some(123),&[(1,"Europa".into()),(4,"Słowianie".into())]);
