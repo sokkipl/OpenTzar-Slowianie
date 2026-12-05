@@ -4,8 +4,9 @@ use crate::script::{self,Action,Event,Named,Rule,Script,Selector,Area};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerWhen{Start,Destroyed(u16),After(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
+pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
+pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16}}
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -98,6 +99,8 @@ fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u
 }
 pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigger)->Res<Members>{
     if header.len()<20{return Err("Niepełny nagłówek mapy".into());}
+    let repeat=matches!(trigger.when,TriggerWhen::Every(_));
+    if repeat&&!matches!(&trigger.action,TriggerAction::Spawn{..}){return Err("Cykliczne reguły obsługują tylko posiłki".into());}
     let [nr,na,ne,max]=script::counts(header);
     let mut largest=usize::from(max).max(strict_lengths(events,ne)?).max(strict_lengths(actions,na)?).max(strict_lengths(rules,nr)?);
     let old=Script::parse([nr,na,ne,max],events,actions,rules)?;
@@ -108,18 +111,18 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         if name.is_empty()||!used.insert(name.to_ascii_lowercase()){return Err("Niejednoznaczne nazwy skryptu".into());}
     }
     if old.rules.iter().any(|r|r.actions.iter().any(|a|old.action(a).is_none())){return Err("Reguła odwołuje się do brakującej akcji".into());}
-    let serial=(1..=65535).find(|i|["event","action","rule","delay"].iter().all(|tag|!used.contains(&format!("ot_{tag}_{i}")))).ok_or("Brak wolnych nazw")?;
+    let serial=(1..=65535).find(|i|["event","action","rule","delay","keep"].iter().all(|tag|!used.contains(&format!("ot_{tag}_{i}")))).ok_or("Brak wolnych nazw")?;
     let en=format!("ot_event_{serial}");let an=format!("ot_action_{serial}");let rn=format!("ot_rule_{serial}");
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
-    let delay=if let TriggerWhen::After(seconds)=trigger.when{
-        if !(1..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Czas musi wynosić 1–86400 sekund".into());}
+    let delay=if let TriggerWhen::After(seconds)|TriggerWhen::Every(seconds)=trigger.when{
+        if !((if repeat{MIN_WAVE_SECONDS}else{1})..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Nieprawidłowy odstęp czasu".into());}
         let name=format!("ot_delay_{serial}");
         let duration=(seconds*1000).to_string();let body=text(&duration)?;
         largest=largest.max(body.len());result.actions.extend(record(&name,27,&body)?);
         Some(Named{name,value:Action::Delay(duration)})
     }else{None};
     let (condition,event_count,expected_event)=match trigger.when{
-        TriggerWhen::Start|TriggerWhen::After(_)=>("1".to_owned(),ne,None),
+        TriggerWhen::Start|TriggerWhen::After(_)|TriggerWhen::Every(_)=>("1".to_owned(),ne,None),
         TriggerWhen::Destroyed(id)=>{
             if id==0{return Err("Nie wybrano obiektu".into());}
             // Selector: explicit id list, all=true, one id, count string unused.
@@ -169,6 +172,11 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     };
     largest=largest.max(body.len());result.actions.extend(record(&an,kind,&body)?);
     let mut names=Vec::new();if let Some(a)=&delay{names.push(a.name.clone());}names.push(an.clone());
+    let keep=if repeat{
+        let name=format!("ot_keep_{serial}");
+        result.actions.extend(record(&name,10,&[])?);names.push(name.clone());
+        Some(Named{name,value:Action::KeepRule})
+    }else{None};
     let mut body=text(&condition)?;for name in &names{body.extend(text(name)?);}largest=largest.max(body.len());
     // For WMP rules the kind field is the number of action names, not an opcode.
     result.rules.extend(record(&rn,names.len() as u16,&body)?);
@@ -180,6 +188,7 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
     if let Some(event)=expected_event{expected.events.push(event);}
     if let Some(delay)=delay{expected.actions.push(delay);}
     expected.actions.push(Named{name:an,value:expected_action});
+    if let Some(keep)=keep{expected.actions.push(keep);}
     expected.rules.push(Rule{name:rn,condition,actions:names});
     let actual=Script::parse(counts,&result.events,&result.actions,&result.rules)?;
     if actual!=expected{return Err("Interpreter nie potwierdził wyzwalacza".into());}
@@ -251,7 +260,7 @@ pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&st
 }
 // Deletion is deliberately limited to scripts consisting entirely of the
 // canonical records written by this editor. No foreign references are guessed.
-struct Removal{rule:String,action:String,delay:Option<String>,event:Option<String>,label:String}
+struct Removal{rule:String,action:String,delay:Option<String>,keep:Option<String>,event:Option<String>,label:String}
 fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<Removal>>{
     let parsed=parsed_members(header,events,actions,rules)?;
     let reject=||"Usuwanie dostępne tylko dla prostych wyzwalaczy OpenTzara bez obcych zależności";
@@ -260,11 +269,17 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let serial=r.name.strip_prefix("ot_rule_").and_then(|n|n.parse::<u16>().ok()).filter(|n|*n>0).ok_or_else(reject)?;
         if r.name!=format!("ot_rule_{serial}"){return Err(reject().into());}
         let an=format!("ot_action_{serial}");let en=format!("ot_event_{serial}");
-        let dn=format!("ot_delay_{serial}");
-        let delay=if r.actions.as_slice()==[an.clone()]{None}else if r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone()]{
+        let dn=format!("ot_delay_{serial}");let kn=format!("ot_keep_{serial}");
+        let repeat=r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone(),kn.clone()];
+        let keep=if repeat{
+            let a=parsed.actions.iter().find(|x|x.name==kn).ok_or_else(reject)?;
+            if a.value!=Action::KeepRule||!used_actions.insert(kn.clone())||record(&kn,10,&[])?.as_slice()!=&actions[raw_range(actions,&kn).ok_or_else(reject)?]{return Err(reject().into());}
+            Some(kn)
+        }else{None};
+        let delay=if r.actions.as_slice()==[an.clone()]{None}else if repeat||(r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone()]){
             let a=parsed.actions.iter().find(|x|x.name==dn).ok_or_else(reject)?;
             let Action::Delay(duration)=&a.value else{return Err(reject().into());};
-            let ms=duration.parse::<u32>().ok().filter(|n|*n>=1000&&*n<=MAX_DELAY_SECONDS*1000&&*n%1000==0).ok_or_else(reject)?;
+            let ms=duration.parse::<u32>().ok().filter(|n|*n>=(if repeat{MIN_WAVE_SECONDS}else{1})*1000&&*n<=MAX_DELAY_SECONDS*1000&&*n%1000==0).ok_or_else(reject)?;
             if duration!=&ms.to_string()||!used_actions.insert(dn.clone())||record(&dn,27,&text(duration)?)?.as_slice()!=&actions[raw_range(actions,&dn).ok_or_else(reject)?]{return Err(reject().into());}
             Some((dn,ms/1000))
         }else{return Err(reject().into());};
@@ -291,6 +306,7 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             Some(en)
         };
         let a=parsed.actions.iter().find(|x|x.name==an).ok_or_else(reject)?;
+        if repeat&&!matches!(&a.value,Action::Spawn{..}){return Err(reject().into());}
         let (raw,label)=match &a.value{
             Action::Message{text:msg,image,title} if image.is_empty()&&title=="OpenTzar"=>(message_record(&an,msg)?,format!("Komunikat: {}",msg.chars().take(48).collect::<String>())),
             Action::Win(mask,extra)|Action::Lose(mask,extra) if extra.is_empty()&&mask.is_power_of_two()&&*mask<=128=>{
@@ -322,8 +338,8 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             _=>return Err(reject().into()),
         };
         if raw.as_slice()!=&actions[raw_range(actions,&an).ok_or_else(reject)?]{return Err(reject().into());}
-        let label=if let Some((_,seconds))=&delay{format!("Po {seconds} s: {label}")}else{label};
-        out.push(Removal{rule:r.name.clone(),action:an,delay:delay.map(|(n,_)|n),event,label});
+        let label=if let Some((_,seconds))=&delay{format!("{} {seconds} s: {label}",if repeat{"Co"}else{"Po"})}else{label};
+        out.push(Removal{rule:r.name.clone(),action:an,delay:delay.map(|(n,_)|n),keep,event,label});
     }
     if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
     Ok(out)
@@ -346,6 +362,7 @@ pub fn editable_timers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res
 pub fn edit_timer(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,seconds:u32)->Res<Members>{
     if !(1..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Czas musi wynosić 1–86400 sekund".into());}
     let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak wyzwalacza")?;
+    if choice.keep.is_some()&&seconds<MIN_WAVE_SECONDS{return Err("Odstęp fal musi wynosić co najmniej 10 sekund".into());}
     let name=choice.delay.ok_or("Wyzwalacz nie jest czasowy")?;
     let range=raw_range(actions,&name).ok_or("Brak akcji czasu")?;
     let duration=(seconds*1000).to_string();
@@ -400,6 +417,10 @@ pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&
     let mut expected=parsed_members(header,events,actions,rules)?;
     expected.rules.retain(|r|r.name!=choice.rule);
     expected.actions.retain(|a|a.name!=choice.action);
+    if let Some(keep)=&choice.keep{
+        let range=raw_range(&result.actions,keep).ok_or("Brak akcji powtarzania")?;
+        result.actions.drain(range);expected.actions.retain(|a|&a.name!=keep);
+    }
     if let Some(delay)=&choice.delay{
         let range=raw_range(&result.actions,delay).ok_or("Brak akcji czasu")?;
         result.actions.drain(range);expected.actions.retain(|a|&a.name!=delay);
@@ -430,6 +451,25 @@ mod tests{
         for (ids,owner) in [(vec![],1),(vec![0],1),(vec![17,17],1),(vec![17],0),(vec![17],9)]{
             assert!(owner_record(&ids,owner).is_err());
         }
+    }
+    #[test]
+    fn editor_trigger_periodic_spawn(){
+        let h=vec![0;1570];
+        let action=TriggerAction::Spawn{class:crate::world::class::PEON as u16,count:5,owner:1,nation:1,rect:[2,3,8,9]};
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Every(30),action:action.clone()}).unwrap();
+        let parsed=Script::parse(script::counts(&a.header),&a.events,&a.actions,&a.rules).unwrap();
+        assert_eq!(parsed.rules[0].actions,["ot_delay_1","ot_action_1","ot_keep_1"]);
+        assert_eq!(parsed.actions[0].value,Action::Delay("30000".into()));
+        assert!(matches!(&parsed.actions[1].value,Action::Spawn{..}));
+        assert_eq!(parsed.actions[2].value,Action::KeepRule);
+        assert!(edit_timer(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",9).is_err());
+        let b=edit_timer(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",60).unwrap();
+        assert_eq!(editable_timers(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_rule_1".into(),60)]);
+        assert_eq!(editable_spawns(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_rule_1".into(),action.clone())]);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1").unwrap();
+        assert!(c.actions.is_empty()&&c.rules.is_empty()&&c.events.is_empty());
+        assert!(append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Every(9),action}).is_err());
+        assert!(append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Every(30),action:TriggerAction::Win(1)}).is_err());
     }
     #[test]
     fn editor_trigger_patrol_attack_roundtrip(){
