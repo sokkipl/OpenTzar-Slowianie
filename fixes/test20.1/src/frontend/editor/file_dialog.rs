@@ -1,7 +1,7 @@
 //! Windows native WMP open/save dialogs; no shell or PowerShell dependency.
 use std::path::{Path,PathBuf};
 #[cfg(windows)]
-pub fn choose(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
+fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool)->retzar::Result<Option<PathBuf>>{
     use std::{ffi::{c_void,OsString},os::windows::ffi::{OsStrExt,OsStringExt}};
     #[repr(C)]
     struct Ofn {
@@ -33,9 +33,9 @@ pub fn choose(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Optio
         if hr<0{return Err(format!("Inicjalizacja okna wyboru pliku: 0x{hr:08X}").into());}
         Some(Apartment)
     };
-    let filter:Vec<u16>="Mapy Tzara (*.wmp)\0*.wmp\0\0".encode_utf16().collect();
-    let title:Vec<u16>=if save{"Zapisz nową mapę\0"}else{"Otwórz mapę WMP\0"}.encode_utf16().collect();
-    let ext:Vec<u16>="wmp\0".encode_utf16().collect();
+    let filter:Vec<u16>=if campaign{"Kampanie Tzara (*.wcm)\0*.wcm\0\0"}else{"Mapy Tzara (*.wmp)\0*.wmp\0\0"}.encode_utf16().collect();
+    let title:Vec<u16>=match (campaign,save){(true,true)=>"Zapisz kopię kampanii WCM\0",(true,false)=>"Otwórz kampanię WCM\0",(false,true)=>"Zapisz nową mapę\0",(false,false)=>"Otwórz mapę WMP\0"}.encode_utf16().collect();
+    let ext:Vec<u16>=if campaign{"wcm\0"}else{"wmp\0"}.encode_utf16().collect();
     let directory=initial.map(|p|p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
     let mut buffer=vec![0u16;32768];
     let mut ofn:Ofn=unsafe{std::mem::zeroed()};
@@ -56,9 +56,9 @@ pub fn choose(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Optio
     Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..n]))))
 }
 #[cfg(not(windows))]
-pub fn choose(save:bool,_initial:Option<&Path>,_owner:isize)->retzar::Result<Option<PathBuf>>{
+fn choose_type(save:bool,_initial:Option<&Path>,_owner:isize,campaign:bool)->retzar::Result<Option<PathBuf>>{
     let mut cmd=std::process::Command::new("zenity");
-    cmd.args(["--file-selection","--file-filter=Mapy Tzara | *.wmp"]);
+    cmd.args(["--file-selection",if campaign{"--file-filter=Kampanie Tzara | *.wcm"}else{"--file-filter=Mapy Tzara | *.wmp"}]);
     if save{cmd.args(["--save","--confirm-overwrite"]);}
     let out=cmd.output()?;
     if out.status.code()==Some(1){return Ok(None);}
@@ -66,6 +66,17 @@ pub fn choose(save:bool,_initial:Option<&Path>,_owner:isize)->retzar::Result<Opt
     Ok(Some(PathBuf::from(String::from_utf8(out.stdout)?.trim_end())))
 }
 
+
+pub fn choose(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
+    choose_type(save,initial,owner,false)
+}
+pub fn choose_campaign(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
+    choose_type(save,initial,owner,true)
+}
+pub fn confirm(_owner:isize,text:&str)->bool{
+    #[cfg(windows)] {message(_owner,text,0x134)==6}
+    #[cfg(not(windows))] {retzar::picker::confirm(text)}
+}
 
 #[cfg(windows)]
 pub fn owner(world:&mut bevy::prelude::World)->isize{
