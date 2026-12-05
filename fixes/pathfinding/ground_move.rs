@@ -30,17 +30,24 @@ pub(super) fn step_clear(cells: &Cells, p: [i32; 2], q: [i32; 2]) -> bool {
             || (cells.passable([p[0], q[1]]) && cells.passable([q[0], p[1]])))
 }
 
-// A preference, never a change to the set of legal cells. Include diagonal
-// neighbours so the unit can leave a whole tile at the end of a wall too.
+// A penalty, not a ban: routes through narrow gates and bridges still work.
 const WALL_COST: u32 = 6;
-pub(super) fn wall_penalty(cells: &Cells, p: [i32; 2]) -> u32 {
-    if DIRECTIONS.iter().any(|&d| {
+const OBSTACLE_COST: u32 = 4;
+pub(super) fn clearance_penalty(cells: &Cells, p: [i32; 2]) -> u32 {
+    let mut penalty = 0;
+    for d in DIRECTIONS {
         let q = adjacent(p, d);
-        cells.inside(q) && cells.at(q) & WALL != 0 && !cells.passable(q)
-    }) { WALL_COST } else { 0 }
+        // Off-map space is not a map object. Temporary walking units are not
+        // static geometry: Cells::passable intentionally ignores them.
+        if cells.inside(q) && !cells.passable(q) {
+            if cells.at(q) & WALL != 0 { return WALL_COST; }
+            penalty = OBSTACLE_COST;
+        }
+    }
+    penalty
 }
-fn wall_steps<'a>(cells: &Cells, path: impl IntoIterator<Item = &'a [u16; 2]>) -> usize {
-    path.into_iter().filter(|&&p| wall_penalty(cells, p.map(i32::from)) != 0).count()
+fn clearance_score<'a>(cells: &Cells, path: impl IntoIterator<Item = &'a [u16; 2]>) -> u64 {
+    path.into_iter().map(|p| u64::from(clearance_penalty(cells, p.map(i32::from)))).sum()
 }
 fn modest_detour(old: usize, new: usize) -> bool {
     new <= old.saturating_add((old / 5).max(2))
@@ -48,16 +55,16 @@ fn modest_detour(old: usize, new: usize) -> bool {
 
 /// Keep ordinary point-move semantics and the original fallback if no
 /// sufficiently short, less wall-adjacent route can be found.
-pub(super) fn prefer_wall_route(
+pub(super) fn prefer_clearance_route(
     cells: &Cells, start: [i32; 2], end: [i32; 2], repath: bool,
     original: &[[u16; 2]],
 ) -> Option<VecDeque<[u16; 2]>> {
-    let old = wall_steps(cells, original);
+    let old = clearance_score(cells, original);
     if old == 0 || !cells.inside(start) || !cells.inside(end) || !cells.passable(end) {
         return None;
     }
     let candidate = route(cells, start, end, repath)?;
-    (modest_detour(original.len(), candidate.len()) && wall_steps(cells, &candidate) < old)
+    (modest_detour(original.len(), candidate.len()) && clearance_score(cells, &candidate) < old)
         .then_some(candidate)
 }
 
@@ -77,7 +84,7 @@ fn wall_distances(cells: &Cells, target: [i32; 2], starts: &[bool], reachable: &
             if missing == 0 { break; }
         }
         // Reverse search: the forward step from q enters p.
-        let next = cost + 10 + wall_penalty(cells, p);
+        let next = cost + 10 + clearance_penalty(cells, p);
         for d in DIRECTIONS {
             let q = adjacent(p, d);
             if !cells.inside(q) || !cells.passable(q) || !step_clear(cells, q, p) { continue; }
@@ -103,7 +110,7 @@ fn wall_prefix(cells: &Cells, costs: &[u32], start: [i32; 2], end: [i32; 2], rad
         let current = costs[cells.index(cursor)];
         let next = DIRECTIONS.iter().map(|&d| adjacent(cursor, d))
             .filter(|&q| step_clear(cells, cursor, q)
-                && costs[cells.index(q)].checked_add(10 + wall_penalty(cells, q)) == Some(current))
+                && costs[cells.index(q)].checked_add(10 + clearance_penalty(cells, q)) == Some(current))
             .min_by_key(|&q| (cells.at(q) & OCCUPIED[1] != 0,
                 traffic.get(cells.index(q)).copied().unwrap_or(0), distance(q, end), distance(cursor, q), q));
         let Some(q) = next else { break; };
@@ -165,6 +172,7 @@ pub(super) fn assign(
     ids: &[usize],
     click: [u16; 2],
 ) -> movement::Group {
+    let _profile = pf_perf::assign();
     let cells = &sim.gameplay.pathing.cells;
     let target = click.map(i32::from);
     let units: Vec<_> = ids
@@ -232,12 +240,12 @@ pub(super) fn assign(
             prefix.push_back(q.map(|v| v as u16));
             cursor=q;
         }
-        let close = wall_steps(cells, &prefix);
+        let close = clearance_score(cells, &prefix);
         if close != 0 {
             let costs = wall_depth.get_or_insert_with(|| wall_distances(cells, target, &starts, &depth));
             let candidate = wall_prefix(cells, costs, p, end, radius, &traffic);
             if !candidate.is_empty() && modest_detour(prefix.len(), candidate.len())
-                && wall_steps(cells, &candidate) < close {
+                && clearance_score(cells, &candidate) < close {
                 prefix = candidate;
             }
         }
@@ -258,7 +266,6 @@ pub(super) fn route(
     end: [i32; 2],
     repath: bool,
 ) -> Option<VecDeque<[u16; 2]>> {
-    let has_walls = cells.word.iter().any(|&w| w & WALL != 0);
     let mut open = BinaryHeap::from([Reverse((distance(start, end), 0u32, start))]);
     let mut cost_to = vec![u32::MAX; cells.word.len()];
     let mut parent = vec![[0u16; 2]; cells.word.len()];
@@ -287,7 +294,7 @@ pub(super) fn route(
                 continue;
             }
             let next = cost + distance(p, q) + if occupied { 20 } else { 0 }
-                + if has_walls { wall_penalty(cells, q) } else { 0 };
+                + clearance_penalty(cells, q);
             if cost_to[cells.index(q)] <= next {
                 continue;
             }
@@ -321,10 +328,10 @@ pub(super) fn alternative(
                 let k = previous[cells.index(q)];
                 q = [(k % cells.side) as i32, (k / cells.side) as i32];
             }
-            if wall_steps(cells, &path) != 0 {
+            if clearance_score(cells, &path) != 0 {
                 if let Some(candidate) = route(cells, start, p, true) {
                     if modest_detour(path.len(), candidate.len())
-                        && wall_steps(cells, &candidate) < wall_steps(cells, &path) {
+                        && clearance_score(cells, &candidate) < clearance_score(cells, &path) {
                         path = candidate;
                     }
                 }
@@ -357,7 +364,7 @@ mod wall_clearance_tests {
         for y in 5..15 { cells.set([10, y], WALL | BLOCKED, true); }
         let path = route(&cells, [2, 9], [18, 9], false).unwrap();
         assert_eq!(path.back(), Some(&[18, 9]));
-        assert_eq!(wall_steps(&cells, &path), 0);
+        assert_eq!(clearance_score(&cells, &path), 0);
         let mut p = [2, 9];
         for q in path { let q = q.map(i32::from); assert!(step_clear(&cells, p, q)); p = q; }
     }
@@ -371,7 +378,7 @@ mod wall_clearance_tests {
         let path = route(&cells, [2, 10], [18, 10], false).unwrap();
         assert_eq!(path.back(), Some(&[18, 10]));
         assert!(path.contains(&[11, 10]));
-        assert!(wall_steps(&cells, &path) > 0);
+        assert!(clearance_score(&cells, &path) > 0);
     }
 
     #[test]
@@ -386,7 +393,7 @@ mod wall_clearance_tests {
         for start in [[2, 9], [2, 10]] {
             let prefix = wall_prefix(&cells, &costs, start, target, 2, &[]);
             assert!(!prefix.is_empty());
-            assert_eq!(wall_steps(&cells, &prefix), 0);
+            assert_eq!(clearance_score(&cells, &prefix), 0);
             let mut p = start;
             for q in prefix { let q = q.map(i32::from); assert!(step_clear(&cells, p, q)); p = q; }
         }
@@ -437,5 +444,46 @@ mod gather_slots_tests {
         assert_eq!(fields.len(), 12);
         assert!(fields.iter().all(|&p| p[0] < 9 || p[0] > 14));
         assert_ne!(depth[cells.index([15,12])], u32::MAX);
+    }
+}
+
+#[cfg(test)]
+mod terrain_clearance_tests {
+    use super::*;
+    use super::super::pathing::{BLOCKED, LAND, STATIC, WATER};
+
+    fn flat() -> Cells {
+        Cells { side: 24, word: vec![LAND; 24*24], trunks: 0, marks: vec![] }
+    }
+    #[test]
+    fn marks_structures_water_and_trees_but_not_moving_units() {
+        let mut cells = flat();
+        let tile = [10,10];
+        for bits in [BLOCKED, STATIC | OCCUPIED[1], 31 << 11] {
+            cells.set(tile, bits, true);
+            assert_eq!(clearance_penalty(&cells,[9,10]), OBSTACLE_COST);
+            cells.set(tile, bits, false);
+        }
+        cells.word[10*24+10] = WATER;
+        assert_eq!(clearance_penalty(&cells,[9,10]), OBSTACLE_COST);
+        cells.word[10*24+10] = LAND | OCCUPIED[1] | TRANSIT[1];
+        assert_eq!(clearance_penalty(&cells,[9,10]), 0);
+    }
+    #[test]
+    fn solid_non_wall_can_be_avoided_with_an_early_turn() {
+        let mut cells = flat();
+        for y in 5..15 { cells.set([10,y], BLOCKED, true); }
+        let path = route(&cells,[2,9],[18,9],false).unwrap();
+        assert_eq!(path.back(),Some(&[18,9]));
+        assert_eq!(clearance_score(&cells,&path),0);
+    }
+    #[test]
+    fn optional_clearance_does_not_close_a_bridge() {
+        let mut cells = flat();
+        for y in 0..24 { cells.word[y*24+11] = WATER; }
+        cells.set([11,10], BRIDGE, true);
+        let path = route(&cells,[2,10],[18,10],false).unwrap();
+        assert_eq!(path.back(),Some(&[18,10]));
+        assert!(path.contains(&[11,10]));
     }
 }

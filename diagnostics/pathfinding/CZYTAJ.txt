@@ -1,0 +1,14 @@
+OpenTzar PATHFINDING MOD 01 | prywatny test Windows x64.
+Rozpakuj do kopii WMP-1 obok OpenTzar.exe, nie do oryginalnego Tzara.
+Uruchom START_PATHFINDING_MOD.cmd. 1/2 wlacza lub wylacza i zapamietuje stan.
+Mod dziala w tej wersji OpenTzar; nie jest nakladka na stary EXE.
+Nowa proba = swiezo wczytana mapa. Nie przenos aktywnego marszu z zapisu.
+3/4: pomiar ON/OFF. Uzyj tej samej mapy, kamery, ustawien i rozkazu ruchu.
+Wykonaj po jednym rozkazie dla 50 tych samych piechurow, w ten sam punkt.
+W kazdym przebiegu nie ruszaj kamery przez 60 s czasu rzeczywistego.
+Zamknij gre po kazdym pomiarze. 5 porowna pliki PERF w katalogu skryptu.
+Mozesz przeslac oba logi razem. Czas rozkazu i tras w ms, klatki w czasie rzeczywistym.
+Odstep jest preferencja, a nie zakazem wjazdu w legalna brame lub na most.
+Przy kliknieciu w surowiec dzialaja zwykle rozkazy zbierania.
+Do oceny w grze: zamek, las, skaly lub surowce, gory, most lub waskie przejscie.
+Nie zmieniono publicznego launchera ani formatu map i zapisow.

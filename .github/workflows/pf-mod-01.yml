@@ -1,0 +1,140 @@
+name: Private pathfinding module Windows x64 build
+on:
+  push:
+    branches: [test/pf-mod-01]
+    paths: ['.github/workflows/pf-mod-01.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/pf-mod-01'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned wall clearance source and install toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse 'HEAD^') -ne 'efc564ac98a74c21970435e1ec06fd69b2c13559') { throw 'Wrong diagnostic parent' }
+          # git apply from the nested checkout can silently skip the engine patch.
+          $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
+          python diagnostics/pathfinding/assemble_for_trace.py $assembled
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $assembled -Destination 'build-editor'
+          $movement = 'build-editor/src/src/gameplay/movement.rs'
+          if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
+          $ground = 'build-editor/src/src/gameplay/ground_move.rs'
+          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_wall_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
+          $groundHash = git hash-object --no-filters $ground
+          if ($groundHash -notin @('0ef83731e204aae5990a456183895805923dc320','8fa374d08db30df53644d9be40bf50ee397e3090')) { throw "Assembled wall source hash mismatch: $groundHash" }
+          python diagnostics/pathfinding/install_pf_diag.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/pathfinding/install_pf_mod.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: editor-wmp-test03-pf-cad3c03-${{ hashFiles('build-editor/src/Cargo.lock') }}
+          restore-keys: |
+            editor-wmp-test03-pf-a1a7dd5-
+            editor-wmp-test03-
+      - name: Compile Windows engine
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check terrain, rally, wall and switch behavior
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          $env:OT_PF_MOD = '1'
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib gameplay::ground_move:: | Tee-Object -FilePath mod-tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path mod-tests.txt -Pattern 'test result: ok\. 9 passed; 0 failed' -Quiet)) { throw 'Expected nine executed movement tests' }
+          foreach ($mode in @('0','1')) {
+            $env:OT_PF_MOD = $mode
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib straight_paths_and_land_corner_clearance | Tee-Object -FilePath mode-tests.txt
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (!(Select-String -Path mode-tests.txt -Pattern 'test result: ok\. 1 passed; 0 failed' -Quiet)) { throw "Corner test missing for mode $mode" }
+          }
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '../../diagnostics/pathfinding/POROWNAJ_PATHFINDING.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { throw 'PowerShell comparison script did not parse' }
+      - name: Verify the executable and prepare a private overlay ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package_test20_1.py build-editor/src build-editor/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path player/OpenTzar.exe).Path
+          $p = Start-Process $exe -WorkingDirectory (Resolve-Path player).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'Runtime asset validation failed'
+          }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe out/OpenTzar_PATHFINDING_MOD_01.exe
+          Copy-Item player/LICENSE.txt out/LICENSE.txt
+          Copy-Item diagnostics/pathfinding/START_PATHFINDING_MOD.cmd out/START_PATHFINDING_MOD.cmd
+          Copy-Item diagnostics/pathfinding/POROWNAJ_PATHFINDING.ps1 out/POROWNAJ_PATHFINDING.ps1
+          Copy-Item diagnostics/pathfinding/CZYTAJ.txt out/CZYTAJ.txt
+          (Get-FileHash out/OpenTzar_PATHFINDING_MOD_01.exe).Hash.ToLowerInvariant() | Set-Content -Encoding ascii out/SHA256-EXE.txt
+          Compress-Archive -Path out/* -DestinationPath OpenTzar_Pathfinding_MOD_01_Windows_x64.zip -CompressionLevel Optimal
+      - name: Encrypt the ZIP before any upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEPTCCAqWgAwIBAgIUYaX7YOCwLJ7wIAwBYF/aPyUXuFAwDQYJKoZIhvcNAQEL
+          BQAwLjEsMCoGA1UEAwwjT3BlblR6YXIgcHJpdmF0ZSB3YWxsIHRlc3QgdHJhbnNm
+          ZXIwHhcNMjYxMjA1MTExNTQwWhcNMjYxMjE5MTExNTQwWjAuMSwwKgYDVQQDDCNP
+          cGVuVHphciBwcml2YXRlIHdhbGwgdGVzdCB0cmFuc2ZlcjCCAaIwDQYJKoZIhvcN
+          AQEBBQADggGPADCCAYoCggGBAK5dAmjX9dW6xbK6HNMFy7KjMzulSnxjapVhTzDt
+          32JrLOpqzXeqcQE3VFzYA078oxtyoy2ZOoKQh0TtgbK02MzpcdDqgHZ87pytwD98
+          F/w6zZydh9iCmx3a+flh+VUWx+qqBE0Vt8JJgumpzH1VZrEkbAeWpwfjlLAcf1lz
+          Q7vle/uAk9wn/X/EoTTHoe60sOAJvxZPik/ttfoESQZLJxN4SNIxK8Yh1lQ3h/tj
+          9xanrESQgwEkxHXDNIbWS7ouOU+rO6VWzgLHSTO+sn21ZVlsc7k+82u5TmM2POrj
+          GdoaBphgs2bTw7bjRGhj4QpM+IxeqSLNJuN3Vs8Rel1r9ou41k7/BAhXtR1vIlKJ
+          472pVl1A84KctulNcjhMi/XmGo8ye6q4+hZbIuiLG0FfEq4MJ3a2IjoNR45yf4/d
+          kEXQXzMSl6LtfLHyM2ghrq+EiNG8lVFqm9xxOcolObVcQJ03iiank+9j2vvMtEuz
+          9HFoDqUqIOitLbQlyzyKx5GMowIDAQABo1MwUTAdBgNVHQ4EFgQUfVpfIVAbKqqk
+          v5kD4kcTy7xsbdwwHwYDVR0jBBgwFoAUfVpfIVAbKqqkv5kD4kcTy7xsbdwwDwYD
+          VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAPwt4uORIpgr21rMf22MN
+          X16hxjIBZqDTQxZKXqGhCgFg7oTNaSWD1jOkcr2mW8ts570FCSiiROujwk281qKb
+          1pWODZuwsmYveEMN84lF1oJ9Nl+kq6Q39nhRhrIxbULwf4aULdW0pkF0vE0pLVTe
+          qB+K5nXsFlm0Rg/Mkesuubj8aP6yFgZlpJQTjR+6gEzjY2gxeFVbF25Okc+GeIgW
+          ttURmoc/wqAUo/8JHKt7c2BelDlfBDBnhagq8H6+mmzlDRnSdo2S52l9fZYaA4R8
+          sTdM07o+dbewhbaXNZCOlJphcogKaBV60dEZVj0jMNxvgXFga07Ew3/SDYsrYGlI
+          /TPYlsnFbKqBKpWU8OVNSbSspog2QNwUiPaUkpgSOaCDqWYiOyc/ypdaoOUW8zJI
+          6rGg4JxNb7kQzNwKH1WpJsAB6kpYmB/24231K5mgPrC8nf2HLsj1NBdfBdpPtbIy
+          r34w8fTifdeX332oHh71xxwu28A3ssIl4Y2Mt0HrFaee
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in OpenTzar_Pathfinding_MOD_01_Windows_x64.zip -out Pathfinding_MOD_01.cms recipient.pem
+          test -s Pathfinding_MOD_01.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentzar-pf-mod-01-encrypted
+          path: Pathfinding_MOD_01.cms
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
