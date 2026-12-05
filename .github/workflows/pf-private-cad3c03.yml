@@ -1,0 +1,138 @@
+name: Private wall clearance Windows x64 build
+on:
+  push:
+    branches: [test/pf-private-cad3c03]
+    paths: ['.github/workflows/pf-private-cad3c03.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/pf-private-cad3c03'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'cad3c03fc8558a1e82110467f4216fd1d2226f70'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned wall clearance source and install toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne 'cad3c03fc8558a1e82110467f4216fd1d2226f70') { throw 'Wrong source commit' }
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: editor-wmp-test03-pf-cad3c03-${{ hashFiles('build-editor/src/Cargo.lock') }}
+          restore-keys: |
+            editor-wmp-test03-pf-a1a7dd5-
+            editor-wmp-test03-
+      - name: Compile Windows engine and test ground pathing
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib gameplay::pathing::tests:: | Tee-Object -FilePath path-tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path path-tests.txt -Pattern 'test result: ok\. [1-9][0-9]* passed' -Quiet)) { throw 'No passing pathing tests' }
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib wall_clearance_tests | Tee-Object -FilePath wall-tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Path wall-tests.txt -Pattern 'test result: ok\. 3 passed; 0 failed' -Quiet)) { throw 'Expected all three wall clearance tests to pass' }
+      - name: Verify the executable and prepare a private overlay ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package_test20_1.py build-editor/src build-editor/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path player/OpenTzar.exe).Path
+          $p = Start-Process $exe -WorkingDirectory (Resolve-Path player).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'Runtime asset validation failed'
+          }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe out/OpenTzar_PATHFINDING_MUR_TEST03.exe
+          Copy-Item player/LICENSE.txt out/LICENSE.txt
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          if not exist "OpenTzar.exe" (
+            echo Rozpakuj paczke do osobnej kopii folderu gry OpenTzar WMP-1.
+            pause
+            exit /b 1
+          )
+          start "" /wait "%~dp0OpenTzar_PATHFINDING_MUR_TEST03.exe" --root "%~dp0." --skip-intro
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii out/START_PATHFINDING_MUR_TEST03.cmd
+          @'
+          OpenTzar WMP-1: Pathfinding MUR TEST03, Windows x64, prywatny test.
+          Rozpakuj ZIP do osobnej kopii folderu gry WMP-1 (nie do oryginalnego Tzara).
+          Uruchom START_PATHFINDING_MUR_TEST03.cmd, nie launcher. Oryginalny OpenTzar.exe zostaje nietkniety.
+          Zacznij nowa gre. Nie wczytuj ani nie nadpisuj normalnych zapisow.
+          Wczytaj patfajnding test.wmp od nowa przed kazda proba.
+          Testuj europejskich piechurow w kolejnosci 1, 10 i 50. Raz kliknij za wlasnym murem.
+          Policz ilu dotarlo, czy skrecili wczesniej i czy ktos utknal lub odbil sie od muru.
+          Porownaj z wynikiem TEST02 z tych samych punktow. Nie ruszaj mapy.
+          Sprawdz tez ciasne przejscie, STOP i zwykle omijanie innych przeszkod.
+          Testy algorytmu i kontrola zasobow na Windows; test gry z archiwami GOG niewykonany w CI.
+          Kod zrodlowy i skrypt skladania: https://github.com/sokkipl/OpenTzar-Slowianie/tree/cad3c03fc8558a1e82110467f4216fd1d2226f70
+          '@ | Set-Content -Encoding ascii out/CZYTAJ.txt
+          (Get-FileHash out/OpenTzar_PATHFINDING_MUR_TEST03.exe).Hash.ToLowerInvariant() | Set-Content -Encoding ascii out/SHA256-EXE.txt
+          Compress-Archive -Path out/* -DestinationPath OpenTzar_Pathfinding_MUR_TEST03_Windows_x64.zip -CompressionLevel Optimal
+      - name: Encrypt the ZIP before any upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEPTCCAqWgAwIBAgIUYaX7YOCwLJ7wIAwBYF/aPyUXuFAwDQYJKoZIhvcNAQEL
+          BQAwLjEsMCoGA1UEAwwjT3BlblR6YXIgcHJpdmF0ZSB3YWxsIHRlc3QgdHJhbnNm
+          ZXIwHhcNMjYxMjA1MTExNTQwWhcNMjYxMjE5MTExNTQwWjAuMSwwKgYDVQQDDCNP
+          cGVuVHphciBwcml2YXRlIHdhbGwgdGVzdCB0cmFuc2ZlcjCCAaIwDQYJKoZIhvcN
+          AQEBBQADggGPADCCAYoCggGBAK5dAmjX9dW6xbK6HNMFy7KjMzulSnxjapVhTzDt
+          32JrLOpqzXeqcQE3VFzYA078oxtyoy2ZOoKQh0TtgbK02MzpcdDqgHZ87pytwD98
+          F/w6zZydh9iCmx3a+flh+VUWx+qqBE0Vt8JJgumpzH1VZrEkbAeWpwfjlLAcf1lz
+          Q7vle/uAk9wn/X/EoTTHoe60sOAJvxZPik/ttfoESQZLJxN4SNIxK8Yh1lQ3h/tj
+          9xanrESQgwEkxHXDNIbWS7ouOU+rO6VWzgLHSTO+sn21ZVlsc7k+82u5TmM2POrj
+          GdoaBphgs2bTw7bjRGhj4QpM+IxeqSLNJuN3Vs8Rel1r9ou41k7/BAhXtR1vIlKJ
+          472pVl1A84KctulNcjhMi/XmGo8ye6q4+hZbIuiLG0FfEq4MJ3a2IjoNR45yf4/d
+          kEXQXzMSl6LtfLHyM2ghrq+EiNG8lVFqm9xxOcolObVcQJ03iiank+9j2vvMtEuz
+          9HFoDqUqIOitLbQlyzyKx5GMowIDAQABo1MwUTAdBgNVHQ4EFgQUfVpfIVAbKqqk
+          v5kD4kcTy7xsbdwwHwYDVR0jBBgwFoAUfVpfIVAbKqqkv5kD4kcTy7xsbdwwDwYD
+          VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAPwt4uORIpgr21rMf22MN
+          X16hxjIBZqDTQxZKXqGhCgFg7oTNaSWD1jOkcr2mW8ts570FCSiiROujwk281qKb
+          1pWODZuwsmYveEMN84lF1oJ9Nl+kq6Q39nhRhrIxbULwf4aULdW0pkF0vE0pLVTe
+          qB+K5nXsFlm0Rg/Mkesuubj8aP6yFgZlpJQTjR+6gEzjY2gxeFVbF25Okc+GeIgW
+          ttURmoc/wqAUo/8JHKt7c2BelDlfBDBnhagq8H6+mmzlDRnSdo2S52l9fZYaA4R8
+          sTdM07o+dbewhbaXNZCOlJphcogKaBV60dEZVj0jMNxvgXFga07Ew3/SDYsrYGlI
+          /TPYlsnFbKqBKpWU8OVNSbSspog2QNwUiPaUkpgSOaCDqWYiOyc/ypdaoOUW8zJI
+          6rGg4JxNb7kQzNwKH1WpJsAB6kpYmB/24231K5mgPrC8nf2HLsj1NBdfBdpPtbIy
+          r34w8fTifdeX332oHh71xxwu28A3ssIl4Y2Mt0HrFaee
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in OpenTzar_Pathfinding_MUR_TEST03_Windows_x64.zip -out Pathfinding_MUR_TEST03.cms recipient.pem
+          test -s Pathfinding_MUR_TEST03.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentzar-pf-cad3c03-encrypted
+          path: Pathfinding_MUR_TEST03.cms
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
