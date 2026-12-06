@@ -117,7 +117,7 @@ fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
     if safe_remove(r){return o.selectable()&&o.custom_image.is_empty();}
     if o.selectable()&&o.custom_image.is_empty()&&p.len()==56&&templates::supported_layout(o.class){
         return u32::from_le_bytes(p[4..8].try_into().unwrap())&!world::wmp_compat::DEFAULT_STATS==0&&
-            p[28..36].iter().chain(&p[40..56]).all(|&b|b==0);
+            p[30..36].iter().chain(&p[40..56]).all(|&b|b==0);
     }
     false
 }
@@ -1006,6 +1006,19 @@ impl Workspace{
     }
     /// Edit only constructor-backed common unit/building records. Unknown
     /// extensions, named/scripted objects and ambiguous IDs remain read-only.
+    pub fn portrait_choices(&self,size:usize)->crate::Result<Vec<String>>{
+        if !matches!(size,48|96){return Err("Nieobsługiwany rozmiar portretu".into());}
+        let a=hpfs::read(&self.state.bytes)?;
+        let mut names=Vec::new();
+        for (k,m) in &a.files{
+            let Ok(name)=std::str::from_utf8(k)else{continue;};
+            if !name.ends_with(".bmp")||name.len()>63||m.data.len()>1024*1024{continue;}
+            if let Ok(b)=crate::bitmap::Bitmap::decode(&m.data,false){
+                if b.width as usize==size&&b.height as usize==size{names.push(name.to_owned());}
+            }
+        }
+        Ok(names)
+    }
     pub fn object_identity(&self,id:u16)->crate::Result<super::hero::Identity>{
         let s=&self.state;let o=&s.mission.objects[object_pos(s,id)?];
         if !o.selectable()||!(class::is_unit(o.class)||o.building()){return Err("Wskaż jednostkę lub budynek".into());}
@@ -1016,7 +1029,12 @@ impl Workspace{
         Ok(value)
     }
     pub fn propose_identity(&self,id:u16,value:&super::hero::Identity)->crate::Result<State>{
-        self.object_identity(id)?;
+        let old=self.object_identity(id)?;
+        for (before,after,size) in [(&old.portrait,&value.portrait,48),(&old.portrait_large,&value.portrait_large,96)]{
+            if before!=after&&!after.is_empty()&&!self.portrait_choices(size)?.iter().any(|n|n.eq_ignore_ascii_case(after)){
+                return Err("Wybierz istniejący portret BMP w odpowiednim rozmiarze".into());
+            }
+        }
         let s=&self.state;let a=hpfs::read(&s.bytes)?;let k=key(&s.grid,"objext");
         let raw=a.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let bytes=super::hero::patch(raw,id,value)?;
