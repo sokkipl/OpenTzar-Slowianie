@@ -201,6 +201,19 @@ jobs:
           if ((git -C approved-editor rev-parse HEAD) -ne 'c51633198911dcb5c1b9e2269718ef1b8c3c79ce') { throw 'Wrong editor source' }
           python -c "from pathlib import Path; import shutil; p=Path('approved-editor'); shutil.copytree(p/'fixes/test20.1/src', 'fixes/test20.1/src', dirs_exist_ok=True); shutil.copytree(p/'editor','editor',dirs_exist_ok=True); [shutil.copy2(p/'scripts'/n,Path('scripts')/n) for n in ('install_native_editor.py','verify_editor_worker.py','editor_original_art_fixture.py')]"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # RC1 appends its inventory code after the old end of gameplay.rs.
+          # Re-anchor only the module declaration hunk; keep every routing change unchanged.
+          @'
+          from pathlib import Path
+          path = Path("fixes/pathfinding/ground-movement.patch")
+          patch = path.read_bytes().replace(b"\r\n", b"\n")
+          old = b"@@ -18348,3 +18349,7 @@ mod tests {\n         );\n     }\n }\n+\n+#[cfg(test)]\n+mod villagers_regression;\n+mod ground_move;\n"
+          if patch.count(old) != 1:
+              raise SystemExit("Unexpected pathfinding module hunk")
+          new = old.replace(b"18348,3 +18349,7", b"18348,5 +18349,9") + b" \n // OpenTzar initial inventory RC1\n"
+          path.write_bytes(patch.replace(old, new))
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # git apply from the nested checkout can silently skip the engine patch.
           $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
           python diagnostics/pathfinding/assemble_for_trace.py $assembled
