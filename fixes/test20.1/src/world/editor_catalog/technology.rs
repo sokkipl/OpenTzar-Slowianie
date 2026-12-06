@@ -31,6 +31,11 @@ pub fn valid_name(name:&str)->bool{
 fn member<'a>(a:&'a hpfs::Archive,k:&[u8])->&'a [u8]{
     a.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[0;8])
 }
+/// Save verification uses decoded fields even for an original WMP whose
+/// technology members have an unknown tail and must remain read-only.
+pub fn same_rules(a:&MissionWorld,b:&MissionWorld)->bool{
+    a.rules.len()==b.rules.len()&&a.rules.iter().zip(&b.rules).all(|(a,b)|(0..5).all(|i|field(a,i)==field(b,i)))
+}
 pub fn read(a:&hpfs::Archive,g:&MapGrid,m:&MissionWorld)->Result<Lists>{
     if m.rules.len()!=8{return Err("Nieprawidłowa liczba list królestw".into());}
     let mut lists:Lists=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
@@ -89,6 +94,25 @@ mod tests{
         assert_eq!(w.technology_lists().unwrap(),lists);
         let undo=w.undo_preview().unwrap().unwrap();w.commit_undo(undo);assert_eq!(w.state.bytes,before);
         let undo=w.undo_preview().unwrap().unwrap();w.commit_undo(undo);assert_eq!(w.state.bytes,raw);
+    }
+    #[test]
+    fn editor_scenario_technology_preserves_scripts_and_save(){
+        use super::super::triggers::{Trigger,TriggerWhen,TriggerAction};
+        let raw=newmap::create(64,"grass").unwrap();
+        let mut w=Workspace::open(raw).unwrap();
+        let next=w.propose_trigger(&Trigger{when:TriggerWhen::After(20),action:TriggerAction::Message("Alarm".into())}).unwrap();
+        w.commit(next);
+        let before=w.state.mission.script.clone();
+        let mut lists=w.technology_lists().unwrap();lists[1][0].push("peon".into());
+        let next=w.propose_technology(1,&lists).unwrap();w.commit(next);
+        assert_eq!(w.state.mission.script,before);
+        let path=std::env::temp_dir().join(format!("ot-tech-test-{}.wmp",std::process::id()));
+        let _=std::fs::remove_file(&path);
+        w.save_as(&path).unwrap();
+        let reopened=Workspace::open(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(reopened.technology_lists().unwrap(),lists);
+        assert_eq!(reopened.state.mission.script,before);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn editor_scenario_technology_strict_rows(){
