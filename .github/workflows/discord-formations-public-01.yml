@@ -1,0 +1,94 @@
+name: Announce OpenTzar Szyki and Musztra on Discord
+on:
+  push:
+    branches: [announce/formations-public-01]
+    paths: [.github/workflows/discord-formations-public-01.yml]
+permissions:
+  contents: write
+concurrency:
+  group: opentzar-discord-release-notifications
+  cancel-in-progress: false
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - name: Confirm these exact public release assets and announce once
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys, urllib.request, urllib.error
+          from urllib.parse import urlsplit
+          repo = os.environ['GITHUB_REPOSITORY']
+          token = os.environ['GH_TOKEN']
+          webhook = os.environ.get('DISCORD_WEBHOOK_URL', '')
+          u = urlsplit(webhook)
+          if u.scheme != 'https' or u.hostname not in ('discord.com', 'discordapp.com') or not re.fullmatch(r'/api/webhooks/[0-9]+/[A-Za-z0-9_.-]+', u.path) or u.query or u.fragment:
+              sys.exit('DISCORD_WEBHOOK_URL is missing or invalid.')
+          def send(payload):
+              req = urllib.request.Request(webhook + '?wait=true', data=json.dumps(payload, ensure_ascii=False).encode(), headers={'Content-Type':'application/json','User-Agent':'OpenTzar-Release-Notifier'}, method='POST')
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      if res.status not in (200, 204):
+                          raise RuntimeError('Discord rejected the message')
+                      return json.load(res) if res.status == 200 else {}
+              except urllib.error.HTTPError as e:
+                  sys.exit(f'Discord HTTP {e.code}; check webhook or permissions.')
+              except Exception:
+                  sys.exit('Discord connection failed; check webhook or retry.')
+          def api(path, method='GET', data=None, missing_ok=False):
+              req = urllib.request.Request('https://api.github.com/repos/' + repo + ('/' + path if path else ''),
+                  data=json.dumps(data).encode() if data is not None else None,
+                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'OpenTzar-Release-Notifier'}, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      return json.load(res)
+              except urllib.error.HTTPError as e:
+                  if missing_ok and e.code == 404:
+                      return None
+                  raise RuntimeError(f'GitHub API HTTP {e.code}') from None
+          assert repo == 'sokkipl/OpenTzar-Slowianie' and not api('')['private']
+          specs = [
+              ('launcher-v0.16', 'OpenTzar_Launcher_0.16.zip', 'e660a6488d9d6f92d720f721f276edb729285be7b50b34f84d5adead0f83b3d0', 'Launcher 0.16'),
+              ('wmp-public-1-3', 'OpenTzar_WMP_1_3_Windows_x64.zip', '2df64140f523574a99af5d2d0c609862dea3b30ffa66135b8375583d44618e83', 'Gra WMP-1.3'),
+          ]
+          state_path = 'contents/discord-announced.json'
+          state_branch = 'discord-notify-state'
+          state = api(state_path + '?ref=' + state_branch)
+          sent = set(json.loads(base64.b64decode(state['content']))['release_ids'])
+          links = []
+          new = []
+          for tag, filename, digest, label in specs:
+              release = api('releases/tags/' + tag)
+              i = release['id']
+              assert release['published_at'] and not release['draft'] and not release['prerelease']
+              url = 'https://github.com/' + repo + '/releases/download/' + tag + '/' + filename
+              assert any(a['state']=='uploaded' and a['size']>0 and a['name']==filename and a['digest']=='sha256:'+digest and a['browser_download_url']==url for a in release['assets'])
+              if i not in sent:
+                  links.append('['+label+' (ZIP)]('+url+')')
+                  new.append(i)
+          if not new:
+              print('Both release IDs are already recorded as announced.')
+              sys.exit(0)
+          try:
+              with urllib.request.urlopen(urllib.request.Request(webhook, headers={'User-Agent':'OpenTzar-Release-Notifier'}), timeout=15) as res:
+                  target = json.load(res)
+          except Exception:
+              sys.exit('Could not verify the Discord channel.')
+          assert target.get('channel_id') == '1576888703664656445', 'Webhook targets a different channel'
+          description = "W WMP-1.3 dodaliśmy 23 szyki w czterech kategoriach: piechota, konnica, łucznicy i oddziały mieszane. Są m.in. Falanga, Romb tesalski, Łuk strzelców i Szyk łączony.\n\n**Jak włączyć?**\n1. Zaktualizuj launcher do **0.16**, a grę do **WMP-1.3**.\n2. W zakładce **Mody** włącz **Ulepszone poruszanie**, a potem **Szyki**. Mod jest domyślnie wyłączony i wymaga aktywnego pathfindingu.\n3. W **Gildii Wojowników** zbadaj **Musztrę za 1000 złota**. Po badaniu zaznacz oddział, kliknij ikonę **Szyki** (trzy hełmy), wybierz układ i kliknij PPM na wolnym terenie.\n\nOddział ustawia się po dojściu do celu, nie musi trzymać szyku w bramie. Gdy brakuje miejsca, zbiera się normalnie. W **Szyku łączonym** piechota staje z przodu, łucznicy za nią, a jazda tworzy dwa kliny po bokach. Musztra jest dostępna dla wszystkich nacji, a AI również może ją zbadać i korzystać z szyków. **Bez premii do statystyk.**\n\n" + ' · '.join(links)
+          result = send({'allowed_mentions': {'parse': []},
+                         'embeds': [{'title':'⚔️ OpenTzar WMP-1.3: szyki i Musztra', 'description':description, 'color':13937221}]})
+          assert result.get('id') and result.get('channel_id') == target['channel_id']
+          guild = target.get('guild_id')
+          if guild:
+              print('Discord message confirmed: https://discord.com/channels/' + guild + '/' + result['channel_id'] + '/' + result['id'])
+          else:
+              print('Discord message confirmed: channel=' + result['channel_id'] + ' message=' + result['id'])
+          api(state_path, 'PUT', {'message':'Record confirmed Discord release announcement [skip ci]', 'branch':state_branch,
+              'sha':state['sha'], 'content':base64.b64encode(json.dumps({'release_ids':sorted(sent.union(new))},indent=2).encode()).decode()})
+          print('Recorded new release IDs:', new)
+          PY
