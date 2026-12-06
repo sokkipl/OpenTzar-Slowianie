@@ -337,6 +337,15 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let exists_index=repeat_index+usize::from(spawn);
     let outcome_index=exists_index+usize::from(selected.is_some());
     let mut form=trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty());
+    let destroyed_index=outcome_index+players.len()*2;
+    if ownership_ids.len()>1&&!action_only{
+        for c in &mut form.controls{
+            if c.id==5100{if let Kind::Combo(items,_)=&mut c.kind{
+                items.push(format!("Zniszczono dowolny z {} obiektów",ownership_ids.len()));
+                items.push(format!("Zniszczono wszystkie {} obiekty",ownership_ids.len()));
+            }}
+        }
+    }
     if action_only{
         form.title="Dodaj akcję do istniejącego wyzwalacza".into();
         for c in &mut form.controls{
@@ -346,6 +355,9 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     match show(owner,form){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
+                n if ownership_ids.len()>1&&!action_only&&(n as usize==destroyed_index||n as usize==destroyed_index+1)=>{
+                    TriggerWhen::GroupDestroyed{ids:ownership_ids.to_vec(),all:n as usize==destroyed_index+1}
+                }
                 n if n as usize>=outcome_index=>{
                     let offset=n as usize-outcome_index;
                     let Some((player,_))=players.get(offset/2)else{return Dialog::Unavailable;};
@@ -532,6 +544,25 @@ pub fn technology_dialog(owner:isize,players:&[(u8,String)],catalogue:&[Vec<(Str
     }
 }
 
+pub fn edit_trigger_step(owner:isize,choices:&[(String,Vec<(String,String)>)])->Dialog<(String,String,retzar::world::editor_catalog::triggers::StepEdit)>{
+    use retzar::world::editor_catalog::triggers::StepEdit;
+    let r=match campaign_combo(owner,"Edycja kolejności akcji","Wybierz wyzwalacz wieloakcyjny:",choices.iter().map(|(name,steps)|format!("{name}: {} akcji",steps.len())).collect()){
+        Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+    };
+    let Some((rule,steps))=choices.get(r)else{return Dialog::Unavailable;};
+    let i=match campaign_combo(owner,"Wybierz akcję","Kroki w kolejności wykonania:",steps.iter().enumerate().map(|(i,(_,label))|format!("{}. {label}",i+1)).collect()){
+        Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+    };
+    let Some((name,_))=steps.get(i)else{return Dialog::Unavailable;};
+    let mut ops=Vec::new();
+    if i>0{ops.push(("Przesuń o jeden krok w górę",StepEdit::Up));}
+    if i+1<steps.len(){ops.push(("Przesuń o jeden krok w dół",StepEdit::Down));}
+    ops.push(("Usuń tę akcję",StepEdit::Remove));
+    match campaign_combo(owner,"Operacja na akcji","Warunek i pozostałe akcje zostaną zachowane:",ops.iter().map(|(label,_)|(*label).into()).collect()){
+        Dialog::Accepted(i)=>ops.get(i).map(|(_,op)|Dialog::Accepted((rule.clone(),name.clone(),*op))).unwrap_or(Dialog::Unavailable),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
 pub fn choose_trigger_chain(owner:isize,choices:&[(String,String)])->Dialog<String>{
     match campaign_combo(owner,"Wybierz wyzwalacz","Nowa akcja wykona się po dotychczasowych:",choices.iter().map(|(name,label)|format!("{name}: {label}")).collect()){
         Dialog::Accepted(i)=>choices.get(i).map(|(name,_)|Dialog::Accepted(name.clone())).unwrap_or(Dialog::Unavailable),
