@@ -13,7 +13,7 @@ const HISTORY_BYTES: usize = 64*1024*1024;
 type EditResult<T> = Result<T, &'static str>;
 
 pub struct State {
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     pub grid: MapGrid,
     pub mission: MissionWorld,
     pub biome: String,
