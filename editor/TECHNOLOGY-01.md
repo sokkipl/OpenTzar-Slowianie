@@ -1,0 +1,9 @@
+# Technology 01 – technologie królestw
+
+Baza TriggerChain01 33eb656beb511bfd3c7a3311c815cf28d212380d. Natywne listy silnika, bez zmiany mechaniki gry.
+
+Menu Mapa → Królestwa – technologie. Wybierz aktywnego gracza, rodzaj listy i stronę (po 10 pozycji). Pięć list: zakazane budynki, zakazane jednostki, zakazane badania, zakazane ulepszenia, badania ukończone przed startem. Tak oznacza wpis na wybranej liście. Kilka zmian na jednej stronie zapisuje się jako jedna operacja Ctrl+Z/Ctrl+Y. Nazwy pochodzą z aktywnego katalogu obiektów i plików TECHNOLOGIES/UPGRADES/ORDERS czytanych przez silnik. Istniejące nazwy spoza katalogu są widoczne jako wpisy z mapy.
+
+Format WMP: pięć członów forbidden.buildings, forbidden.units, forbidden.researches, forbidden.upgrades, initial.researches; każdy zawiera 8 list, każda lista to ciąg nazw zakończonych NUL, z pustą nazwą na końcu. Brakujący człon można utworzyć. Oryginalne wiersze pozostałych graczy pozostają bajtowo identyczne. Nieobsługiwane końcówki są blokowane. Weryfikacja odczytem silnika, bez zmiany istniejących skryptów i obiektów. Ograniczenia odnoszą się do nazw rozkazów i klas interpretowanych przez silnik, a nie do usuwania już postawionych obiektów; kody oszustw no_tech omijają zakazy zgodnie z mechaniką gry. Bez obietnicy odrębnych zakazów dla wariantów klas używających tego samego identyfikatora rozkazu. Test runtime na realnych zasobach Słowian nadal wymagany.
+
+Testy: wszystkie pięć członów, brakujące człony, listy dwóch graczy, nieprawidłowe dane, native forbidden(), undo/redo, zachowanie wyzwalacza, zapis i ponowne otwarcie WMP, formularz. Ręcznie: zakaz rekrutacji, budowy, badań i ulepszeń dla G1, brak zakazu G2, ukończone badanie od początku; sprawdzić AI, nację Słowian i działanie istniejących jednostek. Nie publikować przed testem. Następne: konfiguracja AI, edycja bohaterów, dalsza rozbudowa skryptów.
