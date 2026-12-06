@@ -53,7 +53,7 @@ s=once(s,"    pub fn propose_object_stats(&self,id:u16,stats:ObjectStats)->crate
             if let Some(owner)=change.owner{r.payload[12]=owner;}
             let out=&mut expected[i];
             out.data=r.payload.clone();
-            out.owner=r.payload[12];
+            out.owner=if r.payload[12]==255{0}else{r.payload[12]};
             out.flags=u32::from_le_bytes(r.payload[4..8].try_into().unwrap());
             out.health=u16::from_le_bytes(r.payload[18..20].try_into().unwrap());
             out.max_health=u16::from_le_bytes(r.payload[20..22].try_into().unwrap());
@@ -97,7 +97,7 @@ s+= '''
 pub fn group_properties(owner:isize,count:usize,players:&[(u8,String)])->Dialog<retzar::world::editor_catalog::workspace::GroupProperties>{
     use retzar::world::editor_catalog::workspace::GroupProperties;
     let mut f=Form{title:format!("Właściwości grupy ({count})"),w:310,h:179,controls:vec![]};
-    f.label([8,8,294,16],"Zmień tylko wybrane wartości. 65536 = bez zmian; 0 = domyślne statystyki.");
+    f.label([8,8,294,16],"Puste pole = bez zmian; 0 = domyślne statystyki.");
     let mut names=vec!["Bez zmian".to_owned()];
     names.extend(players.iter().map(|(id,name)|format!("Gracz {id}: {name}")));
     f.label([8,32,115,10],"Właściciel (nacja bez zmian)");
@@ -119,6 +119,8 @@ pub fn group_properties(owner:isize,count:usize,players:&[(u8,String)])->Dialog<
     }
 }
 '''
+s=once(s,'wide(&n.to_string()).as_ptr()','wide(&if *n==65536&&(7601..=7605).contains(&c.id){String::new()}else{n.to_string()}).as_ptr()')
+s=once(s,'String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=max)','if n==0&&max==65536&&(7601..=7605).contains(&c.id){Some(65536)}else{String::from_utf16_lossy(&buf[..n]).parse::<u32>().ok().filter(|n|*n<=max)}')
 p.write_text(s,encoding="utf-8")
 p=root/"frontend/editor.rs"
 s=p.read_text(encoding="utf-8")
