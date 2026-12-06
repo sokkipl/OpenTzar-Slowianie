@@ -574,6 +574,13 @@ impl Workspace{
             let i=object_pos(s,id)?;
             if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
         }
+        if let TriggerWhen::GroupDestroyed{ids,..}=&trigger.when{
+            if ids.len()<2{return Err("Zaznacz przynajmniej dwa obiekty".into());}
+            for &id in ids{
+                let o=&s.mission.objects[object_pos(s,id)?];
+                if !o.selectable()||o.health==0||!(class::is_unit(o.class)||o.building()){return Err("Wskaż istniejące jednostki lub budynki".into());}
+            }
+        }
         if let TriggerWhen::KingdomOutcome{player,..}=trigger.when{
             if !(1..=8).contains(&player)||!s.mission.kingdoms.get(player as usize-1).is_some_and(|k|k.active){return Err("Wybierz aktywne królestwo".into());}
         }
@@ -650,6 +657,17 @@ impl Workspace{
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
+        self.rewrite_trigger(&archive,result)
+    }
+    pub fn trigger_steps(&self)->crate::Result<Vec<(String,Vec<(String,String)>)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::editable_steps(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_trigger_step(&self,rule:&str,name:&str,edit:super::triggers::StepEdit)->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::edit_step(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),rule,name,edit)?;
         self.rewrite_trigger(&archive,result)
     }
     pub fn trigger_chain_choices(&self)->crate::Result<Vec<(String,String)>>{
