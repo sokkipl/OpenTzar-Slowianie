@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: public-game-b3-release
+  group: opentzar-launcher-018-public
   cancel-in-progress: false
 jobs:
   build:
@@ -96,7 +96,7 @@ jobs:
         with:
           name: OpenTzar-launcher-018-UI
           path: launcher-ui-review/
-      - name: Exercise public 0.16 updater twice with the live public channel
+      - name: Verify binary version and legacy compatibility with the current public channel
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -108,10 +108,9 @@ jobs:
           if($LASTEXITCODE){throw 'Could not compile update probe'}
           & ./LegacyUpdateProbe.exe --assert-version (Resolve-Path output/OpenTzarLauncher.exe).Path '0.18'
           if($LASTEXITCODE){throw 'Version inside the compiled executable does not match the release'}
-          $root=Join-Path $env:RUNNER_TEMP 'opentzar-upgrade-probe'
-          Copy-Item LegacyUpdateProbe.exe old/LegacyUpdateProbe.exe
-          & ./old/LegacyUpdateProbe.exe (Resolve-Path old/OpenTzarLauncher.exe).Path $root
-          if($LASTEXITCODE){throw 'Public 0.16 updater failed its download, policy, verification or launch test'}
+          Invoke-WebRequest 'https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-self-channel/launcher.json' -OutFile old-manifest.json
+          & ./LegacyUpdateProbe.exe --verify-release (Resolve-Path old/OpenTzarLauncher.exe).Path (Resolve-Path old-manifest.json).Path '0.17'
+          if($LASTEXITCODE){throw 'Public 0.16 cannot verify its current public update'}
       - name: Security review gate - Microsoft Defender
         shell: pwsh
         run: |
@@ -231,3 +230,32 @@ jobs:
           cmp launcher.json verify.json
           gh release download launcher-public-channel -p update.json -O game-after.json
           cmp ../game-before.json game-after.json
+  verify-upgrade:
+    needs: publish
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm 0.16 accepts the live 0.18 update and exact new binary starts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Invoke-WebRequest 'https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v0.16/OpenTzar_Launcher_0.16.zip' -OutFile old.zip
+          if((Get-FileHash old.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e660a6488d9d6f92d720f721f276edb729285be7b50b34f84d5adead0f83b3d0'){throw 'Not official 0.16'}
+          Expand-Archive old.zip old
+          Invoke-WebRequest "https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-self-channel/launcher.json?rc=$env:GITHUB_RUN_ID" -OutFile live.json
+          $live=Get-Content live.json -Raw | ConvertFrom-Json
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:exe /platform:x64 "/out:$($PWD.Path)\LegacyUpdateProbe.exe" /reference:System.Windows.Forms.dll "$($PWD.Path)\diagnostics\editor-public\LegacyUpdateProbe.cs"
+          if($LASTEXITCODE){throw 'Could not compile update probe'}
+          & ./LegacyUpdateProbe.exe --verify-release (Resolve-Path old/OpenTzarLauncher.exe).Path (Resolve-Path live.json).Path '0.18'
+          if($LASTEXITCODE){throw 'Live 0.18 is not accepted by official 0.16'}
+          Invoke-WebRequest $live.url -OutFile new.zip
+          if((Get-FileHash new.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $live.sha256){throw 'Live ZIP digest mismatch'}
+          Expand-Archive new.zip fresh
+          & ./LegacyUpdateProbe.exe --assert-version (Resolve-Path fresh/OpenTzarLauncher.exe).Path '0.18'
+          if($LASTEXITCODE){throw 'Wrong executable version in live package'}
+          $p=Start-Process (Resolve-Path fresh/OpenTzarLauncher.exe).Path -WorkingDirectory (Resolve-Path fresh).Path -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if($p.ExitCode){throw 'Exact released executable did not start or pass self-tests'}
