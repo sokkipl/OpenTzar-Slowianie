@@ -264,8 +264,8 @@ impl Workspace{
         let original=hpfs::read(&self.original)?;
         let mut replacements=BTreeMap::new();
         let hn=key(&self.state.grid,"header");
-        let scripts=["events","actions","rules"].map(|s|key(&self.state.grid,s));
-        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules"].map(|s|key(&self.state.grid,s));
+        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k))||
             changes.keys().any(|k|!allowed.contains(k)){
@@ -464,6 +464,28 @@ impl Workspace{
             if data(&check,&kn)?!=k.as_slice(){return Err("Dane graczy nie zgadzaja sie".into());}
         }
         Ok(Proposal{state:next,selected})
+    }
+    pub fn technology_lists(&self)->crate::Result<super::technology::Lists>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        super::technology::read(&archive,&s.grid,&s.mission)
+    }
+    pub fn propose_technology(&self,player:u8,lists:&super::technology::Lists)->crate::Result<State>{
+        if !(1..=8).contains(&player)||!self.state.mission.kingdoms.get(player as usize-1).is_some_and(|k|k.active){return Err("Wybierz aktywne królestwo".into());}
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let changes=super::technology::changes(&archive,&s.grid,&s.mission,player,lists)?;
+        if changes.is_empty(){return decode(s.bytes.clone());}
+        let next=self.rewrite(&archive,changes.clone())?;
+        let check=hpfs::read(&next.bytes)?;
+        if next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.script!=s.mission.script||next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+            archive.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
+            changes.iter().any(|(k,v)|check.files.get(k).map(|m|&m.data)!=Some(v)){
+            return Err("Zmiana technologii naruszyła dane mapy".into());
+        }
+        let actual=super::technology::read(&check,&next.grid,&next.mission)?;
+        if &actual!=lists{return Err("Silnik nie potwierdził list technologii".into());}
+        Ok(next)
     }
     pub fn initial_diplomacy(&self)->crate::Result<[u32;64]>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
