@@ -169,6 +169,7 @@ pub enum Edit {
     Duplicate{ id:u16, cell:[u16;2] },
     Paint{ cell:[u16;2], kind:u8, radius:u8 },
     Tree{ cell:[u16;2], image:u8 },
+    Forest{ cell:[u16;2], image:u8, radius:u8 },
     Cliff{cell:[u16;2],frame:Option<u8>},
     Player{ owner:u8, change:PlayerEdit },
     Blank,
@@ -412,6 +413,10 @@ impl Workspace{
             }
             Edit::Tree{cell,image}=>{
                 let changed=super::paint::tree(&mut grid,cell,image)?;
+                free_terrain(s,lib,&changed)?;
+            }
+            Edit::Forest{cell,image,radius}=>{
+                let changed=super::paint::forest(&mut grid,cell,image,radius)?;
                 free_terrain(s,lib,&changed)?;
             }
             Edit::Cliff{cell,frame}=>{
