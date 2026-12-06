@@ -14,6 +14,7 @@ pub mod newmap;
 pub mod triggers;
 pub mod campaign;
 pub mod technology;
+pub mod ai_settings;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
