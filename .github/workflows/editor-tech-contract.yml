@@ -36,8 +36,8 @@ jobs:
               lines=p.read_text(encoding="utf-8").splitlines()
               hits=set()
               for i,line in enumerate(lines):
-                  if re.search(r"(?i)(struct (GameAssets|Rules|Orders|OrderBook|Technology)|impl (GameAssets|Rules|Orders|OrderBook|Technology)|pub fn (class_name|action|orders|order_keys|order_research)|\.orders\.entries|\.trees\.|pub orders:|pub trees:|pub fn.*technology|fn.*technology|fn load.*ai|pub ai:)",line):
-                      hits.update(range(max(0,i-3),min(len(lines),i+35)))
+                  if re.search(r"(?i)(struct (Ini|GameAssets|Rules|Orders|OrderBook|Technology)|impl (Ini|GameAssets|Rules|Orders|OrderBook|Technology)|pub fn (class_name|action|orders|order_keys|order_research|sections|entries|keys)|\.orders\.entries|\.trees\.|pub orders:|pub trees:|pub fn.*technology|fn.*technology|fn load.*ai|pub ai:)",line):
+                      hits.update(range(max(0,i-3),min(len(lines),i+65)))
               if hits:
                   print(f"--- {p.relative_to(root)} ---")
                   for i in sorted(hits): print(f"{i+1}: {lines[i]}")
