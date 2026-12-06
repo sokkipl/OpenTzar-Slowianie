@@ -495,6 +495,9 @@ pub fn append_to_rule(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&
     let parsed=parsed_members(&temp.header,&temp.events,&temp.actions,&temp.rules)?;
     let a=parsed.actions.last().ok_or("Brak nowej akcji")?;
     let r=expected.rules.iter_mut().find(|r|r.name==rule).ok_or("Brak reguły")?;
+    if let TriggerAction::RemoveQuest(target)=action{
+        if r.actions.iter().any(|name|name==target){return Err("Zakończenie celu musi należeć do innego wyzwalacza".into());}
+    }
     let serial=rule.strip_prefix("ot_rule_").ok_or("Nieobsługiwana reguła")?;
     let offset=usize::from(r.actions.first().is_some_and(|n|n==&format!("ot_delay_{serial}")));
     let name=format!("ot_action_{serial}_{}",r.actions.len()-offset+1);
@@ -705,6 +708,40 @@ mod tests{
         assert_eq!(p.actions[4].value,Action::Destroy(Selector{all:false,ids:vec![42],..Default::default()}));
         assert_eq!(removable_triggers(&d.header,&d.events,&d.actions,&d.rules).unwrap().len(),4);
         assert!(outcome_event(0,false).is_err());
+    }
+    #[test]
+    fn editor_trigger_chain_roundtrip(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(15),action:TriggerAction::Message("Alarm".into())}).unwrap();
+        let b=append_to_rule(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",&TriggerAction::Owner{ids:vec![4,7],owner:2}).unwrap();
+        let c=append_to_rule(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1",&TriggerAction::Attack{ids:vec![4,7],target:9}).unwrap();
+        let d=append_to_rule(&c.header,&c.events,&c.actions,&c.rules,"ot_rule_1",&TriggerAction::Win(1)).unwrap();
+        let p=Script::parse(script::counts(&d.header),&d.events,&d.actions,&d.rules).unwrap();
+        assert_eq!(p.rules.len(),1);assert_eq!(p.rules[0].condition,"1");
+        assert_eq!(p.rules[0].actions,["ot_delay_1","ot_action_1","ot_action_1_2","ot_action_1_3","ot_action_1_4"]);
+        assert_eq!(p.actions[0].value,Action::Delay("15000".into()));
+        assert_eq!(p.actions[4].value,Action::Win(1,String::new()));
+        assert_eq!(clipboard_reserved_ids(&d.header,&d.events,&d.actions,&d.rules).unwrap(),BTreeSet::from([4,7,9]));
+        assert!(append_to_rule(&d.header,&d.events,&d.actions,&d.rules,"ot_rule_1",&TriggerAction::Message("Za późno".into())).is_err());
+        let e=edit_timer(&d.header,&d.events,&d.actions,&d.rules,"ot_rule_1",30).unwrap();
+        assert_eq!(editable_timers(&e.header,&e.events,&e.actions,&e.rules).unwrap(),vec![("ot_rule_1".into(),30)]);
+        let n=append(&e.header,&e.events,&e.actions,&e.rules,&Trigger{when:TriggerWhen::Destroyed(11),action:TriggerAction::Message("Inna reguła".into())}).unwrap();
+        let removed=remove_trigger(&n.header,&n.events,&n.actions,&n.rules,"ot_rule_1").unwrap();
+        let p=Script::parse(script::counts(&removed.header),&removed.events,&removed.actions,&removed.rules).unwrap();
+        assert_eq!(p.rules.len(),1);assert_eq!(p.actions.len(),1);assert_eq!(p.events.len(),1);
+        assert_eq!(p.rules[0].name,"ot_rule_2");
+    }
+    #[test]
+    fn editor_trigger_chain_repeat_and_limit(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Every(10),action:TriggerAction::Spawn{class:1,count:3,owner:1,nation:1,rect:[2,3,4,5]}}).unwrap();
+        assert!(chain_choices(&a.header,&a.events,&a.actions,&a.rules).unwrap().is_empty());
+        let mut a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::Start,action:TriggerAction::Message("Pierwsza".into())}).unwrap();
+        for _ in 1..MAX_CHAIN_ACTIONS{
+            a=append_to_rule(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",&TriggerAction::Message("Następna".into())).unwrap();
+        }
+        assert!(chain_choices(&a.header,&a.events,&a.actions,&a.rules).unwrap().is_empty());
+        assert!(append_to_rule(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",&TriggerAction::Win(1)).is_err());
     }
     #[test]
     fn editor_trigger_campaign_link_existing_win(){
