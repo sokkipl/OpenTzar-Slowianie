@@ -763,7 +763,7 @@ impl Workspace{
     /// Same in-memory placement validator for preview and committed paste.
     /// No WMP serialization or GPU assets are created while moving the cursor.
     fn paste_layout(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
-        let reserved=clipboard_script_ids(&self.state,&hpfs::read(&self.state.bytes)?)?;
+        let reserved=super::triggers::clipboard_ids_from_script(&self.state.mission.script);
         self.paste_layout_checked(clip,to,&reserved,|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
     }
     fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],reserved:&std::collections::BTreeSet<u16>,footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
