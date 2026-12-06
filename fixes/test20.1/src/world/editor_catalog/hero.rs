@@ -45,6 +45,19 @@ pub fn patch(raw:&[u8],id:u16,value:&Identity)->Result<Vec<u8>>{
 pub fn same_identity(a:&MapObject,b:&MapObject)->bool{
     a.name==b.name&&a.subtitle==b.subtitle&&a.portrait==b.portrait&&a.portrait_large==b.portrait_large
 }
+/// The three independently stored bonuses of a ground equipment item.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Equipment{pub melee:u8,pub ranged:u8,pub defence:u16}
+pub fn equipment(p:&[u8])->Result<Equipment>{
+    if p.len()!=0x6a||p[..2]!=0x6au16.to_le_bytes(){return Err("Nieobsługiwany rekord wyposażenia".into());}
+    Ok(Equipment{melee:p[0x16],ranged:p[0x17],defence:u16::from_le_bytes([p[0x18],p[0x19]])})
+}
+pub fn patch_equipment(p:&mut [u8],value:Equipment)->Result<()>{
+    equipment(p)?;
+    p[0x16]=value.melee;p[0x17]=value.ranged;
+    p[0x18..0x1a].copy_from_slice(&value.defence.to_le_bytes());
+    Ok(())
+}
 #[cfg(test)]
 mod tests{
     use super::*;
