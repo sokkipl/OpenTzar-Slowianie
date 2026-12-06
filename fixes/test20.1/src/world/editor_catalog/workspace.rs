@@ -521,9 +521,9 @@ impl Workspace{
     }
     /// Parse through the same interpreter as the game. Do not silently use the
     /// empty fallback script installed by the map loader on a malformed member.
-    pub fn propose_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
-        use super::triggers::{self,TriggerWhen,TriggerAction};
-        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+    fn validate_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<()>{
+        use super::triggers::{TriggerWhen,TriggerAction};
+        let s=&self.state;
         if let TriggerWhen::Destroyed(id)|TriggerWhen::Exists(id)=trigger.when{
             let i=object_pos(s,id)?;
             if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
@@ -595,9 +595,27 @@ impl Workspace{
             if rect.iter().any(|&v|v as usize>=s.grid.side as usize){return Err("Cel rozkazu poza mapą".into());}
         }
         self.validate_spawn(&trigger.action)?;
+        Ok(())
+    }
+    pub fn propose_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
+        self.validate_trigger(trigger)?;
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        use super::triggers;
         let hn=key(&s.grid,"header");let en=key(&s.grid,"events");let an=key(&s.grid,"actions");let rn=key(&s.grid,"rules");
         let member=|k:&[u8]|archive.files.get(k).map(|m|m.data.as_slice()).unwrap_or(&[]);
         let result=triggers::append(data(&archive,&hn)?,member(&en),member(&an),member(&rn),trigger)?;
+        self.rewrite_trigger(&archive,result)
+    }
+    pub fn trigger_chain_choices(&self)->crate::Result<Vec<(String,String)>>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        super::triggers::chain_choices(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+    }
+    pub fn propose_append_trigger_action(&self,rule:&str,action:&super::triggers::TriggerAction)->crate::Result<State>{
+        self.validate_trigger(&super::triggers::Trigger{when:super::triggers::TriggerWhen::Start,action:action.clone()})?;
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let result=super::triggers::append_to_rule(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),rule,action)?;
         self.rewrite_trigger(&archive,result)
     }
     pub fn campaign_transition_choices(&self)->crate::Result<Vec<(String,String)>>{
