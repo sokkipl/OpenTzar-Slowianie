@@ -32,17 +32,15 @@ jobs:
           import re
           root = Path("build-editor/src/src")
           for name,patterns in [
-              ("frontend/scene.rs", r"struct Scene|struct PreparedScene|fn install|fn release|Sprite|visuals|pub.*entities"),
-              ("world.rs",r"struct MapObject|fn selectable|fn add_trees|struct ObjectVisual|struct VisualScene|fn item\(|fn add_cliffs|fn object\(|pub const ITEM|pub const RESITEM|pub const GROUND_OBJECT"),
-              ("gameplay.rs",r"fn editor_can_move|fn .*item|ITEM_PLUSPLUS|ITEM_SCROLL|ITEM_MAGIC|ITEM_HEALTH|ITEM_SOUL|ITEM_FLAG"),
-              ("world.rs",r"fn read_original|fn read_object|fn object_record|has_custom_image|custom_image =|custom_image:"),
+              ("gameplay.rs",r"fn (placement|terrain_free|occupied|bridge_cells|position|editor_can_move|carried|alive|item_cell_free)\("),
+              ("world.rs",r"fn automatic_gate\("),
           ]:
               p=root/name
               lines=p.read_text(encoding="utf-8").splitlines()
               hits=set()
               for i,line in enumerate(lines):
                   if re.search(patterns,line):
-                      hits.update(range(max(0,i-3),min(len(lines),i+100)))
+                      hits.update(range(max(0,i-2),min(len(lines),i+90)))
               print(f"--- {name} ---")
               for i in sorted(hits): print(f"{i+1}: {lines[i]}")
           '@ | python -
