@@ -89,6 +89,7 @@ jobs:
           $manifest=[ordered]@{version=$version;url="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v$version/$zip";sha256=$hash;files=$files}
           [IO.File]::WriteAllText((Join-Path $PWD 'launcher.json'),($manifest | ConvertTo-Json -Depth 5),(New-Object System.Text.UTF8Encoding($false)))
           "Unsigned candidate for review. SHA256: $hash" | Set-Content CANDIDATE-SECURITY-REVIEW.txt
+      # UI smoke test includes the visual preview for an available game and launcher update.
       - name: Preserve UI smoke test results
         if: always()
         uses: actions/upload-artifact@v4
