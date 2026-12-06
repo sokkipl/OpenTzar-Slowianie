@@ -37,7 +37,6 @@ fn magic_candidate(palette:&[(u8,usize,String)],owner_nation:u8,id:usize,nation:
     else{palette.iter().find(|(n,c,_)|*c==id&&*n==nation)}
 }
 '''+s[b:]
-s=once(s,'if matches!(id,world::class::BIRD|world::class::EAGLE){continue;}','if shared_unit(id){continue;}')
 s=once(s,'(e.category==1&&shared_unit(*id))','(e.category==1&&(shared_unit(*id)||magic_unit(*id))) || (e.category==2&&shared_building(*id))')
 a=s.index('        if e.category==1{\n            let open=e.expanded[0];')
 b=s.index('\nconst COLORS',a)
@@ -49,8 +48,8 @@ s=s[:a]+'''        if e.category==1||e.category==2{
                 let keys=if e.category==1{SHARED_UNIT_KEYS}else{SHARED_BUILDING_KEYS};
                 for key in keys{
                     let Some(id)=world::CLASSES.iter().position(|k|k==key)else{continue;};
-                    if matches!(id,world::class::BIRD|world::class::EAGLE|world::class::COW|26){
-                        let label=match id{world::class::BIRD=>"Ptak",world::class::EAGLE=>"Orzeł",world::class::COW=>"Krowa",_=>"Niedźwiedź"};
+                    if matches!(id,world::class::BIRD|world::class::EAGLE){
+                        let label=if id==world::class::BIRD{"Ptak"}else{"Orzeł"};
                         let brush=Brush::Neutral(id);
                         rows.push(TreeRow{label:label.into(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
                     }else if let Some((n,_,label))=shared_candidate(&e.palette,owner_nation,id){
