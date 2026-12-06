@@ -33,7 +33,7 @@ jobs:
           root = Path("build-editor/src/src")
           for name,patterns in [
               ("frontend/scene.rs", r"struct Scene|struct PreparedScene|fn install|fn release|Sprite|visuals|pub.*entities"),
-              ("world.rs",r"struct MapObject|fn selectable|fn add_trees|struct ObjectVisual|struct ObjectLibrary|fn build\("),
+              ("world.rs",r"struct MapObject|fn selectable|fn add_trees|struct ObjectVisual|struct VisualScene|fn item\(|fn add_cliffs|fn object\(|pub const ITEM|pub const RESITEM|pub const GROUND_OBJECT"),
               ("gameplay.rs",r"fn editor_can_move"),
           ]:
               p=root/name
@@ -41,7 +41,7 @@ jobs:
               hits=set()
               for i,line in enumerate(lines):
                   if re.search(patterns,line):
-                      hits.update(range(max(0,i-3),min(len(lines),i+28)))
+                      hits.update(range(max(0,i-3),min(len(lines),i+100)))
               print(f"--- {name} ---")
               for i in sorted(hits): print(f"{i+1}: {lines[i]}")
           '@ | python -
