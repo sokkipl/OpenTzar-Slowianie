@@ -137,7 +137,7 @@ fn object_pos(s:&State,id:u16)->EditResult<usize>{
 fn same_object(a:&MapObject,b:&MapObject)->bool{
     (a.id,a.class,a.owner,a.civilization,a.x,a.y,a.health,a.max_health,a.variant,a.flags)
         ==(b.id,b.class,b.owner,b.civilization,b.x,b.y,b.health,b.max_health,b.variant,b.flags)
-        && a.data==b.data
+        && a.data==b.data && super::hero::same_identity(a,b)
 }
 #[derive(Clone,Copy,Debug)]
 pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Resources([u32;4]),Start([u16;2])}
@@ -264,8 +264,8 @@ impl Workspace{
         let original=hpfs::read(&self.original)?;
         let mut replacements=BTreeMap::new();
         let hn=key(&self.state.grid,"header");
-        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches"].map(|s|key(&self.state.grid,s));
-        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches"].map(|s|key(&self.state.grid,s));
+        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k))||
             changes.keys().any(|k|!allowed.contains(k)){
@@ -1006,6 +1006,67 @@ impl Workspace{
     }
     /// Edit only constructor-backed common unit/building records. Unknown
     /// extensions, named/scripted objects and ambiguous IDs remain read-only.
+    pub fn object_identity(&self,id:u16)->crate::Result<super::hero::Identity>{
+        let s=&self.state;let o=&s.mission.objects[object_pos(s,id)?];
+        if !o.selectable()||!(class::is_unit(o.class)||o.building()){return Err("Wskaż jednostkę lub budynek".into());}
+        let a=hpfs::read(&s.bytes)?;let k=key(&s.grid,"objext");
+        let raw=a.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let value=super::hero::read(raw,id)?;
+        if value!=super::hero::Identity::from_object(o){return Err("Rozszerzenie różni się od odczytu silnika".into());}
+        Ok(value)
+    }
+    pub fn propose_identity(&self,id:u16,value:&super::hero::Identity)->crate::Result<State>{
+        self.object_identity(id)?;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;let k=key(&s.grid,"objext");
+        let raw=a.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let bytes=super::hero::patch(raw,id,value)?;
+        let next=self.rewrite(&a,BTreeMap::from([(k.clone(),bytes.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&k)?!=bytes.as_slice()||next.mission.script!=s.mission.script||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            a.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Zmiana opisu naruszyła dane mapy".into());
+        }
+        let i=object_pos(s,id)?;
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            let mut expected=before.clone();
+            if i==j{expected.name=value.name.clone();expected.subtitle=value.subtitle.clone();expected.portrait=value.portrait.clone();expected.portrait_large=value.portrait_large.clone();}
+            if !same_object(&expected,after){return Err("Silnik nie potwierdził opisu obiektu".into());}
+        }
+        Ok(next)
+    }
+    pub fn unit_level(&self,id:u16)->crate::Result<u16>{
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;let i=object_pos(s,id)?;
+        let o=&s.mission.objects[i];let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
+        let r=recs.get(i).ok_or("Brak rekordu")?;
+        if !o.selectable()||!class::is_unit(o.class)||!templates::supported_layout(o.class)||
+            r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||r.payload.len()!=56||
+            r.payload[0..2]!=56u16.to_le_bytes(){return Err("Nieobsługiwany rekord jednostki".into());}
+        Ok(o.word(28))
+    }
+    pub fn propose_unit_level(&self,id:u16,level:u16)->crate::Result<State>{
+        self.unit_level(id)?;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;let i=object_pos(s,id)?;
+        let on=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+        let mut recs=records::decode(data(&a,&on)?,h)?;
+        put_word(&mut recs[i].payload,28,level);
+        let (objects,header)=records::encode(&recs,h)?;
+        if header!=h{return Err("Zmieniono nagłówek".into());}
+        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&on)?!=objects.as_slice()||next.mission.script!=s.mission.script||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            a.files.iter().any(|(k,m)|k!=&on&&check.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Zmiana poziomu naruszyła dane mapy".into());
+        }
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            let mut expected=before.clone();if j==i{put_word(&mut expected.data,28,level);}
+            if !same_object(&expected,after){return Err("Silnik nie potwierdził poziomu".into());}
+        }
+        Ok(next)
+    }
     pub fn object_stats(&self,id:u16)->crate::Result<ObjectStats>{
         let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
         let i=object_pos(s,id)?;
@@ -1249,6 +1310,23 @@ mod group_transaction_tests{
         assert!(!next.mission.objects.iter().any(|o|o.id==4));
         doc.commit(next);let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,before);
         let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,initial);
+    }
+    #[test]
+    fn editor_hero_identity_level_roundtrip(){
+        let mut doc=fixture();
+        let original=doc.state.bytes.clone();
+        let next=doc.propose_unit_level(1,12).unwrap();doc.commit(next);
+        assert_eq!(doc.unit_level(1).unwrap(),12);
+        let value=super::super::hero::Identity{name:"Weles".into(),subtitle:"Strażnik".into(),..Default::default()};
+        let next=doc.propose_identity(1,&value).unwrap();doc.commit(next);
+        assert_eq!(doc.object_identity(1).unwrap(),value);
+        assert_eq!(doc.unit_level(1).unwrap(),12);
+        assert_eq!(doc.object_identity(2).unwrap(),Default::default());
+        let next=doc.propose_unit_level(1,18).unwrap();doc.commit(next);
+        assert_eq!(doc.object_identity(1).unwrap(),value);
+        assert_eq!(doc.unit_level(1).unwrap(),18);
+        for _ in 0..3{let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);}
+        assert_eq!(doc.state.bytes,original);
     }
     #[test]
     fn editor_clipboard_group_snapshot_roundtrip(){
