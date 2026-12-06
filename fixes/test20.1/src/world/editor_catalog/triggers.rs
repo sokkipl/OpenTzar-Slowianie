@@ -339,7 +339,8 @@ pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&st
 }
 // Deletion is deliberately limited to scripts consisting entirely of the
 // canonical records written by this editor. No foreign references are guessed.
-struct Removal{rule:String,action:String,delay:Option<String>,keep:Option<String>,event:Option<String>,label:String}
+pub const MAX_CHAIN_ACTIONS:usize=16;
+struct Removal{rule:String,action:String,extras:Vec<String>,delay:Option<String>,keep:Option<String>,event:Option<String>,label:String}
 fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<Removal>>{
     let parsed=parsed_members(header,events,actions,rules)?;
     let reject=||"Usuwanie dostępne tylko dla prostych wyzwalaczy OpenTzara bez obcych zależności";
@@ -350,19 +351,23 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let an=format!("ot_action_{serial}");let en=format!("ot_event_{serial}");
         let dn=format!("ot_delay_{serial}");let kn=format!("ot_keep_{serial}");
         let repeat=r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone(),kn.clone()];
+        let delayed=r.condition=="1"&&r.actions.first()==Some(&dn);
+        let main=if repeat{&r.actions[1..2]}else if delayed{&r.actions[1..]}else{&r.actions[..]};
+        if main.is_empty()||main.len()>MAX_CHAIN_ACTIONS||main[0]!=an{return Err(reject().into());}
+        let extras=main[1..].to_vec();
+        for (i,name) in extras.iter().enumerate(){if name!=&format!("ot_action_{serial}_{}",i+2){return Err(reject().into());}}
         let keep=if repeat{
             let a=parsed.actions.iter().find(|x|x.name==kn).ok_or_else(reject)?;
             if a.value!=Action::KeepRule||!used_actions.insert(kn.clone())||record(&kn,10,&[])?.as_slice()!=&actions[raw_range(actions,&kn).ok_or_else(reject)?]{return Err(reject().into());}
             Some(kn)
         }else{None};
-        let delay=if r.actions.as_slice()==[an.clone()]{None}else if repeat||(r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone()]){
+        let delay=if !delayed{None}else{
             let a=parsed.actions.iter().find(|x|x.name==dn).ok_or_else(reject)?;
             let Action::Delay(duration)=&a.value else{return Err(reject().into());};
             let ms=duration.parse::<u32>().ok().filter(|n|*n>=(if repeat{MIN_WAVE_SECONDS}else{1})*1000&&*n<=MAX_DELAY_SECONDS*1000&&*n%1000==0).ok_or_else(reject)?;
             if duration!=&ms.to_string()||!used_actions.insert(dn.clone())||record(&dn,27,&text(duration)?)?.as_slice()!=&actions[raw_range(actions,&dn).ok_or_else(reject)?]{return Err(reject().into());}
             Some((dn,ms/1000))
-        }else{return Err(reject().into());};
-        if !used_actions.insert(an.clone()){return Err(reject().into());}
+        };
         let mut body=text(&r.condition)?;for name in &r.actions{body.extend(text(name)?);}
         if record(&r.name,r.actions.len() as u16,&body)?.as_slice()!=&rules[raw_range(rules,&r.name).ok_or_else(reject)?]{return Err(reject().into());}
         let event=if r.condition=="1"{None}else{
@@ -389,8 +394,12 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             if ev.value!=expected||record(&en,kind,&body)?.as_slice()!=&events[raw_range(events,&en).ok_or_else(reject)?]{return Err(reject().into());}
             Some(en)
         };
-        let a=parsed.actions.iter().find(|x|x.name==an).ok_or_else(reject)?;
+        let mut labels=Vec::new();
+        for (i,an) in main.iter().enumerate(){
+        if !used_actions.insert(an.clone()){return Err(reject().into());}
+        let a=parsed.actions.iter().find(|x|&x.name==an).ok_or_else(reject)?;
         if repeat&&!matches!(&a.value,Action::Spawn{..}){return Err(reject().into());}
+        if i+1<main.len()&&matches!(&a.value,Action::Win(..)|Action::Lose(..)|Action::LoadMap(_)){return Err("Akcja kończąca musi być ostatnia".into());}
         let (raw,label)=match &a.value{
             Action::Message{text:msg,image,title} if image.is_empty()&&title=="OpenTzar"=>(message_record(&an,msg)?,format!("Komunikat: {}",msg.chars().take(48).collect::<String>())),
             Action::Win(mask,extra)|Action::Lose(mask,extra) if extra.is_empty()&&mask.is_power_of_two()&&*mask<=128=>{
@@ -405,7 +414,7 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             }
             Action::RemoveQuest(name)=>{
                 let target=parsed.actions.iter().find(|a|a.name==*name&&matches!(&a.value,Action::AddQuest{..})).ok_or_else(reject)?;
-                if target.name==an{return Err(reject().into());}
+                if &target.name==an{return Err(reject().into());}
                 (record(&an,1,&text(name)?)?,format!("Zakończ cel {name}"))
             }
             Action::Status{kingdom,cannot_win,cannot_lose}=>{
@@ -458,12 +467,54 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             }
             _=>return Err(reject().into()),
         };
-        if raw.as_slice()!=&actions[raw_range(actions,&an).ok_or_else(reject)?]{return Err(reject().into());}
+        if raw.as_slice()!=&actions[raw_range(actions,an).ok_or_else(reject)?]{return Err(reject().into());}
+        labels.push(label);
+        }
+        let label=labels.join(" → ");
         let label=if let Some((_,seconds))=&delay{format!("{} {seconds} s: {label}",if repeat{"Co"}else{"Po"})}else{label};
-        out.push(Removal{rule:r.name.clone(),action:an,delay:delay.map(|(n,_)|n),keep,event,label});
+        out.push(Removal{rule:r.name.clone(),action:an,extras,delay:delay.map(|(n,_)|n),keep,event,label});
     }
     if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
     Ok(out)
+}
+/// Append a native action to a one-shot rule. The existing condition and
+/// delay are never duplicated; the original parser checks the complete result.
+pub fn chain_choices(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
+    let parsed=parsed_members(header,events,actions,rules)?;
+    Ok(canonical_removals(header,events,actions,rules)?.into_iter().filter(|r|{
+        r.keep.is_none()&&r.extras.len()+1<MAX_CHAIN_ACTIONS&&
+        parsed.actions.iter().find(|a|&a.name==r.extras.last().unwrap_or(&r.action)).is_some_and(|a|!matches!(&a.value,Action::Win(..)|Action::Lose(..)|Action::LoadMap(_)))
+    }).map(|r|(r.rule,r.label)).collect())
+}
+pub fn append_to_rule(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,action:&TriggerAction)->Res<Members>{
+    if !chain_choices(header,events,actions,rules)?.iter().any(|(name,_)|name==rule){return Err("Reguła cykliczna, zakończona lub nieobsługiwana".into());}
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    // Reuse the validated single-action encoder. Only its new action
+    // record is retained, never the temporary rule.
+    let temp=append(header,events,actions,rules,&Trigger{when:TriggerWhen::Start,action:action.clone()})?;
+    let parsed=parsed_members(&temp.header,&temp.events,&temp.actions,&temp.rules)?;
+    let a=parsed.actions.last().ok_or("Brak nowej akcji")?;
+    let r=expected.rules.iter_mut().find(|r|r.name==rule).ok_or("Brak reguły")?;
+    let serial=rule.strip_prefix("ot_rule_").ok_or("Nieobsługiwana reguła")?;
+    let offset=usize::from(r.actions.first().is_some_and(|n|n==&format!("ot_delay_{serial}")));
+    let name=format!("ot_action_{serial}_{}",r.actions.len()-offset+1);
+    if expected.actions.iter().any(|a|a.name.eq_ignore_ascii_case(&name)){return Err("Konflikt nazwy akcji".into());}
+    if matches!(&a.value,Action::AddQuest{..})&&expected.actions.iter().any(|a|matches!(&a.value,Action::AddQuest{..})&&script::quest_id(&a.name)==script::quest_id(&name)){return Err("Konflikt identyfikatora celu".into());}
+    let raw=&temp.actions[raw_range(&temp.actions,&a.name).ok_or("Brak rekordu")?];
+    let kind=u16::from_le_bytes([raw[32],raw[33]]);
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    result.actions.extend(record(&name,kind,&raw[36..])?);
+    r.actions.push(name.clone());
+    let mut body=text(&r.condition)?;for n in &r.actions{body.extend(text(n)?);}
+    result.rules.splice(raw_range(rules,rule).ok_or("Brak rekordu reguły")?,record(rule,r.actions.len()as u16,&body)?);
+    expected.actions.push(Named{name,value:a.value.clone()});
+    let mut counts=script::counts(header);
+    counts[1]=counts[1].checked_add(1).ok_or("Za dużo akcji")?;
+    counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16).max(strict_lengths(&result.rules,counts[0])? as u16);
+    for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Interpreter nie potwierdził sekwencji".into());}
+    canonical_removals(&result.header,&result.events,&result.actions,&result.rules)?;
+    Ok(result)
 }
 /// Reserve every explicit object ID in supported editor-owned rules, even
 /// when its original object no longer exists. Unknown scripts fail closed.
@@ -529,6 +580,7 @@ pub fn editable_spawns(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res
     let mut out=Vec::new();
     for choice in choices{
         let a=parsed.actions.iter().find(|a|a.name==choice.action).ok_or("Brak akcji")?;
+        if !choice.extras.is_empty(){continue;}
         if let Action::Spawn{class,count,owner,area,civilization}=&a.value{
             out.push((choice.rule,TriggerAction::Spawn{class:*class,count:count.parse::<u16>()?,owner:*owner,nation:*civilization,rect:area.rect.map(|v|v as u16)}));
         }
@@ -540,6 +592,7 @@ pub fn edit_spawn(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,
     let (body,value)=spawn_record(*class,*count,*owner,*nation,*rect)?;
     let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak wyzwalacza")?;
     let mut expected=parsed_members(header,events,actions,rules)?;
+    if !choice.extras.is_empty(){return Err("Edycja posiłków w regule wieloakcyjnej niedostępna".into());}
     let a=expected.actions.iter_mut().find(|a|a.name==choice.action).ok_or("Brak akcji")?;
     if !matches!(&a.value,Action::Spawn{..}){return Err("Wyzwalacz nie tworzy jednostek".into());}
     a.value=value;
@@ -568,7 +621,7 @@ pub fn transition_choices(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],pl
     if !(1..=8).contains(&player){return Err("Brak lokalnego gracza misji".into());}
     let parsed=parsed_members(header,events,actions,rules)?;
     let choices=canonical_removals(header,events,actions,rules)?;
-    Ok(choices.into_iter().filter(|r|parsed.actions.iter().any(|a|a.name==r.action&&matches!(&a.value,Action::Win(mask,extra) if *mask==1u16<<(player-1)&&extra.is_empty()))).map(|r|(r.rule,r.label)).collect())
+    Ok(choices.into_iter().filter(|r|r.extras.is_empty()&&parsed.actions.iter().any(|a|a.name==r.action&&matches!(&a.value,Action::Win(mask,extra) if *mask==1u16<<(player-1)&&extra.is_empty()))).map(|r|(r.rule,r.label)).collect())
 }
 pub fn replace_win_with_transition(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,player:u8,target:&str)->Res<Members>{
     if !transition_choices(header,events,actions,rules,player)?.iter().any(|(n,_)|n==rule){return Err("Wymagany własny wyzwalacz zwycięstwa lokalnego gracza".into());}
@@ -586,17 +639,22 @@ pub fn replace_win_with_transition(header:&[u8],events:&[u8],actions:&[u8],rules
 }
 pub fn removable_triggers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
     let parsed=parsed_members(header,events,actions,rules)?;
-    Ok(canonical_removals(header,events,actions,rules)?.into_iter().filter(|r|!quest_referenced(&parsed,&r.action)).map(|r|(r.rule,r.label)).collect())
+    Ok(canonical_removals(header,events,actions,rules)?.into_iter().filter(|r|!std::iter::once(&r.action).chain(&r.extras).any(|name|quest_referenced(&parsed,name))).map(|r|(r.rule,r.label)).collect())
 }
 pub fn remove_trigger(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str)->Res<Members>{
     let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==name).ok_or("Brak wyzwalacza")?;
-    if quest_referenced(&parsed_members(header,events,actions,rules)?,&choice.action){return Err("Najpierw usuń wyzwalacze zakończenia tego celu".into());}
+    let script=parsed_members(header,events,actions,rules)?;
+    if std::iter::once(&choice.action).chain(&choice.extras).any(|name|quest_referenced(&script,name)){return Err("Najpierw usuń wyzwalacze zakończenia tego celu".into());}
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
     result.rules.drain(raw_range(rules,&choice.rule).ok_or("Brak reguły")?);
     result.actions.drain(raw_range(actions,&choice.action).ok_or("Brak akcji")?);
     let mut expected=parsed_members(header,events,actions,rules)?;
     expected.rules.retain(|r|r.name!=choice.rule);
     expected.actions.retain(|a|a.name!=choice.action);
+    for extra in &choice.extras{
+        let range=raw_range(&result.actions,extra).ok_or("Brak dodatkowej akcji")?;
+        result.actions.drain(range);expected.actions.retain(|a|&a.name!=extra);
+    }
     if let Some(keep)=&choice.keep{
         let range=raw_range(&result.actions,keep).ok_or("Brak akcji powtarzania")?;
         result.actions.drain(range);expected.actions.retain(|a|&a.name!=keep);
