@@ -1,0 +1,55 @@
+name: OpenTzar dialogue, media and initial inventory contract
+on:
+  push:
+    branches: [dev/editor-event-pack-03]
+    paths:
+      - '.github/workflows/editor-event-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect native hero and carried object contracts
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for name,ranges in [
+              ("script.rs",[(98,190),(345,445)]),
+              ("simulation.rs",[(280,365),(535,635)]),
+              ("gameplay/scripting.rs",[(830,940),(1100,1190)]),
+          ]:
+              p=root/name
+              lines=p.read_text(encoding="utf-8").splitlines()
+              print(f"--- {name} ---")
+              for a,b in ranges:
+                  for i in range(a-1,min(b,len(lines))): print(f"{i+1}: {lines[i]}")
+          for p in sorted(root.rglob("*.rs")):
+              if "editor_catalog" in str(p) or p.name.endswith("_tests.rs"): continue
+              lines=p.read_text(encoding="utf-8").splitlines()
+              hits=set()
+              for i,line in enumerate(lines):
+                  if re.search(r"struct Conversation|fn .*conversation|conversations =|fn .*inventory|fn .*start.*item|fn .*pickup|fn pickable|fn accepts\(|Show::(Story|Sound|Music)|fn init\(",line):
+                      hits.update(range(max(0,i-3),min(len(lines),i+30)))
+              if hits:
+                  print(f"--- {p.relative_to(root)} ---")
+                  for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
