@@ -31,20 +31,15 @@ jobs:
           from pathlib import Path
           import re
           root = Path("build-editor/src/src")
-          for name,pattern in [
-              ("world.rs",r"struct MapObject|fn read_original|objext|portrait_large|\.inventory\b|\.experience\b|\.hero\b|fn string\("),
-              ("gameplay.rs",r"fn (hero_table|is_hero|carried|inventory|pickup|drop_item|item_owner|item_slot|item_carrier|.*experience.*)\(|ITEM_PLUSPLUS|ITEM_HEALTH|ITEM_MAGIC|\.portrait_large\b"),
-              ("world/starting.rs",r"fn new_object|hero|inventory"),
-              ("hud.rs",r"fn .*inventory|\.portrait_large\b|\.subtitle\b"),
-          ]:
-              p=root/name
-              if not p.exists(): continue
+          for p in sorted(root.rglob("*.rs")):
+              if "editor_catalog" in str(p): continue
               lines=p.read_text(encoding="utf-8").splitlines()
               hits=set()
               for i,line in enumerate(lines):
-                  if re.search(pattern,line):
-                      hits.update(range(max(0,i-5),min(len(lines),i+40)))
-              print(f"--- {name} ---")
-              for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+                  if re.search(r"FLAG_HERO|FLAG_HELD|(?:level|xp):.*(?:byte|word)\(|(?:level|xp)\s*=.*(?:byte|word)\(|(?:holder|contents).*?(?:word\(|\.data\[)|(?:word\(|\.data\[).*?(?:holder|contents)|fn (initial_objects|from_mission|new_actor|add_levels|init_objects)|\.portrait_large|\.portrait\b.*(?:get|load)|fn .*portrait",line):
+                      hits.update(range(max(0,i-4),min(len(lines),i+28)))
+              if hits:
+                  print(f"--- {p.relative_to(root)} ---")
+                  for i in sorted(hits): print(f"{i+1}: {lines[i]}")
           '@ | python -
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
