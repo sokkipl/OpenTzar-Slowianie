@@ -60,6 +60,27 @@ pub fn tree(g:&mut MapGrid,cell:[u16;2],image:u8)->EditResult<Vec<usize>>{
     if old==new{return Ok(vec![]);}
     g.cells[i]=new;Ok(vec![i])
 }
+/// Square forest brush. Water, transitions and cliffs are left unchanged.
+/// Existing trees are preserved when planting, and removed when erasing.
+pub fn forest(g:&mut MapGrid,cell:[u16;2],image:u8,radius:u8)->EditResult<Vec<usize>>{
+    let n=g.side;let (x,y)=(cell[0]as usize,cell[1]as usize);
+    if image>31||radius>8||x>=n||y>=n||g.cells.len()!=n*n{return Err("Nieprawidłowy pędzel lasu");}
+    if radius==0{return tree(g,cell,image);}
+    let r=radius as usize;let mut changes=Vec::new();
+    for cy in y.saturating_sub(r)..=(y+r).min(n-1){
+        for cx in x.saturating_sub(r)..=(x+r).min(n-1){
+            let i=cy*n+cx;let old=g.cells[i];
+            if image==0{
+                if old&0xf800!=0{changes.push((i,old&0x07ff));}
+            }else if old&0xf800==0&&corners(old).is_ok_and(|v|v[0]!=0&&v.iter().all(|&c|c==v[0])){
+                changes.push((i,old|((image as u16)<<11)));
+            }
+        }
+    }
+    let indices=changes.iter().map(|(i,_)|*i).collect();
+    for (i,v) in changes{g.cells[i]=v;}
+    Ok(indices)
+}
 pub fn cliff(g:&mut MapGrid,cell:[u16;2],frame:Option<u8>)->EditResult<Vec<usize>>{
     let (x,y)=(cell[0]as usize,cell[1]as usize);
     if x>=g.side||y>=g.side{return Err("Pole poza mapa");}
@@ -98,6 +119,18 @@ mod tests{
         assert_eq!(g.cells[0]>>11,5);
         assert_eq!(tree(&mut g,[0,0],0).unwrap(),vec![0]);
         assert_eq!(g.cells[0],before[0]);
+    }
+    #[test]
+    fn editor_terrain_forest_brush(){
+        let mut g=MapGrid{name:"map".into(),side:8,cells:vec![0x9f;64]};
+        g.cells[0]=15;g.cells[1]=0x49f;g.cells[8]|=7<<11;
+        let before=g.cells.clone();
+        let indices=forest(&mut g,[0,0],5,1).unwrap();
+        assert_eq!(indices,vec![9]);assert_eq!(g.cells[9]>>11,5);
+        assert_eq!(g.cells[0],before[0]);assert_eq!(g.cells[1],before[1]);assert_eq!(g.cells[8],before[8]);
+        assert_eq!(forest(&mut g,[0,0],0,1).unwrap(),vec![8,9]);
+        assert_eq!(g.cells[8],0x9f);assert_eq!(g.cells[9],0x9f);
+        let before=g.cells.clone();assert!(forest(&mut g,[9,0],5,1).is_err());assert_eq!(g.cells,before);
     }
     #[test]
     fn editor_terrain_roundtrip_native_shapes(){
