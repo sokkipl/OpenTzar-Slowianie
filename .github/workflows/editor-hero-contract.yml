@@ -1,0 +1,50 @@
+name: OpenTzar hero and inventory contract
+on:
+  push:
+    branches: [dev/editor-hero-pack-02]
+    paths:
+      - '.github/workflows/editor-hero-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect campaign catalog, transitions, archive and editor contracts
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for name,pattern in [
+              ("world.rs",r"struct MapObject|fn read_original|objext|portrait_large|\.inventory\b|\.experience\b|\.hero\b|fn string\("),
+              ("gameplay.rs",r"fn (hero_table|is_hero|carried|inventory|pickup|drop_item|item_owner|item_slot|item_carrier|.*experience.*)\(|ITEM_PLUSPLUS|ITEM_HEALTH|ITEM_MAGIC|\.portrait_large\b"),
+              ("world/starting.rs",r"fn new_object|hero|inventory"),
+              ("hud.rs",r"fn .*inventory|\.portrait_large\b|\.subtitle\b"),
+          ]:
+              p=root/name
+              if not p.exists(): continue
+              lines=p.read_text(encoding="utf-8").splitlines()
+              hits=set()
+              for i,line in enumerate(lines):
+                  if re.search(pattern,line):
+                      hits.update(range(max(0,i-5),min(len(lines),i+40)))
+              print(f"--- {name} ---")
+              for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
