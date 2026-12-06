@@ -1,0 +1,45 @@
+name: OpenTzar RC1 inventory initialization contract
+on:
+  push:
+    branches: [dev/editor-rc1]
+    paths:
+      - '.github/workflows/editor-inventory-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect native hero and carried object contracts
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for p in sorted(root.rglob("*.rs")):
+              if "editor_catalog" in str(p) or p.name.endswith("_tests.rs") or p.name=="tests.rs": continue
+              lines=p.read_text(encoding="utf-8").splitlines()
+              hits=set()
+              for i,line in enumerate(lines):
+                  if re.search(r"Simulation::new\(|MissionWorld::read_original\(|pub fn read_original\(|fn picked\(|fn refresh_equipment\(|pub fn .*mission|pub fn .*scenario|struct PreparedScene|fn prepare_scene\(|fn load_scene\(|fn new_scene\(|pub struct MissionWorld",line):
+                      hits.update(range(max(0,i-12),min(len(lines),i+65)))
+              if hits:
+                  print(f"--- {p.relative_to(root)} ---")
+                  for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
