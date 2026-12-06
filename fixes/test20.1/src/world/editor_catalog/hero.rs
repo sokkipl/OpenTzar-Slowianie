@@ -34,6 +34,13 @@ pub fn patch(raw:&[u8],id:u16,value:&Identity)->Result<Vec<u8>>{
     let old=read(raw,id)?;
     if &old==value{return Ok(raw.to_vec());}
     let mut out=raw.to_vec();
+    // Clearing all known fields removes only a fully understood record;
+    // a foreign extension tail must remain byte-identical.
+    if value==&Identity::default(){
+        if let Some(i)=raw.chunks_exact(EXT_SIZE).position(|p|u16::from_le_bytes([p[0],p[1]])==id&&p[194..].iter().all(|&b|b==0)){
+            out.drain(i*EXT_SIZE..(i+1)*EXT_SIZE);return Ok(out);
+        }
+    }
     let at=out.chunks_exact(EXT_SIZE).position(|p|u16::from_le_bytes([p[0],p[1]])==id).map(|i|i*EXT_SIZE).unwrap_or(out.len());
     if at==out.len(){out.resize(at+EXT_SIZE,0);out[at..at+2].copy_from_slice(&id.to_le_bytes());}
     let p=&mut out[at..at+EXT_SIZE];
@@ -61,6 +68,14 @@ pub fn patch_equipment(p:&mut [u8],value:Equipment)->Result<()>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn editor_hero_equipment_fields(){
+        let mut p=vec![0u8;0x6a];p[..2].copy_from_slice(&0x6au16.to_le_bytes());p[56..62].copy_from_slice(b"sword1");
+        let before=p.clone();let value=Equipment{melee:20,ranged:15,defence:25};
+        patch_equipment(&mut p,value).unwrap();assert_eq!(equipment(&p).unwrap(),value);
+        assert_eq!(&p[..0x16],&before[..0x16]);assert_eq!(&p[0x1a..],&before[0x1a..]);
+        assert!(equipment(&p[..56]).is_err());
+    }
     #[test]
     fn editor_hero_extension_preserves_unknown_tail(){
         let mut raw=vec![0;EXT_SIZE];raw[..2].copy_from_slice(&7u16.to_le_bytes());raw[194..].fill(0xa5);
