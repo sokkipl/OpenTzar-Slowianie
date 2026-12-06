@@ -465,6 +465,27 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
     if used_actions.len()!=parsed.actions.len()||used_events.len()!=parsed.events.len(){return Err(reject().into());}
     Ok(out)
 }
+/// Reserve every explicit object ID in supported editor-owned rules, even
+/// when its original object no longer exists. Unknown scripts fail closed.
+pub fn clipboard_reserved_ids(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<BTreeSet<u16>>{
+    canonical_removals(header,events,actions,rules)?;
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let mut ids=BTreeSet::new();
+    for ev in &parsed.events{
+        match &ev.value{
+            Event::Destroyed(s)|Event::Exists(s)|Event::InArea(s,_)=>ids.extend(s.ids.iter().copied()),
+            _=>{}
+        }
+    }
+    for action in &parsed.actions{
+        match &action.value{
+            Action::Owner(s,_)|Action::Destroy(s)|Action::Lock(s,_)=>ids.extend(s.ids.iter().copied()),
+            Action::Order(s,a,_)=>{ids.extend(s.ids.iter().copied());if a.around{ids.insert(a.object);}},
+            _=>{}
+        }
+    }
+    Ok(ids)
+}
 /// Edit only timers from completely canonical scripts; no foreign action references.
 pub fn editable_timers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,u32)>>{
     let choices=canonical_removals(header,events,actions,rules)?;
