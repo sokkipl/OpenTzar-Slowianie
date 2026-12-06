@@ -742,9 +742,9 @@ impl Workspace{
     /// Same in-memory placement validator for preview and committed paste.
     /// No WMP serialization or GPU assets are created while moving the cursor.
     fn paste_layout(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
-        self.paste_layout_checked(clip,to,lib,|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
+        self.paste_layout_checked(clip,to,|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
     }
-    fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
+    fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
         if clip.is_empty()||clip.len()>MAX_CLIPBOARD_ITEMS||clip.records.len()!=clip.objects.len(){return Err("Nieprawidłowy schowek".into());}
         let s=&self.state;let mut mission=s.mission.clone();let mut grid=s.grid.clone();
         let used=mission.objects.iter().map(|o|o.id).collect::<std::collections::BTreeSet<_>>();
@@ -774,7 +774,7 @@ impl Workspace{
         // Trees must not cover an existing or newly copied object's footprint.
         for o in &mission.objects{
             if class::is_marker(o.class){continue;}
-            let [w,h]=if o.building()||matches!(o.class,class::RES_GOLD|class::RES_STONE){lib.cell_footprint(o)}
+            let [w,h]=if o.building()||matches!(o.class,class::RES_GOLD|class::RES_STONE){footprint(o)}
                 else if o.class==class::FISHPATCH{[2,2]}else if class::is_unit(o.class){world::unit_cells(o.class)}else{[1,1]};
             if tree_indices.iter().any(|&i|{let (x,y)=(i%grid.side,i/grid.side);x>=o.x as usize&&y>=o.y as usize&&x<(o.x as usize).saturating_add(w)&&y<(o.y as usize).saturating_add(h)}){
                 return Err("Kopiowane drzewo koliduje z obiektem".into());
@@ -799,14 +799,18 @@ impl Workspace{
         no_scripts(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
     }
     pub fn propose_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(State,Vec<u16>)>{
+        self.propose_paste_checked(clip,to,Some(lib),|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
+    }
+    fn propose_paste_checked(&self,clip:&Clipboard,to:[u16;2],library:Option<&ObjectLibrary>,footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(State,Vec<u16>)>{
         let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
-        let (mut expected,grid,new_records,ids)=self.paste_layout(clip,to,lib)?;
+        let (mut expected,grid,new_records,ids)=self.paste_layout_checked(clip,to,footprint,can_move)?;
         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");let tn=key(&s.grid,"tiles");
         let header=data(&a,&hn)?;
         let mut recs=records::decode(data(&a,&on)?,header)?;
         recs.extend(new_records);
         // Keep wall connections consistent with the exact native wall engine.
         if clip.objects.iter().any(|o|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD)){
+            let lib=library.ok_or("Brak biblioteki murów")?;
             let mut refreshed=expected.clone();refreshed.refresh_walls(lib,grid.side);
             let mut old=s.mission.clone();old.refresh_walls(lib,grid.side);
             for ((r,o),new) in recs.iter_mut().zip(&mut expected.objects).zip(&refreshed.objects){
@@ -1106,6 +1110,40 @@ mod group_transaction_tests{
         let (o,h)=records::encode(&records,data(&a,&hn).unwrap()).unwrap();
         let next=base.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap();
         Workspace::open(next.bytes).unwrap()
+    }
+    #[test]
+    fn editor_clipboard_group_snapshot_roundtrip(){
+        let mut doc=fixture();
+        let stats=ObjectStats{hp:80,max_hp:150,attack:22,defense:5,sight:9,mana:25,max_mana:50};
+        let next=doc.propose_object_stats(1,stats).unwrap();doc.commit(next);
+        let a=hpfs::read(&doc.state.bytes).unwrap();let mut grid=doc.state.grid.clone();
+        super::super::paint::tree(&mut grid,[14,15],7).unwrap();
+        let tn=key(&grid,"tiles");
+        let next=doc.rewrite(&a,BTreeMap::from([(tn,grid.cells.iter().flat_map(|v|v.to_le_bytes()).collect())])).unwrap();doc.commit(next);
+        let original=doc.state.bytes.clone();
+        let clip=doc.copy_selection(&[1,2,3],&[[14,15]]).unwrap();
+        assert_eq!(clip.anchor,[11,12]);assert_eq!(clip.len(),4);
+        let check=|_:&MapGrid,m:&MissionWorld,i:usize,cell:[u16;2]|m.objects.iter().enumerate().all(|(j,o)|j==i||[o.x,o.y]!=cell);
+        assert!(doc.propose_paste_checked(&clip,[11,12],None,|_|[1,1],check).is_err());
+        assert!(doc.propose_paste_checked(&clip,[63,63],None,|_|[1,1],check).is_err());
+        assert_eq!(doc.state.bytes,original);
+        let (next,ids)=doc.propose_paste_checked(&clip,[20,30],None,|_|[1,1],check).unwrap();
+        assert_eq!(ids,vec![4,5,6]);
+        for (i,o) in next.mission.objects[3..].iter().enumerate(){
+            let source=&doc.state.mission.objects[i];let mut payload=source.data.clone();
+            put_word(&mut payload,14,ids[i]);put_cell(&mut payload,[20+i as u16,30]);
+            assert_eq!(o.data,payload);
+        }
+        assert_eq!(next.grid.cells[33*64+23]>>11,7);
+        assert_eq!(next.grid.cells[15*64+14]>>11,7);
+        doc.commit(next);assert_eq!(doc.object_stats(4).unwrap(),stats);
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,original);
+        let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
+        let (next,ids)=doc.propose_paste_checked(&clip,[35,35],None,|_|[1,1],check).unwrap();
+        assert_eq!(ids,vec![7,8,9]);doc.commit(next);
+        assert_eq!(doc.object_stats(7).unwrap(),stats);
+        assert!(doc.copy_selection(&[1,1],&[]).is_err());assert!(doc.copy_selection(&[],&[[0,0]]).is_err());
+        assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
     }
     #[test]
     fn editor_group_transaction_final_positions_and_undo(){
