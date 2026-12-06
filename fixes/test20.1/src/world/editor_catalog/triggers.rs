@@ -317,6 +317,17 @@ pub fn editable_messages(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->R
             out.push((a.name.clone(),message.clone()));
         }
     }
+    if let Ok(choices)=canonical_removals(header,events,actions,rules){
+        for choice in choices.iter().filter(|r|!r.extras.is_empty()){
+            for name in std::iter::once(&choice.action).chain(&choice.extras){
+                if let Some(a)=parsed.actions.iter().find(|a|&a.name==name){
+                    if let Action::Message{text:message,..}=&a.value{
+                        if !out.iter().any(|(n,_)|n==name){out.push((name.clone(),message.clone()));}
+                    }
+                }
+            }
+        }
+    }
     Ok(out)
 }
 pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str,message:&str)->Res<Members>{
