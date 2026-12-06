@@ -285,7 +285,7 @@ impl Workspace{
         let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
         let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
-            a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::portrait_member(k))||
+            a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::editor_asset_member(k))||
             changes.keys().any(|k|!allowed.contains(k)){
             return Err("Zmieniono katalog WMP poza obsługiwanymi rekordami".into());
         }
@@ -308,7 +308,7 @@ impl Workspace{
         let mut bytes=hpfs::add_script_members(&bytes,&hn,&additions)?;
         // Preserve previously imported portrait assets across later edits.
         for (k,m) in &a.files{
-            if !original.files.contains_key(k)&&hpfs::portrait_member(k){
+            if !original.files.contains_key(k)&&hpfs::editor_asset_member(k){
                 bytes=hpfs::set_root_member(&bytes,std::str::from_utf8(k)?,m.data.clone())?;
             }
         }
@@ -596,6 +596,27 @@ impl Workspace{
     }
     /// Parse through the same interpreter as the game. Do not silently use the
     /// empty fallback script installed by the map loader on a malformed member.
+    pub fn propose_story_asset(&self,extension:&str,bytes:Vec<u8>)->crate::Result<State>{
+        if bytes.len()>8*1024*1024{return Err("Zasób narracji przekracza 8 MB".into());}
+        let ext=extension.to_ascii_lowercase();
+        let kind=match ext.as_str(){
+            "bmp" if bytes.len()<=1024*1024&&crate::bitmap::Bitmap::decode(&bytes,false).is_ok()=>"bmp",
+            "wav" if bytes.len()>=44&&bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WAVE")=>"wav",
+            "mid"|"midi" if bytes.len()>=14&&bytes.starts_with(b"MThd")=>"mid",
+            _=>return Err("Nieobsługiwany lub uszkodzony BMP, WAV albo MIDI".into()),
+        };
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let name=(1..=65535).map(|i|format!("userotevent_{i}.{kind}")).find(|n|!archive.files.contains_key(n.as_bytes())).ok_or("Brak wolnej nazwy zasobu")?;
+        let next=decode(hpfs::set_root_member(&s.bytes,&name,bytes.clone())?)?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,name.as_bytes())?!=bytes.as_slice()||
+            archive.files.iter().any(|(k,m)|check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
+            next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b)){
+            return Err("Import naruszył dane mapy".into());
+        }
+        Ok(next)
+    }
     pub fn story_assets(&self)->crate::Result<[Vec<String>;3]>{
         let a=hpfs::read(&self.state.bytes)?;
         let mut lists:[Vec<String>;3]=std::array::from_fn(|_|vec![String::new()]);
