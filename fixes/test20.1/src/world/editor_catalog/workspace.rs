@@ -634,6 +634,27 @@ impl Workspace{
         }
         Ok(lists)
     }
+    pub fn propose_dialogue_edit(&self,name:&str,index:u16,change:&super::conversations::PhraseEdit)->crate::Result<State>{
+        use super::conversations::PhraseEdit;
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;let k=key(&s.grid,"conv");
+        if s.mission.conversation_error.is_some(){return Err("Nie można zmieniać uszkodzonych rozmów".into());}
+        if let PhraseEdit::Speaker(id)=change{
+            let o=&s.mission.objects[object_pos(s,*id)?];
+            if !o.selectable()||!class::is_unit(o.class){return Err("Rozmówca musi być istniejącą jednostką".into());}
+        }
+        let bytes=super::conversations::edit(data(&archive,&k)?,name,index,change)?;
+        let next=self.rewrite(&archive,BTreeMap::from([(k.clone(),bytes.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&k)?!=bytes.as_slice()||next.mission.conversation_error.is_some()||
+            next.mission.conversations.len()!=s.mission.conversations.len()||
+            next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+            archive.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Edycja rozmowy naruszyła dane mapy".into());
+        }
+        Ok(next)
+    }
     pub fn propose_conversation(&self,name:&str,lines:&[super::conversations::Line])->crate::Result<State>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;let k=key(&s.grid,"conv");
         if s.mission.conversation_error.is_some(){return Err("Nie można zmieniać uszkodzonych rozmów".into());}
@@ -1539,6 +1560,22 @@ mod group_transaction_tests{
         assert!(!next.mission.objects.iter().any(|o|o.id==4));
         doc.commit(next);let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,before);
         let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,initial);
+    }
+    #[test]
+    fn editor_event_edit_dialogue_transaction(){
+        use super::super::{conversations::{Line,PhraseEdit},triggers::{Trigger,TriggerWhen,TriggerAction}};
+        let mut doc=fixture();
+        let lines=[Line{speaker:1,text:"Witaj".into()},Line{speaker:2,text:"Tak".into()},Line{speaker:2,text:"Nie".into()}];
+        let next=doc.propose_conversation("ot_talk_1",&lines).unwrap();doc.commit(next);
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Conversation("ot_talk_1".into())}).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let next=doc.propose_dialogue_edit("ot_talk_1",1,&PhraseEdit::Links(vec![2,3])).unwrap();doc.commit(next);
+        assert_eq!(doc.state.mission.conversations[0].phrases[0].next,vec![2,3]);
+        let next=doc.propose_dialogue_edit("ot_talk_1",2,&PhraseEdit::Links(vec![])).unwrap();doc.commit(next);
+        let next=doc.propose_dialogue_edit("ot_talk_1",2,&PhraseEdit::Text("Zgadzam się".into())).unwrap();doc.commit(next);
+        assert!(doc.propose_dialogue_edit("ot_talk_1",2,&PhraseEdit::Speaker(65535)).is_err());
+        for _ in 0..3{let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);}
+        assert_eq!(doc.state.bytes,before);
     }
     #[test]
     fn editor_event_dialogue_media_roundtrip(){
