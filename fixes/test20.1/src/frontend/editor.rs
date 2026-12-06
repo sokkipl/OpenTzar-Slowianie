@@ -756,11 +756,11 @@ fn copy_selection(w:&mut World,e:&mut Editor)->bool{
         let trees=clip.trees.iter().map(|(c,_)|*c).collect::<std::collections::BTreeSet<_>>();
         let mut found_ids=std::collections::BTreeSet::new();let mut found_trees=std::collections::BTreeSet::new();
         let mut visuals=Vec::new();let mut images=std::collections::HashMap::new();
-        let origin=Vec3::new(clip.anchor[0]as f32*32.,-(clip.anchor[1]as f32)*32.,0.);
+        let origin=clipboard_translation(clip.anchor);
         for (v,&entity) in scene.visuals.iter().zip(&scene.visual_entities){
             if matches!(v.layer,world::Layer::Shadow){continue;}
             if v.tree{
-                let cell=[(v.footprint[0]/32.) as u16,(-v.footprint[1]/32.-1.)as u16];
+                let cell=tree_visual_cell(v.footprint);
                 if !trees.contains(&cell){continue;}found_trees.insert(cell);
             }else{
                 let Some(o)=scene.mission.objects.get(v.object)else{continue;};
@@ -808,13 +808,15 @@ fn begin_paste(w:&mut World,e:&mut Editor){
     e.status=if e.clipboard.as_ref().is_some_and(|c|c.len()>128){"LPM: wstaw grupę; duża grupa – dokładna kontrola po kliknięciu; Esc/PPM: anuluj".into()}else{"LPM: wstaw kopię; Esc/PPM: anuluj. Możesz wstawiać wielokrotnie.".into()};
     e.ui_dirty=true;
 }
+fn clipboard_translation(anchor:[u16;2])->Vec3{Vec3::new(anchor[0]as f32*32.,-(anchor[1]as f32)*32.,0.)}
+fn tree_visual_cell(footprint:[f32;4])->[u16;2]{[(footprint[0]/32.)as u16,(-footprint[1]/32.-1.)as u16]}
 fn update_paste_preview(w:&mut World,e:&mut Editor){
     let cell=if e.brush==Brush::Paste&&!e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.hover_cell}else{None};
-    if cell.is_none(){if e.paste_preview_cell.is_some(){hide_paste_preview(w,e);}return;}
+    if cell.is_none(){if e.paste_preview_cell.is_some()||e.paste_entities.iter().any(|&id|w.get::<Visibility>(id).is_some_and(|v|*v!=Visibility::Hidden)){hide_paste_preview(w,e);}return;}
     if cell==e.paste_preview_cell{return;}
     let (Some(cell),Some(clip),Some(scene))=(cell,&e.clipboard,&e.opened)else{return;};
     let valid=e.edit.clipboard_can_paste(clip,cell,&scene.library);
-    let offset=Vec3::new(cell[0]as f32*32.,-(cell[1]as f32)*32.,0.);
+    let offset=clipboard_translation(cell);
     for ((_,base),&entity) in e.clipboard_visuals.iter().zip(&e.paste_entities){
         if let Some(mut transform)=w.get_mut::<Transform>(entity){*transform=base.clone();transform.translation+=offset;}
         if let Some(mut sprite)=w.get_mut::<Sprite>(entity){sprite.color=if valid{Color::srgba(0.25,1.,0.35,0.65)}else{Color::srgba(1.,0.18,0.18,0.65)};}
@@ -1663,6 +1665,14 @@ mod group_ui_tests{
         let end=map_cell(center,1.,resized/2.+Vec2::new(64.,96.),resized,64).unwrap();
         assert_eq!(spawn_area_rect(anchor,end),[10,10,12,13]);
         assert_eq!(map_cell(Vec2::ZERO,1.,size/2.-Vec2::new(1.,0.),size,64),None);
+    }
+    #[test]
+    fn editor_clipboard_preview_translation(){
+        let anchor=clipboard_translation([5,8]);let target=clipboard_translation([15,20]);
+        let a=Vec3::new(176.,-272.,12.);let b=Vec3::new(240.,-304.,15.);
+        assert_eq!((b-anchor+target)-(a-anchor+target),b-a);
+        assert_eq!(tree_visual_cell([160.,-288.,32.,32.]),[5,8]);
+        assert_eq!(tree_visual_cell([0.,-32.,32.,32.]),[0,0]);
     }
     #[test]
     fn editor_group_marquee_directions(){let a=Vec2::new(10.,20.);let b=Vec2::new(80.,60.);assert!(inside_rect(Vec2::new(30.,40.),a,b));assert!(inside_rect(Vec2::new(30.,40.),b,a));assert!(!inside_rect(Vec2::new(90.,40.),a,b));}
