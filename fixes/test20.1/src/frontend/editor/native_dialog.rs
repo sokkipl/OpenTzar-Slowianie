@@ -829,7 +829,7 @@ fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog
     }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum CampaignOp{Import,Open,Save,New,Description,Export,Remove,Start,Up,Down,MissionDescription,Link,Details}
+enum CampaignOp{Import,Open,Save,New,Description,Export,Remove,Start,Up,Down,MissionDescription,Link,Details,HeroReport}
 fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
     let mut f=Form{title:"Edytor kampanii OpenTzar".into(),w:396,h:254,controls:vec![]};
     f.label([8,8,380,14],"Misje WCM – zaznaczenie START określa dostępność od początku");
@@ -843,7 +843,7 @@ fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
     if !d.missions.is_empty(){choices.extend([
         ("Eksportuj zaznaczoną mapę",CampaignOp::Export),("Usuń zaznaczoną misję",CampaignOp::Remove),
         ("Przełącz misję startową",CampaignOp::Start),("Przesuń pozycję w górę",CampaignOp::Up),("Przesuń pozycję w dół",CampaignOp::Down),
-        ("Tytuł i opis misji",CampaignOp::MissionDescription),("Połącz zwycięstwo z następną mapą",CampaignOp::Link),("Szczegóły i przejścia",CampaignOp::Details),
+        ("Tytuł i opis misji",CampaignOp::MissionDescription),("Połącz zwycięstwo z następną mapą",CampaignOp::Link),("Szczegóły i przejścia",CampaignOp::Details),("Kontrola bohaterów kampanii",CampaignOp::HeroReport),
     ]);}
     f.add(6302,[72,189,316,150],"",Kind::Combo(choices.iter().map(|(s,_)|(*s).into()).collect(),0));
     f.buttons([278,232,50,14],[338,232,50,14]);
@@ -939,6 +939,10 @@ pub fn campaign_editor(owner:isize,folder:&Path)->retzar::Result<()>{
                     if super::file_dialog::confirm(owner,"Zamienić wybraną akcję zwycięstwa na przejście do następnej misji? Zmiana dotyczy tylko kopii mapy w kampanii."){
                         d.link_victory(index,rule,target)?;dirty=true;
                     }
+                }
+                CampaignOp::HeroReport=>{
+                    let report=d.hero_report()?;
+                    script_inspector(owner,&report);
                 }
                 CampaignOp::Details=>{
                     let m=d.missions.get(index).ok_or("Brak misji")?;
