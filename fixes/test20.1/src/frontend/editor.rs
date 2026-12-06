@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),ObjectIdentity,UnitLevel,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),ObjectIdentity,UnitLevel,CampaignCarry,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -323,7 +323,7 @@ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as 
 fn menu_items(i:u8)->Vec<(&'static str,Action)>{
     match i{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Właściwości wyposażenia...",Action::Equipment)],
+            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Właściwości wyposażenia...",Action::Equipment)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
             3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowa rozmowa postaci...",Action::CreateConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
@@ -403,10 +403,10 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     }
     if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();e.selected_trees.clear();}
     if !matches!(a,Action::Menu(_)){e.popup=None;}
-    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::Equipment|Action::ImportPortrait(_)){
+    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::Equipment|Action::ImportPortrait(_)){
         e.pan_mode=false;e.pan_drag=None;
     }
-    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
+    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
         e.brush=Brush::Select;hide_paste_preview(w,e);e.status="Anulowano wstawianie; schowek zachowany.".into();
     }
     match a{
@@ -828,7 +828,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
         Action::Mini=>{e.show_minimap=!e.show_minimap;}
         Action::CloseDialog=>{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}
         Action::RadiusSet(r)=>{e.radius=r;}
-        Action::ObjectIdentity|Action::UnitLevel|Action::Equipment|Action::ImportPortrait(_)=>{
+        Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::Equipment|Action::ImportPortrait(_)=>{
             let owner=file_dialog::owner(w);
             let result=(||->Result<_>{
                 if e.group.len()>1{return Err("Wskaż jeden obiekt".into());}
@@ -846,6 +846,13 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                     match native_dialog::object_identity(owner,id,&old,small,large){
                         native_dialog::Dialog::Accepted(value) if value!=old=>e.edit.propose_identity(id,&value)?,
                         native_dialog::Dialog::Unavailable=>return Err("Natywne okno opisu niedostępne".into()),
+                        _=>return Ok(None),
+                    }
+                }else if matches!(a,Action::CampaignCarry){
+                    let old=e.edit.campaign_carry(id)?;
+                    match native_dialog::campaign_carry(owner,id,old){
+                        native_dialog::Dialog::Accepted(value) if value!=old=>e.edit.propose_campaign_carry(id,value)?,
+                        native_dialog::Dialog::Unavailable=>return Err("Natywne okno bohatera niedostępne".into()),
                         _=>return Ok(None),
                     }
                 }else if matches!(a,Action::Equipment){
