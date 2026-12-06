@@ -31,15 +31,19 @@ jobs:
           from pathlib import Path
           import re
           root = Path("build-editor/src/src")
-          for p in sorted(root.rglob("*.rs")):
-              if "editor_catalog" in str(p): continue
+          for name,pattern in [
+              ("simulation.rs",r"fn (new|from_object|from_mission|from_world|initialize|resolve|restore)|\bholder\b|\bcontents\b|\bxp:|\blevel:"),
+              ("game.rs",r"pub fn portraits|pub fn .*mission|pub fn .*load"),
+              ("gameplay.rs",r"fn (pickable|can_pick|capacity|inventory_capacity)|FLAG_HELD|ITEM_LIMIT"),
+              ("world.rs",r"FLAG_HERO|fn selectable|pub fn read_original|fn .*hero"),
+          ]:
+              p=root/name
               lines=p.read_text(encoding="utf-8").splitlines()
               hits=set()
               for i,line in enumerate(lines):
-                  if re.search(r"FLAG_HERO|FLAG_HELD|(?:level|xp):.*(?:byte|word)\(|(?:level|xp)\s*=.*(?:byte|word)\(|(?:holder|contents).*?(?:word\(|\.data\[)|(?:word\(|\.data\[).*?(?:holder|contents)|fn (initial_objects|from_mission|new_actor|add_levels|init_objects)|\.portrait_large|\.portrait\b.*(?:get|load)|fn .*portrait",line):
-                      hits.update(range(max(0,i-4),min(len(lines),i+28)))
-              if hits:
-                  print(f"--- {p.relative_to(root)} ---")
-                  for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+                  if re.search(pattern,line):
+                      hits.update(range(max(0,i-3),min(len(lines),i+22)))
+              print(f"--- {name} ---")
+              for i in sorted(hits): print(f"{i+1}: {lines[i]}")
           '@ | python -
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
