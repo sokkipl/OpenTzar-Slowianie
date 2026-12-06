@@ -36,8 +36,8 @@ jobs:
               lines=p.read_text(encoding="utf-8").splitlines()
               hits=set()
               for i,line in enumerate(lines):
-                  if re.search(r"(?i)(struct Kingdom|fn read_kingdom|kingdominfo|techlevel|disabled_(units|buildings|tech)|forbidden|prohibit|tech_mask|research_mask|allowed_(units|buildings|tech)|fn (can_research|can_train|can_build|available_tech|tech_available|is_researched)\b|\.restrictions\b)",line):
-                      hits.update(range(max(0,i-5),min(len(lines),i+35)))
+                  if re.search(r"(?i)(struct (GameAssets|Rules|Orders|OrderBook|Technology)|impl (GameAssets|Rules|Orders|OrderBook|Technology)|pub fn (class_name|action|orders|order_keys|order_research)|\.orders\.entries|\.trees\.|pub orders:|pub trees:|pub fn.*technology|fn.*technology|fn load.*ai|pub ai:)",line):
+                      hits.update(range(max(0,i-3),min(len(lines),i+35)))
               if hits:
                   print(f"--- {p.relative_to(root)} ---")
                   for i in sorted(hits): print(f"{i+1}: {lines[i]}")
