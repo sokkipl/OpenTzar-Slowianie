@@ -1173,7 +1173,7 @@ fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
             Brush::Neutral(class_id)=>Some(Edit::Neutral{class_id,cell,amount:e.amount}),
             Brush::Duplicate(id)=>Some(Edit::Duplicate{id,cell}),Brush::Paste=>None,
             Brush::Surface(kind)=>Some(Edit::Paint{cell,kind,radius:e.radius}),
-            Brush::Tree=>Some(Edit::Tree{cell,image:e.tree}),
+            Brush::Tree=>Some(Edit::Forest{cell,image:e.tree,radius:e.radius}),
             Brush::Cliff=>Some(Edit::Cliff{cell,frame:Some(e.cliff)}),
             Brush::EraseCliff=>Some(Edit::Cliff{cell,frame:None}),
             Brush::Start=>Some(Edit::Player{owner:e.owner,change:PlayerEdit::Start(cell)}),
@@ -1457,7 +1457,7 @@ fn label_brush(e:&Editor)->String{if e.pan_mode{return "Przesuwanie mapy".into()
     Brush::Scenery(index)=>world::mod_objects::active().objects[index].label.clone(),
     Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
     Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Paste=>format!("Schowek: {} elementów",e.clipboard.as_ref().map_or(0,Clipboard::len)),Brush::Surface(k)=>format!("Teren {k}, pędzel {}",e.radius),
-    Brush::Tree=>format!("Drzewo {}",e.tree),Brush::Cliff=>format!("Klif {}",e.cliff),
+    Brush::Tree=>format!("Drzewa {}, pędzel {}",e.tree,e.radius),Brush::Cliff=>format!("Klif {}",e.cliff),
     Brush::EraseCliff=>"Usuń klif".into(),Brush::Start=>"Ustaw start gracza".into(),
 }}
 #[derive(Clone)]
@@ -1569,8 +1569,8 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
                     let (sz,valid)=e.edit.placement_preview(Edit::Neutral{class_id,cell,amount:e.amount},&s.library);
                     Some((cell,sz,valid))
                 }
-                Brush::Surface(_)=>Some(([cell[0].saturating_sub(e.radius as u16),cell[1].saturating_sub(e.radius as u16)],[(e.radius as usize)*2+1;2],true)),
-                Brush::Tree|Brush::Cliff|Brush::EraseCliff|Brush::Start=>Some((cell,[1,1],true)),
+                Brush::Surface(_)|Brush::Tree=>Some(([cell[0].saturating_sub(e.radius as u16),cell[1].saturating_sub(e.radius as u16)],[(e.radius as usize)*2+1;2],true)),
+                Brush::Cliff|Brush::EraseCliff|Brush::Start=>Some((cell,[1,1],true)),
                 _=>None,
             }
         }else{None};
