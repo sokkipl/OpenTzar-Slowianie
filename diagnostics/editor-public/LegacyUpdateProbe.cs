@@ -15,6 +15,16 @@ class LegacyUpdateProbe {
     Console.WriteLine("Verified embedded launcher version: "+actual);
     return 0;
    }
+   if(args.Length==4&&args[0]=="--verify-release"){
+    var runtime=Assembly.LoadFrom(Path.GetFullPath(args[1])).GetType("StoneLauncher",true);
+    var stat=BindingFlags.Static|BindingFlags.NonPublic;
+    var manifest=runtime.GetMethod("ParseLauncher",stat).Invoke(null,new object[]{File.ReadAllText(args[2])});
+    var actual=(string)manifest.GetType().GetProperty("version").GetValue(manifest,null);
+    if(actual!=args[3])throw new IOException("Unexpected verified channel version: "+actual);
+    runtime.GetMethod("ConfirmPublishedRelease",stat).Invoke(null,new object[]{manifest});
+    Console.WriteLine("Official 0.16 accepted official public manifest and confirmed GitHub metadata and digest for "+actual);
+    return 0;
+   }
    var source=Path.GetFullPath(args[0]); var root=Path.GetFullPath(args[1]);
    var flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
    var type=Assembly.LoadFrom(source).GetType("StoneLauncher",true);
