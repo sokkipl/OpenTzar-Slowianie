@@ -46,6 +46,20 @@ fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
     }
     Ok(())
 }
+/// Clipboard insertion does not delete or renumber existing records. Only
+/// independently verified editor-owned rules may coexist with this operation.
+fn clipboard_script_ids(s:&State,a:&hpfs::Archive)->crate::Result<std::collections::BTreeSet<u16>>{
+    if ["objext","sounds"].iter().any(|suffix|a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty()))||
+        s.mission.conversation_error.is_some()||!s.mission.conversations.is_empty()||!s.mission.sounds.is_empty(){
+        return Err("Wklejanie z nieznanymi odwołaniami obiektów, dialogami lub dźwiękami jest zablokowane".into());
+    }
+    let h=data(a,&key(&s.grid,"header"))?;
+    let member=|suffix:&str|a.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+    let ids=super::triggers::clipboard_reserved_ids(h,member("events"),member("actions"),member("rules"))?;
+    let parsed=crate::script::Script::parse(crate::script::counts(h),member("events"),member("actions"),member("rules"))?;
+    if parsed!=s.mission.script{return Err("Skrypt różni się od odczytu silnika".into());}
+    Ok(ids)
+}
 fn safe_remove(r:&records::Record)->bool{
     let Ok(c)=r.class() else{return false};
     let p=&r.payload;
@@ -749,12 +763,13 @@ impl Workspace{
     /// Same in-memory placement validator for preview and committed paste.
     /// No WMP serialization or GPU assets are created while moving the cursor.
     fn paste_layout(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
-        self.paste_layout_checked(clip,to,|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
+        let reserved=clipboard_script_ids(&self.state,&hpfs::read(&self.state.bytes)?)?;
+        self.paste_layout_checked(clip,to,&reserved,|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
     }
-    fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
+    fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],reserved:&std::collections::BTreeSet<u16>,footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
         if clip.is_empty()||clip.len()>MAX_CLIPBOARD_ITEMS||clip.records.len()!=clip.objects.len(){return Err("Nieprawidłowy schowek".into());}
         let s=&self.state;let mut mission=s.mission.clone();let mut grid=s.grid.clone();
-        let used=mission.objects.iter().map(|o|o.id).collect::<std::collections::BTreeSet<_>>();
+        let used=mission.objects.iter().map(|o|o.id).chain(reserved.iter().copied()).collect::<std::collections::BTreeSet<_>>();
         let first=used.iter().copied().filter(|&v|v<0xfc17).max().unwrap_or(0).saturating_add(1);
         let ids=(first..0xfc17).chain(1..first.min(0xfc17)).filter(|v|!used.contains(v)).take(clip.objects.len()).collect::<Vec<_>>();
         if ids.len()!=clip.objects.len(){return Err("Brak wolnych ID dla całej grupy".into());}
@@ -812,14 +827,15 @@ impl Workspace{
         self.paste_layout(clip,to,lib).is_ok()
     }
     pub fn clipboard_paste_allowed(&self)->crate::Result<()>{
-        no_scripts(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
+        clipboard_script_ids(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
     }
     pub fn propose_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(State,Vec<u16>)>{
         self.propose_paste_checked(clip,to,Some(lib),|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
     }
     fn propose_paste_checked(&self,clip:&Clipboard,to:[u16;2],library:Option<&ObjectLibrary>,footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(State,Vec<u16>)>{
-        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
-        let (mut expected,grid,new_records,ids)=self.paste_layout_checked(clip,to,footprint,can_move)?;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+        let reserved=clipboard_script_ids(s,&a)?;
+        let (mut expected,grid,new_records,ids)=self.paste_layout_checked(clip,to,&reserved,footprint,can_move)?;
         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");let tn=key(&s.grid,"tiles");
         let header=data(&a,&hn)?;
         let mut recs=records::decode(data(&a,&on)?,header)?;
@@ -844,6 +860,7 @@ impl Workspace{
         let next=self.rewrite(&a,changes.clone())?;
         let check=hpfs::read(&next.bytes)?;
         if next.grid.cells!=grid.cells||next.grid.side!=grid.side||next.biome!=s.biome||
+            next.mission.script!=s.mission.script||next.mission.campaign!=s.mission.campaign||
             next.mission.objects.len()!=expected.objects.len()||next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b))||
             a.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
             changes.iter().any(|(k,v)|check.files.get(k).map(|m|&m.data)!=Some(v)){
@@ -1126,6 +1143,28 @@ mod group_transaction_tests{
         let (o,h)=records::encode(&records,data(&a,&hn).unwrap()).unwrap();
         let next=base.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap();
         Workspace::open(next.bytes).unwrap()
+    }
+    #[test]
+    fn editor_clipboard_script_ids_and_preservation(){
+        use super::super::triggers::{self,Trigger,TriggerWhen,TriggerAction};
+        let mut doc=fixture();
+        let initial=doc.state.bytes.clone();
+        let a=hpfs::read(&doc.state.bytes).unwrap();
+        let h=data(&a,&key(&doc.state.grid,"header")).unwrap();
+        // Object #4 is not present. It must remain absent even after paste.
+        let members=triggers::append(h,&[],&[],&[],&Trigger{when:TriggerWhen::Destroyed(4),action:TriggerAction::Message("Test".into())}).unwrap();
+        let next=doc.rewrite_trigger(&a,members).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let clip=doc.copy_selection(&[1,2],&[]).unwrap();
+        let check=|_:&MapGrid,m:&MissionWorld,i:usize,cell:[u16;2]|m.objects.iter().enumerate().all(|(j,o)|j==i||[o.x,o.y]!=cell);
+        let (next,ids)=doc.propose_paste_checked(&clip,[20,30],None,|_|[1,1],check).unwrap();
+        assert_eq!(ids,vec![5,6]);
+        assert_eq!(next.mission.script,doc.state.mission.script);
+        let a=hpfs::read(&before).unwrap();let b=hpfs::read(&next.bytes).unwrap();
+        for suffix in ["events","actions","rules"]{let k=key(&doc.state.grid,suffix);assert_eq!(a.files[&k].data,b.files[&k].data);}
+        assert!(!next.mission.objects.iter().any(|o|o.id==4));
+        doc.commit(next);let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,before);
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,initial);
     }
     #[test]
     fn editor_clipboard_group_snapshot_roundtrip(){
