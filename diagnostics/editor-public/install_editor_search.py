@@ -7,7 +7,7 @@ def once(old,new):
     global s
     assert s.count(old)==1, f"Search anchor {old[:100]!r}: {s.count(old)}"
     s=s.replace(old,new,1)
-once("    Open,New,Save,SaveAs,CampaignEditor,","    FocusSearch,ClearSearch,Open,New,Save,SaveAs,CampaignEditor,")
+once("    Open,New,Save,SaveAs,CampaignEditor,","    FocusSearch,ClearSearch,SearchPick(Brush,u8),Open,New,Save,SaveAs,CampaignEditor,")
 once("    workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,","""    workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,
     search_query:String,search_focus:bool,
     search_keys:bevy::ecs::message::MessageCursor<bevy::input::keyboard::KeyboardInput>,""")
@@ -17,6 +17,7 @@ once('2=>vec![("Pasek narzędzi",Action::ToggleToolbar),','2=>vec![("Szukaj w ka
 once("    match a{\n        Action::Pan=>{","""    match a{
         Action::FocusSearch=>{e.show_workspace=true;e.search_focus=true;e.scroll=0;e.status="Wpisz nazwę obiektu. Enter kończy wpisywanie, Esc czyści.".into();}
         Action::ClearSearch=>{e.search_query.clear();e.search_focus=false;e.scroll=0;}
+        Action::SearchPick(b,category)=>{e.search_focus=false;act(w,e,Action::Tab(category),size);act(w,e,Action::Brush(b),size);}
         Action::Pan=>{""")
 once("        if ctrl&&keys.just_pressed(KeyCode::KeyS)","        if ctrl&&keys.just_pressed(KeyCode::KeyF){a.push(Action::FocusSearch);}\n        if ctrl&&keys.just_pressed(KeyCode::KeyS)")
 once("    let (left,right,held,released,middle_pressed,middle_held,alt,ctrl,actions,pan)={","    let (left,right,held,released,middle_pressed,middle_held,alt,ctrl,mut actions,mut pan)={")
@@ -79,6 +80,7 @@ fn tree_rows(e:&Editor)->Vec<TreeRow>{
             if terms.iter().all(|term|key.contains(*term)){
                 row.label=if group.is_empty(){format!("{} · {}",row.label,section)}else{format!("{} · {}",row.label,group)};
                 row.level=0;
+                row.action=match row.action{Action::Brush(b)=>Action::SearchPick(b,category),other=>other};
                 results.push(row);
             }
         }
