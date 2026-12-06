@@ -1504,6 +1504,26 @@ mod group_transaction_tests{
         let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,initial);
     }
     #[test]
+    fn editor_event_dialogue_media_roundtrip(){
+        use super::super::{conversations::Line,triggers::{Trigger,TriggerWhen,TriggerAction}};
+        let mut doc=fixture();
+        let original=doc.state.bytes.clone();
+        let lines=[Line{speaker:1,text:"Witaj".into()},Line{speaker:2,text:"Ruszamy".into()}];
+        let next=doc.propose_conversation("ot_talk_1",&lines).unwrap();doc.commit(next);
+        let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Conversation("ot_talk_1".into())}).unwrap();doc.commit(next);
+        // Valid one-track MIDI containing only end-of-track.
+        let midi=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00".to_vec();
+        let next=doc.propose_story_asset("mid",midi.clone()).unwrap();doc.commit(next);
+        let music=doc.story_assets().unwrap()[2][1].clone();
+        let action=TriggerAction::Story{message:"Bitwa".into(),image:String::new(),sound:String::new(),music:music.clone(),seconds:10,close:true};
+        let next=doc.propose_append_trigger_action("ot_rule_1",&action).unwrap();doc.commit(next);
+        assert_eq!(doc.state.mission.conversations[0].phrases.len(),2);
+        let a=hpfs::read(&doc.state.bytes).unwrap();assert_eq!(a.files[music.as_bytes()].data,midi);
+        assert_eq!(doc.state.mission.script.rules[0].actions.len(),2);
+        for _ in 0..4{let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);}
+        assert_eq!(doc.state.bytes,original);
+    }
+    #[test]
     fn editor_hero_import_and_copy(){
         let mut doc=fixture();
         // RGB555 BMP, 48x48, no compression, DWORD-aligned scanlines.
