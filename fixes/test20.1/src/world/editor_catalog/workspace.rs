@@ -62,6 +62,38 @@ fn safe_remove(r:&records::Record)->bool{
         && p[28..56].iter().all(|&b|b==0) &&
         (p.len()==56 || p[58..].iter().all(|&b|b==0))
 }
+pub const MAX_CLIPBOARD_ITEMS:usize=4096;
+#[derive(Clone)]
+pub struct Clipboard{
+    pub anchor:[u16;2],
+    pub objects:Vec<MapObject>,
+    records:Vec<records::Record>,
+    pub trees:Vec<([u16;2],u8)>,
+}
+impl Clipboard{
+    pub fn len(&self)->usize{self.objects.len()+self.trees.len()}
+    pub fn is_empty(&self)->bool{self.len()==0}
+}
+/// A plain native record has no cross-object reference fields. Preserve all
+/// documented stat fields, including explicitly configured mana, verbatim.
+fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
+    if r.validate().is_err()||r.id().ok()!=Some(o.id)||r.class().ok()!=Some(o.class)||r.payload!=o.data||
+        !o.name.is_empty()||!o.subtitle.is_empty()||!o.portrait.is_empty()||!o.portrait_large.is_empty()||
+        o.mole!=0||o.control!=[0;8]||o.sight!=[0;8]{return false;}
+    if safe_remove(r){return o.selectable()&&o.custom_image.is_empty();}
+    let p=&r.payload;
+    if o.selectable()&&o.custom_image.is_empty()&&p.len()==56&&templates::supported_layout(o.class){
+        return u32::from_le_bytes(p[4..8].try_into().unwrap())&!world::wmp_compat::DEFAULT_STATS==0&&
+            p[28..36].iter().chain(&p[40..56]).all(|&b|b==0);
+    }
+    false
+}
+fn shifted_cell(cell:[u16;2],anchor:[u16;2],to:[u16;2],side:usize)->EditResult<[u16;2]>{
+    let x=i32::from(cell[0])-i32::from(anchor[0])+i32::from(to[0]);
+    let y=i32::from(cell[1])-i32::from(anchor[1])+i32::from(to[1]);
+    if x<0||y<0||x as usize>=side||y as usize>=side{return Err("Kopia wychodzi poza mapę");}
+    Ok([x as u16,y as u16])
+}
 fn object_pos(s:&State,id:u16)->EditResult<usize>{
     if id==0{return Err("Nie wybrano obiektu");}
     let mut matches=s.mission.objects.iter().enumerate().filter(|(_,o)|o.id==id);
@@ -666,6 +698,114 @@ impl Workspace{
             Err(err)=>{let _=writeln!(report,"\nNie można odczytać skryptu: {err:?}.\nEdycja wyzwalaczy jest niedostępna; dane pozostają nienaruszone.");}
         }
         Ok(report)
+    }
+    /// Snapshot is independent of selection, subsequent source edits and undo.
+    pub fn copy_selection(&self,ids:&[u16],tree_cells:&[[u16;2]])->crate::Result<Clipboard>{
+        if ids.len().saturating_add(tree_cells.len())>MAX_CLIPBOARD_ITEMS||ids.is_empty()&&tree_cells.is_empty(){
+            return Err("Zaznacz 1–4096 elementów".into());
+        }
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let recs=records::decode(data(&archive,&key(&s.grid,"objects"))?,data(&archive,&key(&s.grid,"header"))?)?;
+        let mut objects=Vec::new();let mut records=Vec::new();let mut trees=Vec::new();
+        let mut seen=std::collections::BTreeSet::new();
+        for &id in ids{
+            let i=object_pos(s,id)?;
+            if !seen.insert(id){return Err("Powtórzony obiekt w zaznaczeniu".into());}
+            let o=&s.mission.objects[i];let r=recs.get(i).ok_or("Brak rekordu WMP")?;
+            if !copy_record_safe(r,o){return Err(format!("Nieobsługiwany rekord #{} ({}); schowek bez zmian",id,o.class_name()).into());}
+            objects.push(o.clone());records.push(r.clone());
+        }
+        let mut cells=std::collections::BTreeSet::new();
+        for &cell in tree_cells{
+            if cell.iter().any(|&v|v as usize>=s.grid.side)||!cells.insert(cell){return Err("Nieprawidłowe zaznaczenie drzew".into());}
+            let value=(s.grid.cells[cell[1]as usize*s.grid.side+cell[0]as usize]>>11)as u8;
+            if value==0{return Err("Brak drzewa na wybranym polu".into());}
+            trees.push((cell,value));
+        }
+        let anchor=objects.iter().map(|o|[o.x,o.y]).chain(trees.iter().map(|(c,_)|*c)).fold([u16::MAX;2],|a,b|[a[0].min(b[0]),a[1].min(b[1])]);
+        Ok(Clipboard{anchor,objects,records,trees})
+    }
+    /// Same in-memory placement validator for preview and committed paste.
+    /// No WMP serialization or GPU assets are created while moving the cursor.
+    fn paste_layout(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
+        self.paste_layout_checked(clip,to,lib,|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
+    }
+    fn paste_layout_checked(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(MissionWorld,MapGrid,Vec<records::Record>,Vec<u16>)>{
+        if clip.is_empty()||clip.len()>MAX_CLIPBOARD_ITEMS||clip.records.len()!=clip.objects.len(){return Err("Nieprawidłowy schowek".into());}
+        let s=&self.state;let mut mission=s.mission.clone();let mut grid=s.grid.clone();
+        let used=mission.objects.iter().map(|o|o.id).collect::<std::collections::BTreeSet<_>>();
+        let first=used.iter().copied().filter(|&v|v<0xfc17).max().unwrap_or(0).saturating_add(1);
+        let ids=(first..0xfc17).chain(1..first.min(0xfc17)).filter(|v|!used.contains(v)).take(clip.objects.len()).collect::<Vec<_>>();
+        if ids.len()!=clip.objects.len(){return Err("Brak wolnych ID dla całej grupy".into());}
+        let mut records=Vec::with_capacity(ids.len());let start=mission.objects.len();
+        for ((o,r),&id) in clip.objects.iter().zip(&clip.records).zip(&ids){
+            let mut o=o.clone();let mut r=r.clone();
+            let cell=shifted_cell([o.x,o.y],clip.anchor,to,grid.side)?;
+            if (1..=8).contains(&o.owner)&&!mission.kingdoms.get(o.owner as usize-1).is_some_and(|k|k.active){return Err("Właściciel kopii nie jest aktywny".into());}
+            o.id=id;o.x=cell[0];o.y=cell[1];
+            put_word(&mut o.data,14,id);put_cell(&mut o.data,cell);
+            put_word(&mut r.payload,14,id);put_cell(&mut r.payload,cell);
+            mission.objects.push(o);records.push(r);
+        }
+        let mut tree_indices=Vec::new();
+        for &(cell,image) in &clip.trees{
+            let cell=shifted_cell(cell,clip.anchor,to,grid.side)?;
+            let index=cell[1]as usize*grid.side+cell[0]as usize;
+            if grid.cells[index]>>11!=0{return Err("Na docelowym polu rośnie już drzewo".into());}
+            tree_indices.extend(super::paint::tree(&mut grid,cell,image)?);
+        }
+        // Trees must not cover an existing or newly copied object's footprint.
+        for o in &mission.objects{
+            if class::is_marker(o.class){continue;}
+            let [w,h]=if o.building()||matches!(o.class,class::RES_GOLD|class::RES_STONE){lib.cell_footprint(o)}
+                else if o.class==class::FISHPATCH{[2,2]}else if class::is_unit(o.class){world::unit_cells(o.class)}else{[1,1]};
+            if tree_indices.iter().any(|&i|{let (x,y)=(i%grid.side,i/grid.side);x>=o.x as usize&&y>=o.y as usize&&x<(o.x as usize).saturating_add(w)&&y<(o.y as usize).saturating_add(h)}){
+                return Err("Kopiowane drzewo koliduje z obiektem".into());
+            }
+        }
+        for i in start..mission.objects.len(){let o=&mission.objects[i];if !can_move(&grid,&mission,i,[o.x,o.y]){return Err("Grupa koliduje z obiektami lub nie mieści się na terenie".into());}}
+        Ok((mission,grid,records,ids))
+    }
+    pub fn clipboard_can_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->bool{
+        // The script guard is checked before starting paste mode and again at
+        // commit; the cheap hover path only validates layout.
+        self.paste_layout(clip,to,lib).is_ok()
+    }
+    pub fn clipboard_paste_allowed(&self)->crate::Result<()>{
+        no_scripts(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
+    }
+    pub fn propose_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(State,Vec<u16>)>{
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
+        let (mut expected,grid,new_records,ids)=self.paste_layout(clip,to,lib)?;
+        let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");let tn=key(&s.grid,"tiles");
+        let header=data(&a,&hn)?;
+        let mut recs=records::decode(data(&a,&on)?,header)?;
+        recs.extend(new_records);
+        // Keep wall connections consistent with the exact native wall engine.
+        if clip.objects.iter().any(|o|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD)){
+            let mut refreshed=expected.clone();refreshed.refresh_walls(lib,grid.side);
+            let mut old=s.mission.clone();old.refresh_walls(lib,grid.side);
+            for ((r,o),new) in recs.iter_mut().zip(&mut expected.objects).zip(&refreshed.objects){
+                if !matches!(o.class,class::WALL_STONE|class::WALL_WOOD){continue;}
+                if old.objects.iter().find(|p|p.id==o.id).is_some_and(|p|p.word(56)==new.word(56)&&p.x==o.x&&p.y==o.y){continue;}
+                if r.payload.len()<58||new.data.len()<58{return Err("Niepełny rekord muru".into());}
+                r.payload[16..18].copy_from_slice(&new.data[16..18]);
+                r.payload[56..58].copy_from_slice(&new.data[56..58]);*o=new.clone();
+            }
+        }
+        let (objects,h)=records::encode(&recs,header)?;
+        let mut changes=BTreeMap::new();
+        if !ids.is_empty(){changes.insert(on,objects);changes.insert(hn,h);}
+        if grid.cells!=s.grid.cells{changes.insert(tn,grid.cells.iter().flat_map(|v|v.to_le_bytes()).collect());}
+        let next=self.rewrite(&a,changes.clone())?;
+        let check=hpfs::read(&next.bytes)?;
+        if next.grid.cells!=grid.cells||next.grid.side!=grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=expected.objects.len()||next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b))||
+            a.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
+            changes.iter().any(|(k,v)|check.files.get(k).map(|m|&m.data)!=Some(v)){
+            return Err("Silnik nie potwierdził całej kopii; nic nie zmieniono".into());
+        }
+        Ok((next,ids))
     }
     /// Group edits are atomic, with a single undo snapshot. A move is
     /// validated against the final arrangement, not the old positions.
