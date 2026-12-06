@@ -446,6 +446,40 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
+use retzar::world::editor_catalog::ai_settings::Settings as AiSettings;
+fn ai_form(player:u8,old:&AiSettings,scripts:&[(String,String)])->Form{
+    let mut f=Form{title:format!("G{player} – konfiguracja AI"),w:380,h:148,controls:vec![]};
+    let mode=if old.computer{usize::from(old.mode.min(3))+1}else{0};
+    f.label([8,10,110,12],"Sterowanie:");
+    f.add(6700,[120,8,252,95],"",Kind::Combo(vec![
+        "Człowiek".into(),"Komputer – bez działań".into(),"Komputer – gospodarka".into(),
+        "Komputer – wojsko".into(),"Komputer – pełne AI".into()
+    ],mode));
+    f.label([8,36,110,12],"Skrypt AI:");
+    let selected=scripts.iter().position(|(key,_)|key==&old.script).unwrap_or(0);
+    f.add(6701,[120,34,252,120],"",Kind::Combo(scripts.iter().map(|(_,label)|label.clone()).collect(),selected));
+    f.label([8,63,364,55],"Skrypt pochodzi z DATA\\AI. Pusty wybór używa domyślnego zachowania gry. Nie zmieniamy skryptów AI ani poziomu trudności całej misji.");
+    f.buttons([262,126,50,14],[322,126,50,14]);f
+}
+fn ai_values(v:&[u32],scripts:&[(String,String)])->Option<AiSettings>{
+    if v.len()!=2||v[0]>4{return None;}
+    Some(AiSettings{computer:v[0]!=0,mode:v[0].saturating_sub(1)as u8,script:scripts.get(v[1]as usize)?.0.clone()})
+}
+pub fn choose_ai_player(owner:isize,players:&[(u8,String)])->Dialog<u8>{
+    match campaign_combo(owner,"Konfiguracja AI","Wybierz aktywne królestwo:",players.iter().map(|(id,name)|format!("G{id}: {name}")).collect()){
+        Dialog::Accepted(i)=>players.get(i).map(|(id,_)|Dialog::Accepted(*id)).unwrap_or(Dialog::Unavailable),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+pub fn ai_settings(owner:isize,player:u8,old:&AiSettings,available:&[(String,String)])->Dialog<AiSettings>{
+    let mut scripts=available.to_vec();
+    if scripts.is_empty(){scripts.push((String::new(),"Domyślny".into()));}
+    if !scripts.iter().any(|(key,_)|key==&old.script){scripts.push((old.script.clone(),format!("{} (z mapy)",old.script)));}
+    match show(owner,ai_form(player,old,&scripts)){
+        Dialog::Accepted(v)=>ai_values(&v,&scripts).map_or(Dialog::Unavailable,Dialog::Accepted),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
 use retzar::world::editor_catalog::technology::{Lists,LABELS,valid_name};
 const TECH_PAGE:usize=10;
 fn technology_form(player:u8,category:usize,items:&[(String,String)],current:&[String])->Form{
@@ -996,6 +1030,16 @@ mod trigger_dialog_tests{
         assert_eq!(status_values(&[0,1,0],&players),Some(TriggerAction::Status{kingdom:2,cannot_win:true,cannot_lose:false}));
         assert!(status_values(&[0,2,0],&players).is_none());
         assert!(!template(&status_form(&players)).is_empty());
+    }
+    #[test]
+    fn editor_scenario_ai_dialog(){
+        let scripts=vec![(String::new(),"Domyślny".into()),("War.ais".into(),"Wojna".into())];
+        let old=AiSettings{computer:true,mode:2,script:"War.ais".into()};
+        assert!(!template(&ai_form(2,&old,&scripts)).is_empty());
+        assert_eq!(ai_values(&[3,1],&scripts),Some(old));
+        assert_eq!(ai_values(&[0,0],&scripts),Some(AiSettings{computer:false,mode:0,script:String::new()}));
+        assert!(ai_values(&[5,0],&scripts).is_none());
+        assert!(ai_values(&[4,2],&scripts).is_none());
     }
     #[test]
     fn editor_scenario_technology_dialog(){
