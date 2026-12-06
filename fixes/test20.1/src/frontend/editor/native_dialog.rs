@@ -316,7 +316,7 @@ fn diplomacy_values(v:&[u32],players:&[(u8,String)])->Option<TriggerAction>{
     let relation=match v[2]{0=>DiplomaticRelation::Enemy,1=>DiplomaticRelation::Neutral,2=>DiplomaticRelation::Ally,_=>return None};
     Some(TriggerAction::Diplomacy{from,to,relation})
 }
-pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)],quests:&[(String,String)])->Dialog<Trigger>{
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)],quests:&[(String,String)],action_only:bool)->Dialog<Trigger>{
     let movers=if group.len()>1{group.to_vec()}else if selected_unit{selected.into_iter().collect()}else{vec![]};
     let group=if selected.is_none()&&picked.is_some()&&group.len()>1{group}else{&[]};
     let spawn=!units.is_empty()&&!players.is_empty()&&side>0;
@@ -336,7 +336,14 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
     let exists_index=repeat_index+usize::from(spawn);
     let outcome_index=exists_index+usize::from(selected.is_some());
-    match show(owner,trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty())){
+    let mut form=trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty());
+    if action_only{
+        form.title="Dodaj akcję do istniejącego wyzwalacza".into();
+        for c in &mut form.controls{
+            if c.id==5100{c.kind=Kind::Combo(vec!["Istniejący warunek (bez zmian)".into()],0);}
+        }
+    }
+    match show(owner,form){
         Dialog::Accepted(v) if v.len()>=4&&v.len()==4+v[3]as usize=>{
             let when=match v[0]{
                 n if n as usize>=outcome_index=>{
@@ -437,6 +444,12 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
             Dialog::Accepted(Trigger{when,action})
         }
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
+    }
+}
+pub fn choose_trigger_chain(owner:isize,choices:&[(String,String)])->Dialog<String>{
+    match campaign_combo(owner,"Wybierz wyzwalacz","Nowa akcja wykona się po dotychczasowych:",choices.iter().map(|(name,label)|format!("{name}: {label}")).collect()){
+        Dialog::Accepted(i)=>choices.get(i).map(|(name,_)|Dialog::Accepted(name.clone())).unwrap_or(Dialog::Unavailable),
+        Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
 pub fn edit_trigger_message(owner:isize,choices:&[(String,String)])->Dialog<(String,String)>{
