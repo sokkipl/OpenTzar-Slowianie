@@ -380,7 +380,7 @@ fn diplomacy_values(v:&[u32],players:&[(u8,String)])->Option<TriggerAction>{
     let relation=match v[2]{0=>DiplomaticRelation::Enemy,1=>DiplomaticRelation::Neutral,2=>DiplomaticRelation::Ally,_=>return None};
     Some(TriggerAction::Diplomacy{from,to,relation})
 }
-pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)],quests:&[(String,String)],action_only:bool)->Dialog<Trigger>{
+pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],units:&[(u8,u16,String)],side:u16,picked:Option<[u16;4]>,selected_unit:bool,group:&[u16],ownership_ids:&[u16],targets:&[(u16,String)],quests:&[(String,String)],action_only:bool,conversations:&[String],media:&[Vec<String>;3])->Dialog<Trigger>{
     let movers=if group.len()>1{group.to_vec()}else if selected_unit{selected.into_iter().collect()}else{vec![]};
     let group=if selected.is_none()&&picked.is_some()&&group.len()>1{group}else{&[]};
     let spawn=!units.is_empty()&&!players.is_empty()&&side>0;
@@ -397,10 +397,17 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
     let status_index=transition_index+1;
     let destroy_index=status_index+usize::from(!players.is_empty());
     let lock_index=destroy_index+usize::from(ownership);
+    let story_index=lock_index+2*usize::from(movement);
     let repeat_index=2+if group.len()>1{2}else if selected.is_some(){1+usize::from(selected_unit&&picked.is_some())}else{0};
     let exists_index=repeat_index+usize::from(spawn);
     let outcome_index=exists_index+usize::from(selected.is_some());
     let mut form=trigger_form(selected,players,spawn,selected_unit&&picked.is_some(),group.len(),movement,ownership,attack,!quests.is_empty());
+    for c in &mut form.controls{
+        if c.id==5101{if let Kind::Combo(items,_)=&mut c.kind{
+            items.push("Narracja z obrazem, dźwiękiem i muzyką".into());
+            if !conversations.is_empty(){items.push("Uruchom rozmowę postaci".into());}
+        }}
+    }
     let destroyed_index=outcome_index+players.len()*2;
     if ownership_ids.len()>1&&!action_only{
         for c in &mut form.controls{
@@ -439,7 +446,16 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
                 3 if selected_unit=>match (selected,picked){(Some(id),Some(rect))=>TriggerWhen::InArea{id,rect},_=>return Dialog::Unavailable},
                 _=>return Dialog::Unavailable,
             };
-            let action=if v[1]==0||v[1]as usize==quest_index{
+            let action=if v[1]as usize==story_index{
+                match story_dialog(owner,media){
+                    Dialog::Accepted(action)=>action,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+                }
+            }else if !conversations.is_empty()&&v[1]as usize==story_index+1{
+                match campaign_combo(owner,"Rozmowa","Wybierz rozmowę zapisaną w mapie:",conversations.to_vec()){
+                    Dialog::Accepted(i)=>match conversations.get(i){Some(name)=>TriggerAction::Conversation(name.clone()),None=>return Dialog::Unavailable},
+                    Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+                }
+            }else if v[1]==0||v[1]as usize==quest_index{
                 let units=v[4..].iter().map(|&u|u as u16).collect::<Vec<_>>();
                 let Ok(message)=String::from_utf16(&units)else{return Dialog::Unavailable;};
                 if v[1]==0{TriggerAction::Message(message)}else{TriggerAction::AddQuest(message)}
@@ -743,6 +759,56 @@ fn campaign_text(owner:isize,title:&str,label:&str,old:&str,multi:bool)->Dialog<
         }
         Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
     }
+}
+fn story_form(media:&[Vec<String>;3])->Form{
+    let mut f=Form{title:"Narracja scenariusza".into(),w:390,h:224,controls:vec![]};
+    for (i,(label,list)) in ["Obraz BMP:","Głos WAV:","Muzyka MIDI:"].into_iter().zip(media).enumerate(){
+        let y=10+i as i16*23;
+        f.label([8,y+2,112,12],label);
+        f.add(6900+i as u16,[122,y,260,120],"",Kind::Combo(list.iter().map(|n|if n.is_empty(){"Brak".into()}else{n.clone()}).collect(),0));
+    }
+    f.label([8,82,112,12],"Czas (sekundy):");f.add(6903,[122,80,100,14],"",Kind::Bounded(10,MAX_DELAY_SECONDS));
+    f.label([8,105,112,12],"Zamykanie:");f.add(6904,[122,103,260,60],"",Kind::Combo(vec!["Ręczne".into(),"Po upływie czasu".into()],0));
+    f.label([8,128,374,12],"Tekst (do 500 znaków):");
+    f.add(6905,[8,142,374,52],"",Kind::MultiText("".into()));
+    f.buttons([262,202,50,14],[322,202,50,14]);f
+}
+fn story_dialog(owner:isize,media:&[Vec<String>;3])->Dialog<TriggerAction>{
+    match show(owner,story_form(media)){
+        Dialog::Accepted(v) if v.len()>=6&&v.len()==6+v[5]as usize&&v[3]<=MAX_DELAY_SECONDS&&v[4]<=1=>{
+            let Some(image)=media[0].get(v[0]as usize)else{return Dialog::Unavailable;};
+            let Some(sound)=media[1].get(v[1]as usize)else{return Dialog::Unavailable;};
+            let Some(music)=media[2].get(v[2]as usize)else{return Dialog::Unavailable;};
+            let Ok(message)=String::from_utf16(&v[6..].iter().map(|&u|u as u16).collect::<Vec<_>>())else{return Dialog::Unavailable;};
+            if validate_message(&message).is_err()||v[4]==1&&v[3]==0{return Dialog::Unavailable;}
+            Dialog::Accepted(TriggerAction::Story{message,image:image.clone(),sound:sound.clone(),music:music.clone(),seconds:v[3],close:v[4]!=0})
+        }
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+pub fn create_conversation(owner:isize,speakers:&[(u16,String)])->Dialog<(String,Vec<retzar::world::editor_catalog::conversations::Line>)>{
+    use retzar::world::editor_catalog::{conversations::Line,triggers::valid_conversation_name};
+    if speakers.len()<2{return Dialog::Unavailable;}
+    let name=match campaign_text(owner,"Nowa rozmowa","Nazwa rozmowy (ASCII, maks. 31 znaków):","ot_talk_1",false){
+        Dialog::Accepted(name) if valid_conversation_name(&name)=>name,
+        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let count=match campaign_combo(owner,"Nowa rozmowa","Ile wypowiedzi?",(2..=32).map(|n|n.to_string()).collect()){
+        Dialog::Accepted(n) if n<31=>n+2,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let mut lines=Vec::new();
+    for i in 0..count{
+        let speaker=match campaign_combo(owner,"Rozmowa",&format!("Wypowiedź {} z {count} – wybierz rozmówcę:",i+1),speakers.iter().map(|(_,label)|label.clone()).collect()){
+            Dialog::Accepted(n)=>match speakers.get(n){Some((id,_))=>*id,None=>return Dialog::Unavailable},
+            Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+        };
+        let text=match campaign_text(owner,"Treść wypowiedzi","Tekst rozmówcy (do 500 znaków):","",true){
+            Dialog::Accepted(text) if validate_message(&text).is_ok()=>text.trim().replace("\r\n","\n"),
+            Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+        };
+        lines.push(Line{speaker,text});
+    }
+    Dialog::Accepted((name,lines))
 }
 fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog<usize>{
     if choices.is_empty(){return Dialog::Unavailable;}
