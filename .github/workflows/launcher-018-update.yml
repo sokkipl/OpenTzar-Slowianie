@@ -109,7 +109,8 @@ jobs:
           & ./LegacyUpdateProbe.exe --assert-version (Resolve-Path output/OpenTzarLauncher.exe).Path '0.18'
           if($LASTEXITCODE){throw 'Version inside the compiled executable does not match the release'}
           $root=Join-Path $env:RUNNER_TEMP 'opentzar-upgrade-probe'
-          & ./LegacyUpdateProbe.exe (Resolve-Path old/OpenTzarLauncher.exe).Path $root
+          Copy-Item LegacyUpdateProbe.exe old/LegacyUpdateProbe.exe
+          & ./old/LegacyUpdateProbe.exe (Resolve-Path old/OpenTzarLauncher.exe).Path $root
           if($LASTEXITCODE){throw 'Public 0.16 updater failed its download, policy, verification or launch test'}
       - name: Security review gate - Microsoft Defender
         shell: pwsh
