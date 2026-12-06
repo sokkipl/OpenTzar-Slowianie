@@ -793,6 +793,51 @@ fn story_dialog(owner:isize,media:&[Vec<String>;3])->Dialog<TriggerAction>{
         Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
     }
 }
+/// Edit a phrase by stable ID. A link to several later phrases creates
+/// a native choice; an empty set ends the conversation.
+pub fn edit_conversation(owner:isize,talks:&[retzar::dialogue::Conversation],speakers:&[(u16,String)])->Dialog<(String,u16,retzar::world::editor_catalog::conversations::PhraseEdit)>{
+    use retzar::world::editor_catalog::conversations::PhraseEdit;
+    let talk=match campaign_combo(owner,"Edytuj rozmowę","Wybierz rozmowę:",talks.iter().map(|t|t.name.clone()).collect()){
+        Dialog::Accepted(i)=>match talks.get(i){Some(t)=>t,None=>return Dialog::Unavailable},
+        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let p=match campaign_combo(owner,"Edytuj wypowiedź","Wybierz frazę:",talk.phrases.iter().map(|p|format!("#{}: {}",p.index,p.text.chars().take(70).collect::<String>())).collect()){
+        Dialog::Accepted(i)=>match talk.phrases.get(i){Some(p)=>p,None=>return Dialog::Unavailable},
+        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let op=match campaign_combo(owner,"Edycja frazy","Co zmienić?",vec!["Treść wypowiedzi".into(),"Rozmówcę".into(),"Dalsze frazy / odpowiedzi".into()]){
+        Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let change=match op{
+        0=>match campaign_text(owner,"Treść wypowiedzi","Tekst (do 500 znaków):",&p.text,true){
+            Dialog::Accepted(v) if validate_message(&v).is_ok()=>PhraseEdit::Text(v.trim().replace("\r\n","\n")),
+            Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+        },
+        1=>match campaign_combo(owner,"Rozmówca","Wybierz jednostkę:",speakers.iter().map(|(_,label)|label.clone()).collect()){
+            Dialog::Accepted(i)=>match speakers.get(i){Some((id,_))=>PhraseEdit::Speaker(*id),None=>return Dialog::Unavailable},
+            Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+        },
+        2=>{
+            let mut candidates=talk.phrases.iter().filter(|n|n.index>p.index).collect::<Vec<_>>();
+            candidates.sort_by_key(|n|n.index);
+            let mut links=Vec::new();
+            loop{
+                let mut labels=vec![if links.is_empty(){"Zakończ rozmowę po tej frazie".into()}else{"Zatwierdź wybrane odpowiedzi".into()}];
+                labels.extend(candidates.iter().map(|n|format!("#{}: {}",n.index,n.text.chars().take(64).collect::<String>())));
+                let choice=match campaign_combo(owner,"Rozgałęzienie",&format!("Wybrane: {:?}. Dodaj kolejną frazę (maks. 8) lub zatwierdź.",links),labels){
+                    Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+                };
+                if choice==0{break;}
+                if choice>candidates.len()||links.len()>=8{return Dialog::Unavailable;}
+                links.push(candidates.remove(choice-1).index);
+                if links.len()==8{break;}
+            }
+            PhraseEdit::Links(links)
+        }
+        _=>return Dialog::Unavailable
+    };
+    Dialog::Accepted((talk.name.clone(),p.index,change))
+}
 pub fn create_conversation(owner:isize,speakers:&[(u16,String)])->Dialog<(String,Vec<retzar::world::editor_catalog::conversations::Line>)>{
     use retzar::world::editor_catalog::{conversations::Line,triggers::valid_conversation_name};
     if speakers.len()<2{return Dialog::Unavailable;}
