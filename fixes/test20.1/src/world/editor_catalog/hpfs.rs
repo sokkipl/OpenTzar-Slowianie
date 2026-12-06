@@ -239,7 +239,7 @@ pub fn add_script_members(raw:&[u8],header_key:&[u8],additions:&BTreeMap<Vec<u8>
     let old=read(raw)?;
     let stem=header_key.strip_suffix(b".header").ok_or("invalid mission header key")?;
     if !old.files.contains_key(header_key){return Err("missing mission header");}
-    let allowed=[b".events".as_slice(),b".actions",b".rules",b".forbidden.buildings",b".forbidden.units",b".forbidden.researches",b".forbidden.upgrades",b".initial.researches"].map(|suffix|[stem,suffix].concat());
+    let allowed=[b".events".as_slice(),b".actions",b".rules",b".forbidden.buildings",b".forbidden.units",b".forbidden.researches",b".forbidden.upgrades",b".initial.researches",b".objext"].map(|suffix|[stem,suffix].concat());
     if additions.keys().any(|k|!allowed.contains(k)||old.names.contains(k)){
         return Err("invalid or conflicting script member");
     }
