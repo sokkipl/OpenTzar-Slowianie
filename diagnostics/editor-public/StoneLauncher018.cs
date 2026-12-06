@@ -739,7 +739,7 @@ class StoneLauncher : Form {
    // Verify that the two available-update views render the exact same
    // original CTA pixels and retain separate click handlers and labels.
    form.tab=1;form.ClientSize=new Size(960,720);
-   form.remote=new ReleaseInfo{version="WMP-99.0",notes="Test",files=new Dictionary<string,string>()};
+   form.remote=new ReleaseInfo{version="WMP-99.0",full_sha256=new string('c',64),notes="Test",files=new Dictionary<string,string>()};
    form.launcherRemote=new LauncherRelease{version="0.19"};
    using(var gameCta=new Bitmap(960,720))using(var launcherCta=new Bitmap(960,720)){
     foreach(bool lp in new[]{false,true}){
