@@ -154,7 +154,7 @@ s=once(s,'self.font.draw(&mut self.image.rgba,self.image.width as usize,self.ima
 editor.write_text(s,encoding="utf-8")
 s=font.read_text(encoding="utf-8")
 s=once(s,'//! Editor-only text. Rasterize the installed Windows Segoe UI font via GDI','//! Editor-only text. Rasterize the embedded, OFL-licensed Inter font via GDI')
-s=once(s,'//! at normal weight; never replace the game\\'s bitmap font or share font files.','//! at normal weight; never replace the game\\'s bitmap font.')
+s=once(s,"//! at normal weight; never replace the game's bitmap font or share font files.","//! at normal weight; never replace the game's bitmap font.")
 s=once(s,'pixel_height:i32,runs:Mutex<BTreeMap<String,Run>>','pixel_height:i32,heading_height:i32,runs:Mutex<BTreeMap<(i32,String),Run>>')
 s=once(s,'pixel_height:14,runs:','pixel_height:15,heading_height:16,runs:')
 s=once(s,'let height=(14.*scale).round().clamp(9.,64.) as i32;\n        if height!=self.pixel_height{\n            self.pixel_height=height;','let height=(15.*scale).round().clamp(9.,64.) as i32;\n        let heading=(16.*scale).round().clamp(9.,64.) as i32;\n        if height!=self.pixel_height||heading!=self.heading_height{\n            self.pixel_height=height;\n            self.heading_height=heading;')
