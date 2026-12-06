@@ -1,0 +1,189 @@
+name: OpenTzar Classic Script Pack 01 - isolated editor validation
+on:
+  push:
+    branches: [dev/editor-script-pack-01]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: editor-classic-script-pack01-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact Astra B3.2 and TEST03 source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dest = 'build-editor/src/tests/survey-profile/Mods/Survey'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item editor/test-mods/Survey/* $dest -Force
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect native WMP object creation contract
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for name in ("script.rs", "gameplay/scripting.rs"):
+              p = root / name
+              lines = p.read_text(encoding="utf-8").splitlines()
+              hits = set()
+              for i, line in enumerate(lines):
+                  if re.search(r"create|spawn|summon|addunit|addobject|reinforce|struct Area|enum Area|fn area\b|fn selector\b", line, re.I):
+                      hits.update(range(max(0, i-12), min(len(lines), i+45)))
+              print(f"--- {name} ---")
+              for i in sorted(hits):
+                  print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: editor-wmp-test03-${{ hashFiles('build-editor/src/Cargo.lock','fixes/test20.1/**','OpenTzar_Chlop_Slowian_kandydat.zip','scripts/assemble_editor_wmp.py') }}
+      - name: Build synthetic local TzarEdit resource fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python scripts/editor_original_art_fixture.py editor-art-fixture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $rc=Get-ChildItem $sdk -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\rc.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$rc) { throw 'Windows resource compiler not found' }
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Push-Location editor-art-fixture
+          try {
+            & $rc /nologo /fo fixture.res fixture.rc
+            if ($LASTEXITCODE) { throw 'Fixture resource compilation failed' }
+            & $csc /nologo /target:library /platform:x86 /win32res:fixture.res /out:Tzar.dll fixture.cs
+            if ($LASTEXITCODE -or !(Test-Path Tzar.dll)) { throw 'Fixture executable compilation failed' }
+          } finally { Pop-Location }
+          "OT_EDITOR_ART_FIXTURE=$((Resolve-Path editor-art-fixture).Path)" >> $env:GITHUB_ENV
+      - name: Run editor, worker, font and camera regression tests
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OT_WMP_TEST_COPY = Join-Path $env:GITHUB_WORKSPACE 'Survey.wmp'
+          foreach ($test in @('editor_catalog::','editor_reference_scenario_roundtrip','editor_wmp_compat_manifest','editor_mod_wmp_roundtrip','editor_b32_peon_namespace','editor_system_font_polish','editor_classic_full_tabs_fit','editor_mouse_pan_scale_and_direction','editor_classic_layout_minimap_and_hit_test','editor_original_toolbar_','editor_original_resource_module_fixture','editor_native_dialog_layout_and_resource_order','editor_native_dialog_resources_transaction','editor_object_stats_','editor_group_','editor_scenario_','editor_trigger_','editor_campaign_','editor_clipboard_')) {
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked $test | Tee-Object -FilePath editor-test.log
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (!(Select-String -Path editor-test.log -Pattern 'test result: ok\. [1-9][0-9]* passed' -Quiet)) { throw "No passing tests for $test" }
+          }
+      - name: Compile editor executable
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Validate runtime assets and prepare isolated editor test package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package_test20_1.py build-editor/src build-editor/src/target/release/retzar.exe player
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process (Resolve-Path player/OpenTzar.exe) -WorkingDirectory (Resolve-Path player) -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path player/runtime-art-v1.ok)) {
+            if (Test-Path player/runtime-art-v1.error) { Get-Content player/runtime-art-v1.error }
+            throw 'Runtime asset validation failed'
+          }
+          Remove-Item player/runtime-art-v1.ok,player/START_SLOWIANIE.cmd,player/CZYTAJ.txt
+          New-Item -ItemType Directory -Force output/skin | Out-Null
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Add-Type -AssemblyName System.Drawing
+          $texture='launcher/stone/neutral-stone.jpg'
+          if ((Get-FileHash $texture -Algorithm SHA256).Hash.ToLowerInvariant() -ne '436da71e10d93f65380d16a2f08df282dc688c5c045b4375e2f885cb421ee54c') { throw 'Neutral stone texture mismatch' }
+          $art='launcher/stone/launcher09-art.jpg'
+          if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4e0886b3adcadee6b8aabec44bf34c0b1e5f176ed9cd3fcfd07699b3fb414994') { throw 'Launcher artwork mismatch' }
+          $atlas=[System.Drawing.Bitmap]::FromFile((Resolve-Path $art).Path)
+          if ($atlas.Width -ne 400 -or $atlas.Height -ne 160) { throw 'Artwork atlas size mismatch' }
+          $bmp=New-Object System.Drawing.Bitmap 256,256
+          $g=[System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.DrawImage($atlas,[System.Drawing.Rectangle]::new(0,0,256,256),[System.Drawing.Rectangle]::new(0,0,128,128),[System.Drawing.GraphicsUnit]::Pixel)
+          $g.Dispose();$atlas.Dispose()
+          $images=@()
+          foreach($sz in @(16,32,48,64,128,256)){
+            $small=New-Object System.Drawing.Bitmap $sz,$sz
+            $sg=[System.Drawing.Graphics]::FromImage($small);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;$sg.DrawImage($bmp,0,0,$sz,$sz);$sg.Dispose()
+            $png=New-Object IO.MemoryStream;$small.Save($png,[System.Drawing.Imaging.ImageFormat]::Png);$small.Dispose()
+            $images+=@{size=$sz;bytes=$png.ToArray()};$png.Dispose()
+          }
+          $bmp.Dispose()
+          $fs=[IO.File]::Create("$PWD\launcher.ico");$bw=New-Object IO.BinaryWriter $fs
+          $bw.Write([uint16]0);$bw.Write([uint16]1);$bw.Write([uint16]$images.Count)
+          $offset=6+16*$images.Count
+          foreach($im in $images){
+            $dim=$im.size%256;$bw.Write([byte]$dim);$bw.Write([byte]$dim);$bw.Write([byte]0);$bw.Write([byte]0);$bw.Write([uint16]1);$bw.Write([uint16]32);$bw.Write([uint32]$im.bytes.Length);$bw.Write([uint32]$offset);$offset+=$im.bytes.Length
+          }
+          foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
+          $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:launcher/stone/skin/$_,skin.$_" })
+          & $csc /win32icon:launcher.ico /resource:launcher/stone/neutral-stone.jpg,neutral.stone /resource:launcher/stone/launcher09-art.jpg,launcher.footer @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$($PWD.Path)\launcher\stone\StoneLauncher.cs"
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
+          Copy-Item launcher/stone/skin/* output/skin/
+          New-Item -ItemType Directory -Force output/Test/UserData/editor-maps,output/Test/UserData/Mods | Out-Null
+          Copy-Item editor/test-mods/Survey output/Test/UserData/Mods -Recurse
+          Copy-Item Survey.wmp output/Test/UserData/editor-maps/
+          Move-Item player output/Test/Game
+          $game = (Resolve-Path output/Test/Game).Path
+          $hashes = [ordered]@{}
+          Get-ChildItem $game -File -Recurse | ForEach-Object {
+            $hashes[[IO.Path]::GetRelativePath($game, $_.FullName).Replace('\','/')] = (Get-FileHash $_.FullName).Hash.ToLowerInvariant()
+          }
+          $hashes | ConvertTo-Json | Set-Content -Encoding utf8NoBOM output/editor-test-files.json
+          Copy-Item editor/WMP-KOMPAT.md output/
+          Copy-Item editor/CLASSIC-UI01.md output/
+          Copy-Item editor/CLASSIC-UI02.md output/
+          Copy-Item editor/CLASSIC-UI03.md output/
+          Copy-Item editor/CLASSIC-UI04.md output/
+          Copy-Item editor/CLASSIC-UI05.md output/
+          Copy-Item editor/CLASSIC-UI06.md output/
+          Copy-Item editor/CLASSIC-UI12.md output/
+          Copy-Item editor/CLASSIC-UI13.md output/
+          Copy-Item editor/CLASSIC-UI14.md output/
+          Copy-Item editor/CLASSIC-UI15.md output/
+          Copy-Item editor/CLASSIC-UI16.md output/
+          Copy-Item editor/CLASSIC-UI17.md output/
+          Copy-Item editor/CLASSIC-UI18.md output/
+          Copy-Item editor/CLASSIC-UI19.md output/
+          Copy-Item editor/CLASSIC-UI20.md output/
+          Copy-Item editor/CLASSIC-UI21.md output/
+          Copy-Item editor/CLASSIC-UI22.md output/
+          Copy-Item editor/CLASSIC-UI23.md output/
+          Copy-Item editor/CAMPAIGN-01.md output/
+          Copy-Item editor/CAMPAIGN-02.md output/
+          Copy-Item editor/CLIPBOARD-01.md output/
+          Copy-Item editor/CLIPBOARD-02.md output/
+          Copy-Item editor/TRIGGER-CHAIN-01.md output/
+          Copy-Item editor/TECHNOLOGY-01.md output/
+          Copy-Item editor/AI-01.md output/
+          Copy-Item editor/SCRIPT-PACK-01.md output/
+          Copy-Item editor/CLASSIC-PARITY.md output/
+          Compress-Archive -Path output/* -DestinationPath OpenTzar_Classic_ScriptPack01_x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar_Classic_ScriptPack01_x64
+          path: OpenTzar_Classic_ScriptPack01_x64.zip
+          if-no-files-found: error
