@@ -17,7 +17,7 @@ use bevy::{
 use retzar::{
     Result,assets::GameAssets,bitmap::Bitmap,font::BitmapFont,
     menu::{Menu,Selection},paths::Locations,terrain::Terrain,
-    world::{self,ObjectLibrary,editor_catalog::{templates,newmap,workspace::{Workspace,State,Edit,PlayerEdit}}},
+    world::{self,ObjectLibrary,editor_catalog::{templates,newmap,workspace::{Workspace,State,Edit,PlayerEdit,Clipboard,MAX_CLIPBOARD_ITEMS}}},
 };
 use std::{fs,path::{Path,PathBuf},sync::Arc};
 
@@ -29,10 +29,10 @@ const SCROLL:i32=16;
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Objects,Terrain,Players,New,Properties,Locator}
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Brush{Select,Place(u8,usize),Scenery(usize),Neutral(usize),Duplicate(u16),Surface(u8),Tree,Cliff,EraseCliff,Start}
+enum Brush{Select,Place(u8,usize),Scenery(usize),Neutral(usize),Duplicate(u16),Paste,Surface(u8),Tree,Cliff,EraseCliff,Start}
 #[derive(Clone,Copy)]
 enum Action{
-    Open,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Select,Page(Page),Owner(i8),Category,
+    Open,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Paste,DuplicateSelection,Select,Page(Page),Owner(i8),Category,
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
@@ -55,6 +55,9 @@ struct Editor{
     image:Option<Handle<Image>>,ui_dirty:bool,last_size:[i32;2],last_pixels:[u32;2],
     buttons:Vec<(Rect,Action)>,mini:Rect,
     selected:Option<u16>,group:Vec<u16>,marquee:Option<(Vec2,Vec2)>,
+    selected_trees:Vec<[u16;2]>,
+    clipboard:Option<Clipboard>,clipboard_visuals:Vec<(Sprite,Transform)>,
+    clipboard_images:Vec<Handle<Image>>,paste_entities:Vec<Entity>,paste_preview_cell:Option<[u16;2]>,
     picking_spawn_area:bool,spawn_area_start:Option<[u16;2]>,picked_spawn_area:Option<[u16;4]>,
     status:String,center:Vec2,scale:f32,
     pan_mode:bool,pan_drag:Option<(Vec2,bool)>,toolbar_hint:Option<&'static str>,
@@ -147,7 +150,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.root.join("editor-maps")),campaign_folder:locations.root.join("editor-campaigns"),
         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
-        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,picking_spawn_area:false,spawn_area_start:None,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
+        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,selected_trees:vec![],clipboard:None,clipboard_visuals:vec![],clipboard_images:vec![],paste_entities:vec![],paste_preview_cell:None,picking_spawn_area:false,spawn_area_start:None,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
         stem,dirty:false,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false],popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
@@ -198,6 +201,7 @@ fn refresh_palette(e:&mut Editor){
     e.ui_dirty=true;
 }
 fn swap_scene(w:&mut World,e:&mut Editor,p:scene::PreparedScene){
+    e.paste_preview_cell=None;
     if let Some(old)=e.opened.take(){scene::release(w,old);}
     e.opened=Some(scene::install(w,p));
     if e.selected.is_some_and(|id|!e.edit.state.mission.objects.iter().any(|o|o.id==id)){e.selected=None;}
@@ -286,6 +290,7 @@ fn install_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:b
     e.drag=None;e.last_paint=None;e.hover_cell=None;e.popup=None;
     e.picking_spawn_area=false;e.spawn_area_start=None;e.picked_spawn_area=None;
     e.pan_drag=None;e.pan_mode=false;e.toolbar_hint=None;
+    clear_clipboard(w,e);e.selected_trees.clear();
     e.edit=doc;e.stem=stem;e.dirty=dirty;e.selected=None;e.group.clear();e.marquee=None;e.brush=Brush::Select;
     e.center=start_center(&e.edit.state)-e.layout().offset();e.scale=1.;
     swap_scene(w,e,rendered);refresh_palette(e);e.page=Page::Objects;
@@ -318,7 +323,7 @@ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as 
 fn menu_items(i:u8)->Vec<(&'static str,Action)>{
     match i{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+D",Action::Copy),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
+            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
             3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
@@ -338,10 +343,13 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     if matches!(a,Action::Select)&&e.picked_spawn_area.take().is_some(){
         e.status="Wyczyszczono obszar posiłków.".into();
     }
-    if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();}
+    if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();e.selected_trees.clear();}
     if !matches!(a,Action::Menu(_)){e.popup=None;}
-    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties){
+    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties){
         e.pan_mode=false;e.pan_drag=None;
+    }
+    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::CampaignEditor|Action::PickSpawnArea){
+        e.brush=Brush::Select;hide_paste_preview(w,e);e.status="Anulowano wstawianie; schowek zachowany.".into();
     }
     match a{
         Action::Pan=>{
@@ -664,7 +672,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             if !handled{e.page=Page::Properties;}
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
-        Action::Help=>{e.status="LPM: kliknij lub przeciągnij, PPM: przesuń grupę, Del: usuń, M: kamera, Esc: wybór".into();}
+        Action::Help=>{e.status="LPM: zaznacz/przeciągnij; Ctrl+C: kopiuj; Ctrl+V: wklej, LPM zatwierdza; Esc: anuluj; M: kamera".into();}
         Action::Create=>{
             if !e.dirty||retzar::picker::confirm("Utworzyc nowa mape bez zapisu zmian?"){
                 let biome=e.biomes[e.biome_index].clone();
@@ -688,7 +696,9 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             e.center=Vec2::new(side/2.,-side/2.)-e.layout().offset()*e.scale;
         }
         Action::Delete=>{if e.group.len()>1{apply_group(w,e,None);}else if let Some(id)=e.selected{apply(w,e,Edit::Delete{id});e.brush=Brush::Select;}}
-        Action::Copy=>{if e.group.len()>1{e.status="Kopiowanie grupowe: jeszcze niedostępne".into();}else if let Some(id)=e.selected{e.brush=Brush::Duplicate(id);e.status="LPM: wstaw kopie obiektu".into();}}
+        Action::Copy=>{copy_selection(w,e);}
+        Action::Paste=>begin_paste(w,e),
+        Action::DuplicateSelection=>{if copy_selection(w,e){begin_paste(w,e);}}
         Action::Select=>{e.brush=Brush::Select;e.drag=None;e.popup=None;if matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.page=if e.category==0{Page::Terrain}else{Page::Objects};}},
         Action::Page(p)=>{e.page=p;e.brush=Brush::Select;e.locator_offset=0;},
         Action::Owner(d)=>{e.owner=step_u8(e.owner-1,d,7)+1;e.brush=Brush::Select;refresh_palette(e);}
@@ -723,6 +733,113 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
     let after=e.layout();
     if before!=after{e.center+=(before.offset()-after.offset())*e.scale;}
     e.ui_dirty=true;
+}
+fn copy_selectable(o:&world::MapObject)->bool{
+    o.id!=0&&(o.selectable()||o.class==world::class::GROUND_OBJECT&&world::mod_objects::active().objects.iter().any(|entry|entry.key==o.custom_image))
+}
+fn hide_paste_preview(w:&mut World,e:&mut Editor){
+    for &entity in &e.paste_entities{if let Some(mut v)=w.get_mut::<Visibility>(entity){*v=Visibility::Hidden;}}
+    e.paste_preview_cell=None;
+}
+fn clear_clipboard(w:&mut World,e:&mut Editor){
+    for entity in e.paste_entities.drain(..){w.despawn(entity);}
+    e.clipboard_visuals.clear();
+    for h in e.clipboard_images.drain(..){w.resource_mut::<Assets<Image>>().remove(h.id());}
+    e.clipboard=None;e.paste_preview_cell=None;
+}
+fn copy_selection(w:&mut World,e:&mut Editor)->bool{
+    let result=(||->Result<_>{
+        let ids=if e.group.len()>1{e.group.clone()}else{e.selected.into_iter().collect::<Vec<_>>()};
+        let clip=e.edit.copy_selection(&ids,&e.selected_trees)?;
+        let scene=e.opened.as_ref().ok_or("Brak sceny")?;
+        let ids=ids.into_iter().collect::<std::collections::BTreeSet<_>>();
+        let trees=clip.trees.iter().map(|(c,_)|*c).collect::<std::collections::BTreeSet<_>>();
+        let mut found_ids=std::collections::BTreeSet::new();let mut found_trees=std::collections::BTreeSet::new();
+        let mut visuals=Vec::new();let mut images=std::collections::HashMap::new();
+        let origin=Vec3::new(clip.anchor[0]as f32*32.,-(clip.anchor[1]as f32)*32.,0.);
+        for (v,&entity) in scene.visuals.iter().zip(&scene.visual_entities){
+            if matches!(v.layer,world::Layer::Shadow){continue;}
+            if v.tree{
+                let cell=[(v.footprint[0]/32.) as u16,(-v.footprint[1]/32.-1.)as u16];
+                if !trees.contains(&cell){continue;}found_trees.insert(cell);
+            }else{
+                let Some(o)=scene.mission.objects.get(v.object)else{continue;};
+                if !ids.contains(&o.id){continue;}found_ids.insert(o.id);
+            }
+            let sprite=w.get::<Sprite>(entity).ok_or("Brak sprite'u zaznaczonego obiektu")?.clone();
+            let mut transform=w.get::<Transform>(entity).ok_or("Brak kotwicy sprite'u")?.clone();
+            transform.translation-=origin;transform.translation.z=500.+transform.translation.z*0.001;
+            let image_id=sprite.image.id();
+            if !images.contains_key(&image_id){
+                let image=w.resource::<Assets<Image>>().get(image_id).ok_or("Brak tekstury obiektu")?.clone();
+                images.insert(image_id,image);
+            }
+            visuals.push((sprite,transform));
+        }
+        if found_ids!=ids||found_trees!=trees{return Err("Nie wszystkie zaznaczone elementy mają podgląd graficzny".into());}
+        Ok((clip,visuals,images))
+    })();
+    match result{
+        Ok((clip,mut visuals,images))=>{
+            clear_clipboard(w,e);
+            let mut handles=std::collections::HashMap::new();
+            for (id,image) in images{
+                let h=w.resource_mut::<Assets<Image>>().add(image);e.clipboard_images.push(h.clone());handles.insert(id,h);
+            }
+            for (sprite,_) in &mut visuals{
+                sprite.image=handles[&sprite.image.id()].clone();sprite.color=Color::srgba(0.25,1.,0.35,0.65);
+            }
+            e.status=format!("Skopiowano {} elementów. Ctrl+V: wybierz miejsce.",clip.len());
+            e.clipboard=Some(clip);e.clipboard_visuals=visuals;e.brush=Brush::Select;e.ui_dirty=true;true
+        }
+        Err(err)=>{e.status=format!("Nie skopiowano: {err}");e.ui_dirty=true;false}
+    }
+}
+fn begin_paste(w:&mut World,e:&mut Editor){
+    if e.clipboard.is_none(){e.status="Schowek pusty. Zaznacz elementy i naciśnij Ctrl+C.".into();return;}
+    if let Err(err)=e.edit.clipboard_paste_allowed(){e.status=format!("Wklejanie niedostępne: {err}");return;}
+    if e.paste_entities.is_empty(){
+        for (sprite,transform) in &e.clipboard_visuals{
+            e.paste_entities.push(w.spawn((sprite.clone(),transform.clone(),Visibility::Hidden,RenderLayers::layer(1))).id());
+        }
+    }
+    e.brush=Brush::Paste;e.pan_mode=false;e.pan_drag=None;e.drag=None;e.marquee=None;e.last_paint=None;e.paste_preview_cell=None;
+    if matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.page=Page::Objects;}
+    e.status=if e.clipboard.as_ref().is_some_and(|c|c.len()>128){"LPM: wstaw grupę; duża grupa – dokładna kontrola po kliknięciu; Esc/PPM: anuluj".into()}else{"LPM: wstaw kopię; Esc/PPM: anuluj. Możesz wstawiać wielokrotnie.".into()};
+    e.ui_dirty=true;
+}
+fn update_paste_preview(w:&mut World,e:&mut Editor){
+    let cell=if e.brush==Brush::Paste&&!e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.hover_cell}else{None};
+    if cell.is_none(){if e.paste_preview_cell.is_some(){hide_paste_preview(w,e);}return;}
+    if cell==e.paste_preview_cell{return;}
+    let (Some(cell),Some(clip),Some(scene))=(cell,&e.clipboard,&e.opened)else{return;};
+    let valid=e.edit.clipboard_can_paste(clip,cell,&scene.library);
+    let offset=Vec3::new(cell[0]as f32*32.,-(cell[1]as f32)*32.,0.);
+    for ((_,base),&entity) in e.clipboard_visuals.iter().zip(&e.paste_entities){
+        if let Some(mut transform)=w.get_mut::<Transform>(entity){*transform=base.clone();transform.translation+=offset;}
+        if let Some(mut sprite)=w.get_mut::<Sprite>(entity){sprite.color=if valid{Color::srgba(0.25,1.,0.35,0.65)}else{Color::srgba(1.,0.18,0.18,0.65)};}
+        if let Some(mut v)=w.get_mut::<Visibility>(entity){*v=Visibility::Visible;}
+    }
+    e.paste_preview_cell=Some(cell);
+}
+fn apply_paste(w:&mut World,e:&mut Editor,cell:[u16;2]){
+    let result=(||->Result<_>{
+        let clip=e.clipboard.as_ref().ok_or("Schowek pusty")?;
+        let scene=e.opened.as_ref().ok_or("Brak sceny")?;
+        let (next,ids)=e.edit.propose_paste(clip,cell,&scene.library)?;
+        let rendered=prepare(&e.assets,&next,&e.stem)?;
+        Ok((next,ids,rendered))
+    })();
+    match result{
+        Ok((next,ids,rendered))=>{
+            let count=e.clipboard.as_ref().map_or(0,Clipboard::len);
+            e.edit.commit(next);swap_scene(w,e,rendered);
+            e.selected=ids.first().copied();e.group=ids;e.selected_trees.clear();
+            e.dirty=true;e.status=format!("Wstawiono {count} elementów. Ctrl+Z: cofnij całą kopię; LPM: kolejna.");
+        }
+        Err(err)=>e.status=format!("Wklejenie odrzucone: {err}"),
+    }
+    e.ui_dirty=true;e.paste_preview_cell=None;
 }
 fn apply_group(w:&mut World,e:&mut Editor,delta:Option<[i32;2]>){
     let result=(||->Result<_>{
@@ -759,17 +876,26 @@ fn finish_marquee(e:&mut Editor,a:Vec2,b:Vec2,size:Vec2){
     for o in &e.edit.state.mission.objects{*counts.entry(o.id).or_insert(0usize)+=1;}
     let mut ids=Vec::new();
     for o in &e.edit.state.mission.objects{
-        if o.id==0||!o.selectable()||counts.get(&o.id)!=Some(&1){continue;}
+        if !copy_selectable(o)||counts.get(&o.id)!=Some(&1){continue;}
         let world=Vec2::new(o.x as f32*32.+16.,-(o.y as f32*32.+16.));
         let p=Vec2::new(size.x/2.+(world.x-e.center.x)/e.scale,size.y/2.-(world.y-e.center.y)/e.scale);
         if e.layout().map_contains(p,size)&&inside_rect(p,a,b){ids.push(o.id);}
-        if ids.len()>512{
-            e.status="Zaznaczenie przekracza 512 obiektów; wybierz mniejszy obszar.".into();e.ui_dirty=true;return;
+        if ids.len()>MAX_CLIPBOARD_ITEMS{
+            e.status="Zaznaczenie przekracza 4096 elementów; wybierz mniejszy obszar.".into();e.ui_dirty=true;return;
         }
     }
-    e.group=if ids.len()>1{ids.clone()}else{vec![]};
+    let mut trees=Vec::new();let grid=&e.edit.state.grid;
+    for (i,&v) in grid.cells.iter().enumerate(){
+        if v>>11==0{continue;}
+        let cell=[(i%grid.side)as u16,(i/grid.side)as u16];
+        let world=Vec2::new(cell[0]as f32*32.+16.,-(cell[1]as f32*32.+16.));
+        let p=Vec2::new(size.x/2.+(world.x-e.center.x)/e.scale,size.y/2.-(world.y-e.center.y)/e.scale);
+        if e.layout().map_contains(p,size)&&inside_rect(p,a,b){trees.push(cell);}
+        if ids.len()+trees.len()>MAX_CLIPBOARD_ITEMS{e.status="Zaznaczenie przekracza 4096 elementów; wybierz mniejszy obszar.".into();e.ui_dirty=true;return;}
+    }
+    e.group=if ids.len()>1{ids.clone()}else{vec![]};e.selected_trees=trees;
     e.selected=ids.first().copied();
-    e.status=format!("Zaznaczono {} obiektów",ids.len());e.ui_dirty=true;
+    e.status=format!("Zaznaczono {} obiektów i {} drzew",ids.len(),e.selected_trees.len());e.ui_dirty=true;
 }
 fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
     let point=e.center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*e.scale;
@@ -777,17 +903,19 @@ fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
     let n=e.edit.state.grid.side as f32;
     if x<0.||y<0.||x>=n||y>=n{return;}
     let cell=[x as u16,y as u16];
-    if right&&e.brush!=Brush::Select{e.brush=Brush::Select;e.ui_dirty=true;return;}
+    if right&&e.brush!=Brush::Select{e.brush=Brush::Select;hide_paste_preview(w,e);e.ui_dirty=true;return;}
+    if left&&e.brush==Brush::Paste{apply_paste(w,e,cell);return;}
     if left&&e.brush==Brush::Select{
-        e.group.clear();
+        e.group.clear();e.selected_trees.clear();
         e.selected=e.opened.as_ref().and_then(|s|retzar::selection::pointed(&s.mission,&s.library,&s.visuals,
-            [point.x,point.y],|_,o|o.id!=0&&o.selectable()).and_then(|i|s.mission.objects.get(i).map(|o|o.id)));
+            [point.x,point.y],|_,o|copy_selectable(o)).and_then(|i|s.mission.objects.get(i).map(|o|o.id)));
         if let Some(id)=e.selected{
             if e.edit.state.mission.objects.iter().filter(|o|o.id==id).nth(1).is_some(){
                 e.status=format!("ID {id} należy do kilku obiektów tej mapy. Edycja po ID jest zablokowana.");
                 e.selected=None;
             }
         }
+        if e.selected.is_none()&&e.edit.state.grid.cells[cell[1]as usize*e.edit.state.grid.side+cell[0]as usize]>>11!=0{e.selected_trees.push(cell);e.status="Zaznaczono drzewo".into();}
         e.ui_dirty=true;return;
     }
     if right&&e.group.len()>1{
@@ -802,7 +930,7 @@ fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
             Brush::Select=>None,Brush::Place(nation,class_id)=>Some(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation}),
             Brush::Scenery(index)=>Some(Edit::Scenery{index,cell}),
             Brush::Neutral(class_id)=>Some(Edit::Neutral{class_id,cell,amount:e.amount}),
-            Brush::Duplicate(id)=>Some(Edit::Duplicate{id,cell}),
+            Brush::Duplicate(id)=>Some(Edit::Duplicate{id,cell}),Brush::Paste=>None,
             Brush::Surface(kind)=>Some(Edit::Paint{cell,kind,radius:e.radius}),
             Brush::Tree=>Some(Edit::Tree{cell,image:e.tree}),
             Brush::Cliff=>Some(Edit::Cliff{cell,frame:Some(e.cliff)}),
@@ -842,7 +970,9 @@ fn update(w:&mut World){
         if ctrl&&keys.just_pressed(KeyCode::KeyN){a.push(Action::New);}
         if ctrl&&keys.just_pressed(KeyCode::KeyZ){a.push(Action::Undo);}
         if ctrl&&keys.just_pressed(KeyCode::KeyY){a.push(Action::Redo);}
-        if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::Copy);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyC){a.push(Action::Copy);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyV){a.push(Action::Paste);}
+        if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::DuplicateSelection);}
         if keys.just_pressed(KeyCode::Delete){a.push(Action::Delete);}
         if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
         if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
@@ -909,6 +1039,7 @@ fn update(w:&mut World){
             if e.hover_cell!=cell{e.hover_cell=cell;e.ui_dirty=true;}
             let modal=matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator);
             let mini_chrome=e.show_minimap&&e.mini.w>0&&Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28}.contains(p);
+            if mini_chrome&&e.brush==Brush::Paste{e.hover_cell=None;}
             if e.picking_spawn_area{
                 // Store the anchor in map coordinates, never in screen pixels:
                 // window resize / DPI changes must not move the selected cell.
@@ -1015,7 +1146,7 @@ fn update(w:&mut World){
                     click_map(w,e,p,size,true,false);
                 }
             }
-        }else{if e.marquee.take().is_some(){e.ui_dirty=true;}if e.picking_spawn_area{e.hover_cell=None;if released||!held{e.spawn_area_start=None;e.status="Zakończ zaznaczenie na mapie. Spróbuj ponownie.".into();}e.ui_dirty=true;}if released{e.drag=None;e.resize_workspace=false;}if e.pan_drag.take().is_some(){e.ui_dirty=true;}}
+        }else{if e.brush==Brush::Paste{e.hover_cell=None;}if e.marquee.take().is_some(){e.ui_dirty=true;}if e.picking_spawn_area{e.hover_cell=None;if released||!held{e.spawn_area_start=None;e.status="Zakończ zaznaczenie na mapie. Spróbuj ponownie.".into();}e.ui_dirty=true;}if released{e.drag=None;e.resize_workspace=false;}if e.pan_drag.take().is_some(){e.ui_dirty=true;}}
         if pan!=Vec2::ZERO||scroll!=0.{e.ui_dirty=true;}
         if let Some(mut t)=w.get_mut::<Transform>(e.camera.unwrap()){t.translation.x=e.center.x;t.translation.y=e.center.y;}
         if let Some(mut p)=w.get_mut::<Projection>(e.camera.unwrap()){
@@ -1084,7 +1215,7 @@ fn label_brush(e:&Editor)->String{if e.pan_mode{return "Przesuwanie mapy".into()
     Brush::Place(n,c)=>e.palette.iter().find(|(nn,id,_)|*nn==n&&*id==c).map(|(_,_,s)|format!("{}: {s}",race(n))).unwrap_or("Wstaw obiekt".into()),
     Brush::Scenery(index)=>world::mod_objects::active().objects[index].label.clone(),
     Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
-    Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Surface(k)=>format!("Teren {k}, pędzel {}",e.radius),
+    Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Paste=>format!("Schowek: {} elementów",e.clipboard.as_ref().map_or(0,Clipboard::len)),Brush::Surface(k)=>format!("Teren {k}, pędzel {}",e.radius),
     Brush::Tree=>format!("Drzewo {}",e.tree),Brush::Cliff=>format!("Klif {}",e.cliff),
     Brush::EraseCliff=>"Usuń klif".into(),Brush::Start=>"Ustaw start gracza".into(),
 }}
@@ -1166,6 +1297,7 @@ fn toolbar_icon(c:&mut Canvas,r:Rect,id:u8,a:Action,active:bool,art:&original_ar
     }
 }
 fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+    update_paste_preview(w,e);
     let dims=[size.x.round()as i32,size.y.round()as i32];
     if !e.ui_dirty&&e.last_size==dims&&e.last_pixels==pixels{return;}
     let selected=e.opened.as_ref().and_then(|s|s.mission.objects.iter().find(|o|Some(o.id)==e.selected).map(|o|(o,s)));
@@ -1242,6 +1374,10 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
                     if let Some(r)=clip(a,b){outline(r,[80,255,80,255]);}
                 }
             }
+        }
+        for &[x,y] in &e.selected_trees{
+            let a=Vec2::new(size.x/2.+(x as f32*32.-e.center.x)/e.scale,size.y/2.+(y as f32*32.+e.center.y)/e.scale);
+            if let Some(r)=clip(a,a+Vec2::splat(32.)/e.scale){outline(r,[80,255,80,255]);}
         }
         let live_area=if e.picking_spawn_area{e.spawn_area_start.zip(e.hover_cell).map(|(a,b)|spawn_area_rect(a,b))}else{None};
         if let Some([x1,y1,x2,y2])=live_area.or(e.picked_spawn_area){
