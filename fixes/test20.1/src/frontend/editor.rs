@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,AppendTriggerAction,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,KingdomTechnology,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,AppendTriggerAction,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -325,9 +325,46 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
+}
+fn technology_catalogue(e:&Editor)->Result<[Vec<(String,String)>;5]>{
+    use world::editor_catalog::technology::valid_name;
+    let catalog=retzar::gameplay::Catalog::load(&e.assets)?;
+    let mut names:[std::collections::BTreeMap<String,String>;5]=std::array::from_fn(|_|std::collections::BTreeMap::new());
+    // The palette is already populated from the active game registry and
+    // resources, including installed mod classes. Save native names only.
+    for (_,class,label) in &e.palette{
+        let Some(&key)=world::CLASSES.get(*class)else{continue;};
+        let key=key.trim().to_ascii_lowercase();
+        if valid_name(&key){
+            let category=usize::from(world::class::is_unit(*class));
+            names[category].entry(key.clone()).or_insert_with(||format!("{label} [{key}]"));
+        }
+    }
+    for key in catalog.technologies.section_names().filter(|n|valid_name(n)){
+        names[2].entry(key.to_owned()).or_insert_with(||key.to_owned());
+        names[4].entry(key.to_owned()).or_insert_with(||key.to_owned());
+    }
+    let upgrades=retzar::assets::Ini::parse(&e.assets.get("DATA/UPGRADES.INI")?);
+    for key in upgrades.section_names().filter(|n|valid_name(n)){
+        names[3].entry(key.to_owned()).or_insert_with(||key.to_owned());
+    }
+    // Include actual native order targets, not guessed translated names.
+    for order in catalog.orders.section_names(){
+        let action=catalog.action(order);
+        let kind=action.split_whitespace().next().unwrap_or("");
+        let key=catalog.class_name(order);
+        if !valid_name(&key){continue;}
+        if kind=="technology"{
+            names[2].entry(key.clone()).or_insert_with(||key.clone());
+            names[4].entry(key.clone()).or_insert_with(||key.clone());
+        }else if kind=="upgrade"{
+            names[3].entry(key.clone()).or_insert(key);
+        }
+    }
+    Ok(names.map(|m|m.into_iter().collect()))
 }
 fn checked(e:&Editor,a:Action)->bool{match a{
     Action::ToggleToolbar=>e.show_toolbar,Action::TogglePlayers=>e.show_players,Action::ToggleBrushes=>e.show_brushes,
@@ -378,6 +415,29 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 }
                 native_dialog::Dialog::Unavailable=>{e.page=Page::New;e.brush=Brush::Select;}
                 native_dialog::Dialog::Cancelled=>{}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
+        Action::KingdomTechnology=>{
+            let owner=file_dialog::owner(w);
+            let result=(||->Result<_>{
+                let lists=e.edit.technology_lists()?;
+                let catalogue=technology_catalogue(e)?;
+                let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8).filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
+                match native_dialog::technology_dialog(owner,&players,&catalogue,&lists){
+                    native_dialog::Dialog::Accepted((player,next_lists)) if next_lists!=lists=>{
+                        let next=e.edit.propose_technology(player,&next_lists)?;
+                        let rendered=prepare(&e.assets,&next,&e.stem)?;
+                        Ok(Some((next,rendered)))
+                    }
+                    native_dialog::Dialog::Unavailable=>Err("Brak dostępnych technologii lub natywnego okna".into()),
+                    _=>Ok(None),
+                }
+            })();
+            match result{
+                Ok(Some((next,rendered)))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono listy technologii królestwa.".into();}
+                Ok(None)=>{},
+                Err(err)=>{e.status=format!("Odrzucono zmiany technologii: {err}");file_dialog::error(owner,&e.status);}
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
