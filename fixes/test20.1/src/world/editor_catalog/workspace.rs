@@ -35,10 +35,27 @@ fn key(grid:&MapGrid,suffix:&str)->Vec<u8>{
 fn data<'a>(a:&'a hpfs::Archive,k:&[u8])->EditResult<&'a [u8]>{
     a.files.get(k).map(|m|m.data.as_slice()).ok_or("Brak wymaganego elementu WMP")
 }
+/// Only known, unique live object-description records with a zero unknown
+/// tail are accepted by general object tools. Existing opaque data remains
+/// readable, but does not permit deletion or copying.
+fn known_identity_ids(s:&State,a:&hpfs::Archive)->EditResult<std::collections::BTreeSet<u16>>{
+    let mut ids=std::collections::BTreeSet::new();
+    if let Some(ext)=a.files.get(&key(&s.grid,"objext")){
+        if ext.data.len()%258!=0{return Err("Nieprawidłowe rozszerzenia obiektów");}
+        for p in ext.data.chunks_exact(258){
+            let id=u16::from_le_bytes([p[0],p[1]]);
+            if !ids.insert(id)||object_pos(s,id).is_err()||p[194..].iter().any(|&v|v!=0){
+                return Err("Nieznane lub niejednoznaczne rozszerzenie obiektu");
+            }
+        }
+    }
+    Ok(ids)
+}
 fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
+    known_identity_ids(s,a)?;
     let h=data(a,&key(&s.grid,"header"))?;
     if crate::script::counts(h)[..3].iter().any(|&v|v!=0) ||
-        ["events","actions","rules","objext","sounds"].iter().any(|suffix|
+        ["events","actions","rules","sounds"].iter().any(|suffix|
             a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty())) ||
         s.mission.campaign || s.mission.conversation_error.is_some() ||
         !s.mission.conversations.is_empty() || !s.mission.sounds.is_empty(){
@@ -49,13 +66,15 @@ fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
 /// Clipboard insertion does not delete or renumber existing records. Only
 /// independently verified editor-owned rules may coexist with this operation.
 fn clipboard_script_ids(s:&State,a:&hpfs::Archive)->crate::Result<std::collections::BTreeSet<u16>>{
-    if ["objext","sounds"].iter().any(|suffix|a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty()))||
+    let identities=known_identity_ids(s,a)?;
+    if ["sounds"].iter().any(|suffix|a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty()))||
         s.mission.conversation_error.is_some()||!s.mission.conversations.is_empty()||!s.mission.sounds.is_empty(){
         return Err("Wklejanie z nieznanymi odwołaniami obiektów, dialogami lub dźwiękami jest zablokowane".into());
     }
     let h=data(a,&key(&s.grid,"header"))?;
     let member=|suffix:&str|a.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
-    let ids=super::triggers::clipboard_reserved_ids(h,member("events"),member("actions"),member("rules"))?;
+    let mut ids=super::triggers::clipboard_reserved_ids(h,member("events"),member("actions"),member("rules"))?;
+    ids.extend(identities);
     let parsed=crate::script::Script::parse(crate::script::counts(h),member("events"),member("actions"),member("rules"))?;
     if parsed!=s.mission.script{return Err("Skrypt różni się od odczytu silnika".into());}
     Ok(ids)
@@ -92,7 +111,6 @@ impl Clipboard{
 /// documented stat fields, including explicitly configured mana, verbatim.
 fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
     if r.validate().is_err()||r.id().ok()!=Some(o.id)||r.class().ok()!=Some(o.class)||
-        !o.name.is_empty()||!o.subtitle.is_empty()||!o.portrait.is_empty()||!o.portrait_large.is_empty()||
         o.mole!=0||o.control!=[0;8]||o.sight!=[0;8]{return false;}
     let p=&r.payload;
     // The WMP reader adds runtime-only automatic gate bytes. Do not copy
@@ -319,6 +337,11 @@ impl Workspace{
         let s=&self.state;
         let a=hpfs::read(&s.bytes)?;
         no_scripts(s,&a)?;
+        let identity_ids=known_identity_ids(s,&a)?;
+        if matches!(op,Edit::Blank)&&!identity_ids.is_empty(){return Err("Najpierw usuń opisy obiektów".into());}
+        if let Edit::Delete{id}|Edit::Duplicate{id,..}=op{
+            if identity_ids.contains(&id){return Err("Użyj schowka dla nazwanego obiektu; usuwanie rozszerzeń wymaga osobnej operacji".into());}
+        }
         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
         let kn=key(&s.grid,"kingdominfo");let tn=key(&s.grid,"tiles");
         let header=data(&a,&hn)?;
@@ -333,7 +356,7 @@ impl Workspace{
             Edit::Move{id,cell}=>{
                 let i=object_pos(s,id)?;
                 let o=&s.mission.objects[i];
-                if !o.selectable() || !o.name.is_empty() || o.flags & !world::wmp_compat::DEFAULT_STATS != 0 ||
+                if !o.selectable() || o.flags & !world::wmp_compat::DEFAULT_STATS != 0 ||
                     !crate::gameplay::editor_can_move(&s.grid,&s.mission,lib,i,cell){
                     return Err("Nieprawidlowe miejsce lub obiekt".into());
                 }
@@ -826,6 +849,7 @@ impl Workspace{
             return Err("Zaznacz 1–4096 elementów".into());
         }
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        known_identity_ids(s,&archive)?;
         let recs=records::decode(data(&archive,&key(&s.grid,"objects"))?,data(&archive,&key(&s.grid,"header"))?)?;
         let mut objects=Vec::new();let mut records=Vec::new();let mut trees=Vec::new();
         let mut seen=std::collections::BTreeSet::new();
@@ -944,6 +968,20 @@ impl Workspace{
         let (objects,h)=records::encode(&recs,header)?;
         let mut changes=BTreeMap::new();
         if !ids.is_empty(){changes.insert(on,objects);changes.insert(hn,h);}
+        let ek=key(&s.grid,"objext");
+        let mut ext=a.files.get(&ek).map(|m|m.data.clone()).unwrap_or_default();
+        let original_ext=ext.clone();
+        for (o,&id) in clip.objects.iter().zip(&ids){
+            let identity=super::hero::Identity::from_object(o);
+            if identity==Default::default(){continue;}
+            for path in [&identity.portrait,&identity.portrait_large]{
+                if !path.is_empty()&&!a.files.contains_key(path.replace('\\',"/").to_ascii_lowercase().as_bytes()){
+                    return Err("Portret kopii nie istnieje w mapie; odtwórz zasób lub skopiuj ponownie".into());
+                }
+            }
+            ext=super::hero::patch(&ext,id,&identity)?;
+        }
+        if ext!=original_ext{changes.insert(ek,ext);}
         if grid.cells!=s.grid.cells{changes.insert(tn,grid.cells.iter().flat_map(|v|v.to_le_bytes()).collect());}
         let next=self.rewrite(&a,changes.clone())?;
         let check=hpfs::read(&next.bytes)?;
@@ -964,6 +1002,9 @@ impl Workspace{
     fn propose_group_checked(&self,ids:&[u16],delta:Option<[i32;2]>,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<State>{
         if ids.is_empty()||ids.len()>512{return Err("Wybierz od 1 do 512 obiektów".into());}
         let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
+        if delta.is_none()&&ids.iter().any(|id|known_identity_ids(s,&a).is_ok_and(|set|set.contains(id))){
+            return Err("Grupa zawiera opisane obiekty; usuwanie chronione".into());
+        }
         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
         let header=data(&a,&hn)?;
         let mut recs=records::decode(data(&a,&on)?,header)?;
@@ -972,7 +1013,7 @@ impl Workspace{
             let i=object_pos(s,id)?;
             if !indices.insert(i){return Err("Powtórzony obiekt w grupie".into());}
             let o=&s.mission.objects[i];let r=recs.get(i).ok_or("Brak rekordu")?;
-            if !o.selectable()||!o.name.is_empty()||!o.subtitle.is_empty()||
+            if !o.selectable()||
                 r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||
                 r.payload.len()!=56||!templates::supported_layout(o.class)||
                 !safe_remove(r){
@@ -1160,7 +1201,7 @@ impl Workspace{
         let o=&s.mission.objects[i];
         let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
         let r=recs.get(i).ok_or("Brak rekordu")?;
-        if !o.selectable()||!o.name.is_empty()||!o.subtitle.is_empty()||
+        if !o.selectable()||
             !templates::supported_layout(o.class)||r.class()?!=o.class||r.id()?!=id||
             r.payload.len()!=56||r.payload!=o.data||
             r.payload[0..2]!=56u16.to_le_bytes()||
@@ -1190,7 +1231,7 @@ impl Workspace{
                 if !same_object(before,after){return Err("Zmieniono inny obiekt".into());}
             }else if (before.id,before.class,before.owner,before.civilization,before.x,before.y,before.variant)
                 !=(after.id,after.class,after.owner,after.civilization,after.x,after.y,after.variant)||
-                after.data!=recs[i].payload||ObjectStats::read(&after.data)!=stats{
+                after.data!=recs[i].payload||!super::hero::same_identity(before,after)||ObjectStats::read(&after.data)!=stats{
                 return Err("Silnik nie potwierdził właściwości".into());
             }
         }
