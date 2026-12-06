@@ -470,6 +470,10 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
 pub fn clipboard_reserved_ids(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<BTreeSet<u16>>{
     canonical_removals(header,events,actions,rules)?;
     let parsed=parsed_members(header,events,actions,rules)?;
+    Ok(clipboard_ids_from_script(&parsed))
+}
+/// Used for the hover preview after the native records have been validated.
+pub(super) fn clipboard_ids_from_script(parsed:&Script)->BTreeSet<u16>{
     let mut ids=BTreeSet::new();
     for ev in &parsed.events{
         match &ev.value{
@@ -484,7 +488,7 @@ pub fn clipboard_reserved_ids(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8
             _=>{}
         }
     }
-    Ok(ids)
+    ids
 }
 /// Edit only timers from completely canonical scripts; no foreign action references.
 pub fn editable_timers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,u32)>>{
