@@ -77,10 +77,17 @@ impl Clipboard{
 /// A plain native record has no cross-object reference fields. Preserve all
 /// documented stat fields, including explicitly configured mana, verbatim.
 fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
-    if r.validate().is_err()||r.id().ok()!=Some(o.id)||r.class().ok()!=Some(o.class)||r.payload!=o.data||
+    if r.validate().is_err()||r.id().ok()!=Some(o.id)||r.class().ok()!=Some(o.class)||
         !o.name.is_empty()||!o.subtitle.is_empty()||!o.portrait.is_empty()||!o.portrait_large.is_empty()||
         o.mole!=0||o.control!=[0;8]||o.sight!=[0;8]{return false;}
     let p=&r.payload;
+    // The WMP reader adds runtime-only automatic gate bytes. Do not copy
+    // them into the native record, but verify that the reader transformation
+    // is exactly the one expected before allowing the original 64-byte gate.
+    if matches!(o.class,class::GATE_STONE|class::GATE_WOOD){
+        let mut decoded=o.clone();decoded.data=p.clone();world::automatic_gate(&mut decoded);
+        if decoded.data!=o.data{return false;}
+    }else if p!=&o.data{return false;}
     // Ground items produced by the native item constructor: independent
     // image, modifiers, spell and charges. Scrolls/soul gems with external
     // references are not accepted as ordinary portable items.
@@ -778,6 +785,15 @@ impl Workspace{
                 else if o.class==class::FISHPATCH{[2,2]}else if class::is_unit(o.class){world::unit_cells(o.class)}else{[1,1]};
             if tree_indices.iter().any(|&i|{let (x,y)=(i%grid.side,i/grid.side);x>=o.x as usize&&y>=o.y as usize&&x<(o.x as usize).saturating_add(w)&&y<(o.y as usize).saturating_add(h)}){
                 return Err("Kopiowane drzewo koliduje z obiektem".into());
+            }
+        }
+            // The general standing-object occupancy intentionally excludes
+        // carried items. A pasted ground item still needs its own free cell.
+        let mut item_cells=std::collections::BTreeMap::new();
+        for (i,o) in mission.objects.iter().enumerate(){
+            if (o.item()||o.class==class::RESITEM)&&o.selectable(){
+                let count=item_cells.entry([o.x,o.y]).or_insert(0usize);*count+=1;
+                if i>=start&&*count>1{return Err("Na docelowym polu leży już przedmiot".into());}
             }
         }
         for i in start..mission.objects.len(){let o=&mission.objects[i];if !can_move(&grid,&mission,i,[o.x,o.y]){return Err("Grupa koliduje z obiektami lub nie mieści się na terenie".into());}}
