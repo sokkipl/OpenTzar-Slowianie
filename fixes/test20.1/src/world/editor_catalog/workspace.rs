@@ -102,6 +102,7 @@ pub struct Clipboard{
     pub objects:Vec<MapObject>,
     records:Vec<records::Record>,
     pub trees:Vec<([u16;2],u8)>,
+    inventory:Vec<[u16;2]>,
 }
 impl Clipboard{
     pub fn len(&self)->usize{self.objects.len()+self.trees.len()}
@@ -283,8 +284,8 @@ impl Workspace{
         let original=hpfs::read(&self.original)?;
         let mut replacements=BTreeMap::new();
         let hn=key(&self.state.grid,"header");
-        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
-        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
+        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::editor_asset_member(k))||
             changes.keys().any(|k|!allowed.contains(k)){
@@ -339,6 +340,10 @@ impl Workspace{
         let a=hpfs::read(&s.bytes)?;
         no_scripts(s,&a)?;
         let identity_ids=known_identity_ids(s,&a)?;
+        if matches!(op,Edit::Blank)&&!s.mission.initial_inventory.is_empty(){return Err("Najpierw usuń przypisania wyposażenia".into());}
+        if let Edit::Delete{id}|Edit::Duplicate{id,..}=op{
+            if s.mission.initial_inventory.iter().any(|pair|pair.contains(&id)){return Err("Najpierw usuń przypisanie wyposażenia lub użyj schowka".into());}
+        }
         if matches!(op,Edit::Blank)&&!identity_ids.is_empty(){return Err("Najpierw usuń opisy obiektów".into());}
         if let Edit::Delete{id}|Edit::Duplicate{id,..}=op{
             if identity_ids.contains(&id){return Err("Użyj schowka dla nazwanego obiektu; usuwanie rozszerzeń wymaga osobnej operacji".into());}
@@ -940,6 +945,17 @@ impl Workspace{
         }
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         known_identity_ids(s,&archive)?;
+        let mut expanded=ids.to_vec();
+        let initial=ids.iter().copied().collect::<std::collections::BTreeSet<_>>();
+        let mut inventory=Vec::new();
+        for &[h,j] in &s.mission.initial_inventory{
+            if initial.contains(&h){
+                if !expanded.contains(&j){expanded.push(j);}
+                inventory.push([h,j]);
+            }else if initial.contains(&j){return Err("Skopiuj także jednostkę, do której przypisano przedmiot".into());}
+        }
+        if expanded.len().saturating_add(tree_cells.len())>MAX_CLIPBOARD_ITEMS{return Err("Za dużo obiektów razem z wyposażeniem".into());}
+        let ids=expanded.as_slice();
         let recs=records::decode(data(&archive,&key(&s.grid,"objects"))?,data(&archive,&key(&s.grid,"header"))?)?;
         let mut objects=Vec::new();let mut records=Vec::new();let mut trees=Vec::new();
         let mut seen=std::collections::BTreeSet::new();
@@ -960,7 +976,7 @@ impl Workspace{
             trees.push((cell,value));
         }
         let anchor=objects.iter().map(|o|[o.x,o.y]).chain(trees.iter().map(|(c,_)|*c)).fold([u16::MAX;2],|a,b|[a[0].min(b[0]),a[1].min(b[1])]);
-        Ok(Clipboard{anchor,objects,records,trees})
+        Ok(Clipboard{anchor,objects,records,trees,inventory})
     }
     /// Same in-memory placement validator for preview and committed paste.
     /// No WMP serialization or GPU assets are created while moving the cursor.
@@ -1072,11 +1088,19 @@ impl Workspace{
             ext=super::hero::patch(&ext,id,&identity)?;
         }
         if ext!=original_ext{changes.insert(ek,ext);}
+        if !clip.inventory.is_empty(){
+            let remap=clip.objects.iter().zip(&ids).map(|(o,id)|(o.id,*id)).collect::<BTreeMap<_,_>>();
+            for [h,j] in &clip.inventory{
+                expected.initial_inventory.push([*remap.get(h).ok_or("Brak jednostki kopii")?,*remap.get(j).ok_or("Brak przedmiotu kopii")?]);
+            }
+            super::inventory::resolve(&expected,&expected.initial_inventory)?;
+            changes.insert(key(&s.grid,"otinventory"),super::inventory::encode(&expected.initial_inventory)?);
+        }
         if grid.cells!=s.grid.cells{changes.insert(tn,grid.cells.iter().flat_map(|v|v.to_le_bytes()).collect());}
         let next=self.rewrite(&a,changes.clone())?;
         let check=hpfs::read(&next.bytes)?;
         if next.grid.cells!=grid.cells||next.grid.side!=grid.side||next.biome!=s.biome||
-            next.mission.script!=s.mission.script||next.mission.campaign!=s.mission.campaign||
+            next.mission.script!=s.mission.script||next.mission.campaign!=s.mission.campaign||next.mission.initial_inventory!=expected.initial_inventory||
             next.mission.objects.len()!=expected.objects.len()||next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b))||
             a.files.iter().any(|(k,m)|!changes.contains_key(k)&&check.files.get(k).map(|v|&v.data)!=Some(&m.data))||
             changes.iter().any(|(k,v)|check.files.get(k).map(|m|&m.data)!=Some(v)){
@@ -1092,6 +1116,9 @@ impl Workspace{
     fn propose_group_checked(&self,ids:&[u16],delta:Option<[i32;2]>,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<State>{
         if ids.is_empty()||ids.len()>512{return Err("Wybierz od 1 do 512 obiektów".into());}
         let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
+        if delta.is_none()&&s.mission.initial_inventory.iter().any(|pair|pair.iter().any(|id|ids.contains(id))){
+            return Err("Najpierw usuń przypisania wyposażenia zaznaczonych obiektów".into());
+        }
         if delta.is_none()&&ids.iter().any(|id|known_identity_ids(s,&a).is_ok_and(|set|set.contains(id))){
             return Err("Grupa zawiera opisane obiekty; usuwanie chronione".into());
         }
@@ -1220,6 +1247,22 @@ impl Workspace{
             let mut expected=before.clone();
             if i==j{expected.name=value.name.clone();expected.subtitle=value.subtitle.clone();expected.portrait=value.portrait.clone();expected.portrait_large=value.portrait_large.clone();}
             if !same_object(&expected,after){return Err("Silnik nie potwierdził opisu obiektu".into());}
+        }
+        Ok(next)
+    }
+    pub fn propose_initial_inventory(&self,pairs:&[[u16;2]],lib:&ObjectLibrary,catalog:&crate::gameplay::Catalog)->crate::Result<State>{
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+        crate::gameplay::validate_initial_inventory(&s.mission,lib,catalog,pairs)?;
+        let k=key(&s.grid,"otinventory");
+        let bytes=super::inventory::encode(pairs)?;
+        let next=self.rewrite(&a,BTreeMap::from([(k.clone(),bytes.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&k)?!=bytes.as_slice()||next.mission.initial_inventory!=pairs||
+            next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+            a.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Silnik nie potwierdził wyposażenia startowego".into());
         }
         Ok(next)
     }
@@ -1401,6 +1444,7 @@ impl Workspace{
                 checked.mission.script!=expected.mission.script ||
                 !super::technology::same_rules(&checked.mission,&expected.mission) ||
                 !super::ai_settings::same_ai(&checked.mission,&expected.mission) ||
+                checked.mission.initial_inventory!=expected.mission.initial_inventory ||
                 checked.mission.objects.len()!=expected.mission.objects.len() ||
                 checked.mission.objects.iter().zip(&expected.mission.objects).any(|(a,b)|!same_object(a,b)){
                 return Err(io::Error::new(io::ErrorKind::InvalidData,"Kontrola zapisu nieudana"));
