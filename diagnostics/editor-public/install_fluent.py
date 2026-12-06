@@ -173,7 +173,8 @@ s=once(s,'let face="Segoe UI\\0".encode_utf16().collect::<Vec<_>>();','''// Proc
         let handle=unsafe{AddFontMemResourceEx(bytes.as_ptr().cast(),bytes.len() as u32,null_mut(),&mut count)};
         !handle.is_null()&&count>0
     });
-    let face=if registered{"Inter\\0"}else{"Segoe UI\\0"}.encode_utf16().collect::<Vec<_>>();''')
+    if !registered{return None;}
+    let face="Inter\\0".encode_utf16().collect::<Vec<_>>();''')
 s=once(s,'if old_font.is_null()||old_font as isize == -1{return None;}','''if old_font.is_null()||old_font as isize == -1{return None;}
             if registered{
                 let mut actual=[0u16;64];
