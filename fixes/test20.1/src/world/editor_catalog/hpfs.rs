@@ -203,11 +203,21 @@ pub fn rewrite(raw: &[u8], replacements: &BTreeMap<Vec<u8>, Vec<u8>>) -> EditRes
 }
 /// Append one root directory entry, preserving the original directory bytes
 /// (including order and case) and every existing member's inode and payload.
+/// Only editor-owned, flat portrait member names are allowed in addition
+/// to the preexisting compatibility manifest. No arbitrary path writes.
+pub(super) fn portrait_member(name:&[u8])->bool{
+    name.len()<=63&&name.starts_with(b"userotportrait_")&&name.ends_with(b".bmp")&&
+        name[15..name.len()-4].iter().all(|b|b.is_ascii_digit()||*b==b'_')&&name.len()>19
+}
 pub fn set_root_member(raw: &[u8], name: &str, bytes: Vec<u8>) -> EditResult<Vec<u8>> {
     let old = read(raw)?;
     let key = name.as_bytes().to_vec();
-    if name != super::super::wmp_compat::MEMBER { return Err("invalid extension name"); }
-    if old.files.contains_key(&key) {
+    if name != super::super::wmp_compat::MEMBER && !portrait_member(&key) { return Err("invalid extension name"); }
+    if let Some(old)=old.files.get(&key) {
+        if portrait_member(&key){
+            if old.data==bytes{return Ok(raw.to_vec());}
+            return Err("portrait member must not overwrite existing image");
+        }
         return rewrite(raw, &BTreeMap::from([(key, bytes)]));
     }
     if old.names.contains(&key) { return Err("extension name conflicts with directory"); }
