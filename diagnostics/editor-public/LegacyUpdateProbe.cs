@@ -8,6 +8,13 @@ class LegacyUpdateProbe {
   try {
    System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
    Application.EnableVisualStyles();
+   if(args.Length==3&&args[0]=="--assert-version"){
+    var binary=Assembly.LoadFrom(Path.GetFullPath(args[1])).GetType("StoneLauncher",true);
+    var actual=(string)binary.GetField("LauncherVersion",BindingFlags.Static|BindingFlags.NonPublic).GetRawConstantValue();
+    if(actual!=args[2])throw new IOException("Wrong executable version: "+actual+" != "+args[2]);
+    Console.WriteLine("Verified embedded launcher version: "+actual);
+    return 0;
+   }
    var source=Path.GetFullPath(args[0]); var root=Path.GetFullPath(args[1]);
    var flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
    var type=Assembly.LoadFrom(source).GetType("StoneLauncher",true);
