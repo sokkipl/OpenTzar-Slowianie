@@ -4,7 +4,7 @@ use crate::script::{self,Action,Event,Named,Rule,Script,Selector,Area};
 use std::collections::BTreeSet;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerWhen{Start,Destroyed(u16),After(u32),Every(u32),KingdomOutcome{player:u8,won:bool},Exists(u16),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
+pub enum TriggerWhen{Start,Destroyed(u16),GroupDestroyed{ids:Vec<u16>,all:bool},After(u32),Every(u32),KingdomOutcome{player:u8,won:bool},Exists(u16),InArea{id:u16,rect:[u16;4]},GroupInArea{ids:Vec<u16>,all:bool,rect:[u16;4]}}
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -175,6 +175,12 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
             largest=largest.max(body.len());result.events.extend(record(&en,1000,&body)?);
             (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value:Event::Exists(selector)}))
         }
+        TriggerWhen::GroupDestroyed{ref ids,all}=>{
+            if ids.len()<2{return Err("Wymagane co najmniej dwa obiekty".into());}
+            let (body,selector)=explicit_selector(ids,all)?;
+            largest=largest.max(body.len());result.events.extend(record(&en,1001,&body)?);
+            (en.clone(),ne.checked_add(1).ok_or("Za dużo zdarzeń")?,Some(Named{name:en,value:Event::Destroyed(selector)}))
+        }
         TriggerWhen::Destroyed(id)=>{
             if id==0{return Err("Nie wybrano obiektu".into());}
             // Selector: explicit id list, all=true, one id, count string unused.
@@ -318,7 +324,7 @@ pub fn editable_messages(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->R
         }
     }
     if let Ok(choices)=canonical_removals(header,events,actions,rules){
-        for choice in choices.iter().filter(|r|!r.extras.is_empty()){
+        for choice in &choices{
             for name in std::iter::once(&choice.action).chain(&choice.extras){
                 if let Some(a)=parsed.actions.iter().find(|a|&a.name==name){
                     if let Action::Message{text:message,..}=&a.value{
@@ -364,9 +370,16 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         let repeat=r.condition=="1"&&r.actions.as_slice()==[dn.clone(),an.clone(),kn.clone()];
         let delayed=r.condition=="1"&&r.actions.first()==Some(&dn);
         let main=if repeat{&r.actions[1..2]}else if delayed{&r.actions[1..]}else{&r.actions[..]};
-        if main.is_empty()||main.len()>MAX_CHAIN_ACTIONS||main[0]!=an{return Err(reject().into());}
+        if main.is_empty()||main.len()>MAX_CHAIN_ACTIONS{return Err(reject().into());}
+        // Stable action names survive reordering and removal. Accept only
+        // canonical base names and numeric suffixes owned by this rule.
+        for name in main{
+            if name==&an{continue;}
+            let n=name.strip_prefix(&format!("{an}_")).and_then(|n|n.parse::<u16>().ok()).filter(|n|*n>=2).ok_or_else(reject)?;
+            if name!=&format!("{an}_{n}"){return Err(reject().into());}
+        }
+        let an=main[0].clone();
         let extras=main[1..].to_vec();
-        for (i,name) in extras.iter().enumerate(){if name!=&format!("ot_action_{serial}_{}",i+2){return Err(reject().into());}}
         let keep=if repeat{
             let a=parsed.actions.iter().find(|x|x.name==kn).ok_or_else(reject)?;
             if a.value!=Action::KeepRule||!used_actions.insert(kn.clone())||record(&kn,10,&[])?.as_slice()!=&actions[raw_range(actions,&kn).ok_or_else(reject)?]{return Err(reject().into());}
@@ -385,8 +398,8 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             if r.condition!=en||!used_events.insert(en.clone()){return Err(reject().into());}
             let ev=parsed.events.iter().find(|x|x.name==en).ok_or_else(reject)?;
             let (kind,body,expected)=match &ev.value{
-                Event::Destroyed(selector) if selector.ids.len()==1&&selector.ids[0]!=0=>{
-                    let (body,selector)=explicit_selector(&selector.ids,true)?;
+                Event::Destroyed(selector) if !selector.ids.is_empty()&&(selector.ids.len()>1||selector.all)=>{
+                    let (body,selector)=explicit_selector(&selector.ids,selector.all)?;
                     (1001,body,Event::Destroyed(selector))
                 }
                 Event::Exists(selector) if selector.ids.len()==1&&selector.ids[0]!=0=>{
@@ -510,8 +523,9 @@ pub fn append_to_rule(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&
         if r.actions.iter().any(|name|name==target){return Err("Zakończenie celu musi należeć do innego wyzwalacza".into());}
     }
     let serial=rule.strip_prefix("ot_rule_").ok_or("Nieobsługiwana reguła")?;
-    let offset=usize::from(r.actions.first().is_some_and(|n|n==&format!("ot_delay_{serial}")));
-    let name=format!("ot_action_{serial}_{}",r.actions.len()-offset+1);
+    let base=format!("ot_action_{serial}_");
+    let last=expected.actions.iter().filter_map(|a|a.name.strip_prefix(&base).and_then(|n|n.parse::<u16>().ok())).max().unwrap_or(1);
+    let name=format!("{base}{}",last.checked_add(1).ok_or("Brak wolnych nazw akcji")?);
     if expected.actions.iter().any(|a|a.name.eq_ignore_ascii_case(&name)){return Err("Konflikt nazwy akcji".into());}
     if matches!(&a.value,Action::AddQuest{..})&&expected.actions.iter().any(|a|matches!(&a.value,Action::AddQuest{..})&&script::quest_id(&a.name)==script::quest_id(&name)){return Err("Konflikt identyfikatora celu".into());}
     let raw=&temp.actions[raw_range(&temp.actions,&a.name).ok_or("Brak rekordu")?];
@@ -527,6 +541,67 @@ pub fn append_to_rule(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&
     counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16).max(strict_lengths(&result.rules,counts[0])? as u16);
     for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Interpreter nie potwierdził sekwencji".into());}
+    canonical_removals(&result.header,&result.events,&result.actions,&result.rules)?;
+    Ok(result)
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum StepEdit{Up,Down,Remove}
+/// Native action names are stable; only their order in the rule changes.
+pub fn editable_steps(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,Vec<(String,String)>)>>{
+    let parsed=parsed_members(header,events,actions,rules)?;
+    let choices=canonical_removals(header,events,actions,rules)?;
+    let mut out=Vec::new();
+    for r in choices.into_iter().filter(|r|r.keep.is_none()&&!r.extras.is_empty()){
+        let mut steps=Vec::new();
+        for name in std::iter::once(&r.action).chain(&r.extras){
+            let a=parsed.actions.iter().find(|a|&a.name==name).ok_or("Brak akcji")?;
+            let label=match &a.value{
+                Action::Message{text,..}=>format!("Komunikat: {text}"),
+                Action::AddQuest{text,..}=>format!("Cel: {text}"),
+                Action::RemoveQuest(n)=>format!("Zakończ cel {n}"),
+                Action::Win(..)=>"Zwycięstwo".into(),
+                Action::Lose(..)=>"Porażka".into(),
+                Action::LoadMap(n)=>format!("Przejście: {n}"),
+                Action::Spawn{class,count,..}=>format!("Posiłki: {count} × {class}"),
+                Action::Diplomacy{from,to,..}=>format!("Dyplomacja G{from} → G{to}"),
+                Action::Owner(_,owner)=>format!("Zmiana właściciela na G{owner}"),
+                Action::Order(_,_,kind)=>format!("Rozkaz {kind}"),
+                Action::Status{kingdom,..}=>format!("Status G{kingdom}"),
+                Action::Destroy(_)=>"Zniszcz obiekty".into(),
+                Action::Lock(_,unlock)=>if *unlock{"Odblokuj jednostki".into()}else{"Zablokuj jednostki".into()},
+                _=>return Err("Nieobsługiwana akcja".into()),
+            };
+            steps.push((name.clone(),label.chars().take(80).collect()));
+        }
+        out.push((r.rule,steps));
+    }
+    Ok(out)
+}
+pub fn edit_step(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,name:&str,edit:StepEdit)->Res<Members>{
+    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule&&r.keep.is_none()&&!r.extras.is_empty()).ok_or("Wymagana reguła wieloakcyjna")?;
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    if edit==StepEdit::Remove&&quest_referenced(&expected,name){return Err("Najpierw usuń odwołanie do tego celu misji".into());}
+    let r=expected.rules.iter_mut().find(|r|r.name==rule).ok_or("Brak reguły")?;
+    let start=usize::from(choice.delay.is_some());
+    let index=r.actions.iter().position(|n|n==name).filter(|i|*i>=start).ok_or("Brak właściwej akcji")?;
+    let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
+    match edit{
+        StepEdit::Up if index>start=>r.actions.swap(index,index-1),
+        StepEdit::Down if index+1<r.actions.len()=>r.actions.swap(index,index+1),
+        StepEdit::Remove=>{
+            r.actions.remove(index);
+            result.actions.drain(raw_range(actions,name).ok_or("Brak rekordu akcji")?);
+            expected.actions.retain(|a|a.name!=name);
+        }
+        _=>return Err("Akcja znajduje się już na końcu lub początku listy".into()),
+    }
+    let mut body=text(&r.condition)?;for n in &r.actions{body.extend(text(n)?);}
+    result.rules.splice(raw_range(rules,rule).ok_or("Brak rekordu reguły")?,record(rule,r.actions.len()as u16,&body)?);
+    let mut counts=script::counts(header);
+    counts[1]=expected.actions.len()as u16;
+    counts[3]=counts[3].max(strict_lengths(&result.rules,counts[0])? as u16);
+    for (i,n) in counts.iter().enumerate(){result.header[12+i*2..14+i*2].copy_from_slice(&n.to_le_bytes());}
+    if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji akcji".into());}
     canonical_removals(&result.header,&result.events,&result.actions,&result.rules)?;
     Ok(result)
 }
@@ -719,6 +794,37 @@ mod tests{
         assert_eq!(p.actions[4].value,Action::Destroy(Selector{all:false,ids:vec![42],..Default::default()}));
         assert_eq!(removable_triggers(&d.header,&d.events,&d.actions,&d.rules).unwrap().len(),4);
         assert!(outcome_event(0,false).is_err());
+    }
+    #[test]
+    fn editor_trigger_pack_stable_order_and_remove(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(15),action:TriggerAction::Message("Alarm".into())}).unwrap();
+        let b=append_to_rule(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",&TriggerAction::AddQuest("Obrona".into())).unwrap();
+        let c=append_to_rule(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1",&TriggerAction::Win(1)).unwrap();
+        let d=edit_step(&c.header,&c.events,&c.actions,&c.rules,"ot_rule_1","ot_action_1_2",StepEdit::Up).unwrap();
+        assert_eq!(d.actions,c.actions);
+        let parsed=parsed_members(&d.header,&d.events,&d.actions,&d.rules).unwrap();
+        assert_eq!(parsed.rules[0].actions,["ot_delay_1","ot_action_1_2","ot_action_1","ot_action_1_3"]);
+        assert!(edit_step(&d.header,&d.events,&d.actions,&d.rules,"ot_rule_1","ot_action_1_3",StepEdit::Up).is_err());
+        let e=edit_step(&d.header,&d.events,&d.actions,&d.rules,"ot_rule_1","ot_action_1",StepEdit::Remove).unwrap();
+        let e=edit_step(&e.header,&e.events,&e.actions,&e.rules,"ot_rule_1","ot_action_1_3",StepEdit::Remove).unwrap();
+        let f=append_to_rule(&e.header,&e.events,&e.actions,&e.rules,"ot_rule_1",&TriggerAction::Message("Dalej".into())).unwrap();
+        let p=parsed_members(&f.header,&f.events,&f.actions,&f.rules).unwrap();
+        assert_eq!(p.rules[0].actions,["ot_delay_1","ot_action_1_2","ot_action_1_3"]);
+        assert_eq!(editable_steps(&f.header,&f.events,&f.actions,&f.rules).unwrap()[0].1.len(),2);
+        let q=append(&f.header,&f.events,&f.actions,&f.rules,&Trigger{when:TriggerWhen::After(30),action:TriggerAction::RemoveQuest("ot_action_1_2".into())}).unwrap();
+        assert!(edit_step(&q.header,&q.events,&q.actions,&q.rules,"ot_rule_1","ot_action_1_2",StepEdit::Remove).is_err());
+    }
+    #[test]
+    fn editor_trigger_pack_group_destroyed(){
+        let h=vec![0;1570];
+        for all in [true,false]{
+            let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::GroupDestroyed{ids:vec![4,7,9],all},action:TriggerAction::Message("Alarm".into())}).unwrap();
+            let p=parsed_members(&a.header,&a.events,&a.actions,&a.rules).unwrap();
+            assert_eq!(p.events[0].value,Event::Destroyed(Selector{all,ids:vec![4,7,9],..Default::default()}));
+            assert_eq!(clipboard_reserved_ids(&a.header,&a.events,&a.actions,&a.rules).unwrap(),BTreeSet::from([4,7,9]));
+            assert_eq!(removable_triggers(&a.header,&a.events,&a.actions,&a.rules).unwrap().len(),1);
+        }
     }
     #[test]
     fn editor_trigger_chain_roundtrip(){
