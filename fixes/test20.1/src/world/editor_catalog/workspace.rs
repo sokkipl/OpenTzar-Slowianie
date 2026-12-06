@@ -1228,6 +1228,38 @@ impl Workspace{
         }
         Ok(next)
     }
+    pub fn campaign_carry(&self,id:u16)->crate::Result<bool>{
+        self.unit_level(id)?;
+        let o=&self.state.mission.objects[object_pos(&self.state,id)?];
+        Ok(o.flags&world::FLAG_CARRIED!=0)
+    }
+    pub fn propose_campaign_carry(&self,id:u16,enabled:bool)->crate::Result<State>{
+        self.campaign_carry(id)?;
+        let s=&self.state;let i=object_pos(s,id)?;
+        let o=&s.mission.objects[i];
+        if enabled&&(o.name.trim().is_empty()||s.mission.objects.iter().enumerate().any(|(j,p)|j!=i&&p.flags&world::FLAG_CARRIED!=0&&p.name.eq_ignore_ascii_case(&o.name))){
+            return Err("Bohater kampanii wymaga unikatowej, niepustej nazwy".into());
+        }
+        let a=hpfs::read(&s.bytes)?;let on=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+        let mut recs=records::decode(data(&a,&on)?,h)?;
+        let flags=if enabled{o.flags|world::FLAG_CARRIED}else{o.flags&!world::FLAG_CARRIED};
+        recs[i].payload[4..8].copy_from_slice(&flags.to_le_bytes());
+        let (objects,header)=records::encode(&recs,h)?;
+        if header!=h{return Err("Zmieniono nagłówek".into());}
+        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&on)?!=objects.as_slice()||next.mission.script!=s.mission.script||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            a.files.iter().any(|(k,m)|k!=&on&&check.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Zmiana flagi kampanii naruszyła dane mapy".into());
+        }
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            let mut expected=before.clone();if j==i{expected.flags=flags;expected.data[4..8].copy_from_slice(&flags.to_le_bytes());}
+            if !same_object(&expected,after){return Err("Silnik nie potwierdził flagi kampanii".into());}
+        }
+        Ok(next)
+    }
     pub fn unit_level(&self,id:u16)->crate::Result<u16>{
         let s=&self.state;let a=hpfs::read(&s.bytes)?;let i=object_pos(s,id)?;
         let o=&s.mission.objects[i];let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
@@ -1550,6 +1582,22 @@ mod group_transaction_tests{
         assert_eq!(reopened.unit_level(4).unwrap(),12);
         assert!(reopened.portrait_choices(48).unwrap().contains(&value.portrait));
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn editor_hero_campaign_carry_roundtrip(){
+        let mut doc=fixture();
+        assert!(doc.propose_campaign_carry(1,true).is_err());
+        let identity=super::super::hero::Identity{name:"Weles".into(),..Default::default()};
+        let next=doc.propose_identity(1,&identity).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let next=doc.propose_campaign_carry(1,true).unwrap();doc.commit(next);
+        assert!(doc.campaign_carry(1).unwrap());
+        assert_eq!(doc.object_identity(1).unwrap(),identity);
+        let next=doc.propose_campaign_carry(1,false).unwrap();doc.commit(next);
+        assert!(!doc.campaign_carry(1).unwrap());
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
+        assert!(doc.campaign_carry(1).unwrap());
+        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,before);
     }
     #[test]
     fn editor_hero_identity_level_roundtrip(){
