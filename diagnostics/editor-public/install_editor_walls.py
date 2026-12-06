@@ -97,6 +97,7 @@ s=once(s,"        Action::MoveGroup=>{","""        Action::WallMode=>{
             }
         }
         Action::MoveGroup=>{""")
+s=once(s,"        for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}","        actions.retain(|a|!matches!(a,Action::WallFinish)||(e.wall_mode==3&&e.wall_points.len()>=3&&wall_brush(e.brush).is_some()));\n        for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}")
 s=once(s,"        if keys.just_pressed(KeyCode::Delete)","        if keys.just_pressed(KeyCode::Enter){a.push(Action::WallFinish);}\n        if keys.just_pressed(KeyCode::Delete)")
 s=once(s,"fn cancel_map_selection(w:&mut World,e:&mut Editor){","fn cancel_map_selection(w:&mut World,e:&mut Editor){\n    e.wall_points.clear();")
 s=once(s,"fn click_map(w:&mut World,e:&mut Editor","""fn wall_mode_label(mode:u8)->&'static str{
