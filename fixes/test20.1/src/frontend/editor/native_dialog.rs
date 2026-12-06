@@ -94,7 +94,23 @@ fn stats_form(label:&str,id:u16,owner:u8,stats:ObjectStats)->Form{
     f.label([8,181,244,10],"Zakres 0–65535; widzenie 0–255. Mana: obie 0 lub obie > 0.");
     f.buttons([141,195,50,14],[201,195,50,14]);f
 }
-use retzar::world::editor_catalog::hero::Identity;
+use retzar::world::editor_catalog::hero::{Identity,Equipment};
+fn equipment_form(id:u16,old:Equipment)->Form{
+    let mut f=Form{title:format!("Wyposażenie – przedmiot #{id}"),w:320,h:128,controls:vec![]};
+    for (i,(label,value,max)) in [("Atak wręcz",old.melee as u32,255),("Atak dystansowy",old.ranged as u32,255),("Obrona",old.defence as u32,65535)].into_iter().enumerate(){
+        let y=10+i as i16*23;
+        f.label([8,y+2,170,12],label);f.add(6830+i as u16,[184,y,128,14],"",Kind::Bounded(value,max));
+    }
+    f.label([8,82,304,16],"Wartości przedmiotu na ziemi; nie przypisuje właściciela.");
+    f.buttons([202,106,50,14],[262,106,50,14]);f
+}
+pub fn equipment(owner:isize,id:u16,old:Equipment)->Dialog<Equipment>{
+    match show(owner,equipment_form(id,old)){
+        Dialog::Accepted(v) if v.len()==3&&v[0]<=255&&v[1]<=255&&v[2]<=65535=>Dialog::Accepted(Equipment{melee:v[0]as u8,ranged:v[1]as u8,defence:v[2]as u16}),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+
 pub fn unit_level(owner:isize,id:u16,level:u16)->Dialog<u16>{
     let mut f=Form{title:format!("Poziom początkowy jednostki #{id}"),w:300,h:90,controls:vec![]};
     f.label([8,8,284,14],"Poziom doświadczenia (0–65535):");
