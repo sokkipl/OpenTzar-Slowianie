@@ -1,0 +1,12 @@
+OPENTZAR – SZYKI TEST02 (Windows x64, prywatny prototyp)
+
+1. Rozpakuj ZIP do tej samej kopii WMP-1.2, w której działał TEST01 (obok OpenTzar.exe).
+2. Uruchom START_SZYKI_TEST02.cmd. Nie podmieniaj plików w oryginalnym Tzarze/GOG.
+3. Zaznacz swoje jednostki, kliknij trzy hełmy „Szyki”. Cztery wcześniejsze szyki są na pierwszym ekranie. Po prawej są kategorie „Piechota” i „Jazda i szyki mieszane”. Po wybraniu ikony kliknij PPM na wolnym terenie.
+
+Piechota: Ściana tarcz, Falanga, Rzymska szachownica, Korytarze Scypiona, Rozsypka.
+Jazda i szyki mieszane: Szyk skośny (lewy i prawy), Romb tesalski, Skrzydła, Łuk strzelców, Potrójny klin.
+
+Najprostszy test: 16–20 piechurów, 8 łuczników i 8 konnych. Wypróbuj Szachownicę, Korytarze, oba Skośne i Skrzydła. Zaznacz samą jazdę do Rombu. Romb potrzebuje min. 4 konnych, Potrójny klin min. 9 jednostek. Na koniec wyślij oddział przez bramę na szeroki teren za nią i zobacz, czy nikt nie zostaje przy wejściu.
+
+Szyk ustawia się u celu. Jeśli brak miejsca, gra przechodzi na zwykłą zbiórkę. Wybierz ten sam szyk drugi raz, aby go wyłączyć; nowa selekcja też go wyłącza. TEST02 nie zmienia AI, ataku, statystyk, launchera ani wersji publicznej.

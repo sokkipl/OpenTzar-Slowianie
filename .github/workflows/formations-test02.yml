@@ -1,0 +1,135 @@
+name: OpenTzar SZYKI TEST02 - private Windows x64
+on:
+  push:
+    branches: [test/opentzar-formations-02]
+    paths: [.github/workflows/formations-test02.yml]
+permissions:
+  contents: read
+jobs:
+  game:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned wall clearance source and install toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git merge-base --is-ancestor 4577dc9a1013679551995658d40c5ff60de017e5 HEAD
+          if ($LASTEXITCODE) { throw 'Wrong diagnostic base' }
+          # git apply from the nested checkout can silently skip the engine patch.
+          $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
+          python diagnostics/pathfinding/assemble_for_trace.py $assembled
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $assembled -Destination 'build-editor'
+          $movement = 'build-editor/src/src/gameplay/movement.rs'
+          if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
+          $ground = 'build-editor/src/src/gameplay/ground_move.rs'
+          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_clearance_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
+          $groundHash = git hash-object --no-filters $ground
+          if ($groundHash -notin @('0ef83731e204aae5990a456183895805923dc320','8fa374d08db30df53644d9be40bf50ee397e3090')) { throw "Assembled wall source hash mismatch: $groundHash" }
+          python diagnostics/pathfinding/install_pf_diag.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/pathfinding/install_pf_mod.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/pathfinding/install_pf_ai.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formations.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formations_02.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: editor-wmp-test03-pf-formations-02-${{ hashFiles('build-editor/src/Cargo.lock') }}
+          restore-keys: |
+            editor-wmp-test03-pf-formations-01-
+            editor-wmp-test03-pf-public-01-
+            editor-wmp-test03-pf-cad3c03-
+            editor-wmp-test03-pf-a1a7dd5-
+            editor-wmp-test03-
+      - name: Compile Windows engine
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test formation geometry and terrain
+        working-directory: build-editor/src
+        shell: pwsh
+        run: |
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib formation
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Validate resources and stage test ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download wmp-public-1-2 -p OpenTzar_WMP_1_2_Windows_x64.zip -O base.zip
+          if($LASTEXITCODE -or (Get-FileHash base.zip).Hash.ToLowerInvariant() -ne '648057f34a9dc9f135c9d43b53635cf8f9c866abdee287d79fa7195e0715b4fc'){throw 'Not the exact public WMP-1.2 base'}
+          Expand-Archive -LiteralPath base.zip -DestinationPath exact-game
+          if(!(Test-Path exact-game/opentzar-pathfinding-v1.txt)){throw 'Missing WMP-1.2 marker'}
+          $name='OpenTzar_SZYKI_TEST02.exe'
+          Copy-Item build-editor/src/target/release/retzar.exe "exact-game/$name"
+          $exe=(Resolve-Path "exact-game/$name").Path
+          $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Game resource validation failed'}
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe out/
+          Copy-Item exact-game/LICENSE.txt out/
+          Copy-Item diagnostics/formations/START_SZYKI_TEST02.cmd,diagnostics/formations/CZYTAJ_SZYKI_TEST02.txt out/
+          ('SHA256 ' + (Get-FileHash $exe).Hash.ToLowerInvariant() + '  ' + $name) | Set-Content -Encoding ascii out/SHA256-EXE.txt
+          ('GitHub source: https://github.com/'+$env:GITHUB_REPOSITORY+'/tree/'+$env:GITHUB_SHA) | Set-Content -Encoding ascii out/SOURCE.txt
+          Compress-Archive -Path out/* -DestinationPath OpenTzar_SZYKI_TEST02_Windows_x64.zip
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal'){throw 'Defender unavailable'}
+          Update-MpSignature -ErrorAction Stop
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $since=Get-Date
+          foreach($item in @($exe,(Resolve-Path OpenTzar_SZYKI_TEST02_Windows_x64.zip).Path)){
+            $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
+            if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            $complete=$false
+            for($i=0;$i -lt 15;$i++){
+              $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
+              if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
+              foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev | Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}; Start-Sleep 2
+            }
+            if(!$complete){throw 'Defender scan completion not found'}
+          }
+          if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
+      - name: Encrypt the test package for private delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in OpenTzar_SZYKI_TEST02_Windows_x64.zip -out Szyki_TEST02.cms diagnostics/formations/recipient.pem
+          test -s Szyki_TEST02.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentzar-szyki-test02-encrypted
+          path: Szyki_TEST02.cms
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
