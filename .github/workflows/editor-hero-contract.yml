@@ -32,10 +32,10 @@ jobs:
           import re
           root = Path("build-editor/src/src")
           for name,pattern in [
-              ("simulation.rs",r"fn (new|from_object|from_mission|from_world|initialize|resolve|restore)|\bholder\b|\bcontents\b|\bxp:|\blevel:"),
-              ("game.rs",r"pub fn portraits|pub fn .*mission|pub fn .*load"),
-              ("gameplay.rs",r"fn (pickable|can_pick|capacity|inventory_capacity)|FLAG_HELD|ITEM_LIMIT"),
-              ("world.rs",r"FLAG_HERO|fn selectable|pub fn read_original|fn .*hero"),
+              ("script.rs",r"enum Action|enum Event|Give|Inventory|Item|Equip|fn action\("),
+              ("gameplay/scripting.rs",r"Action::|fn (hero|carry_heroes|restore_heroes)|inventory|garrison\("),
+              ("simulation.rs",r"fn read\(|pub fn new\(m:|contents:|holder:|xp:"),
+              ("gameplay.rs",r"fn holder_capacity\(|fn picked\("),
           ]:
               p=root/name
               lines=p.read_text(encoding="utf-8").splitlines()
