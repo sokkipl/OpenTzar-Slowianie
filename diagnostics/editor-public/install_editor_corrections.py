@@ -215,7 +215,33 @@ p.write_text(s,encoding="utf-8")
 # constructor values and exact record bytes instead of fabricating stats.
 p=root/"world/editor_catalog/templates.rs"
 s=p.read_text(encoding="utf-8")
-s=once(s,'}else if o.health==0{return Err("Brak statystyk zwierzecia");}','}else if o.health==0&&!matches!(class_id,class::BIRD|class::EAGLE){return Err("Brak statystyk zwierzecia");}')
+s=once(s,'        "carpet"|"jinn"|"mosque"|"magicworkshop"=>Some(2),','        "bat"|"troll"=>Some(1),\n        "dragon"=>Some(3),\n        "carpet"|"jinn"|"mosque"|"magicworkshop"=>Some(2),')
+s=once(s,'}else if o.health==0{return Err("Brak statystyk zwierzecia");}','}else if !neutral_health_allowed(class_id,o.health){return Err("Brak statystyk zwierzecia");}')
+s+='''
+fn neutral_health_allowed(class_id:usize,health:u16)->bool{
+    health!=0||matches!(class_id,class::BIRD|class::EAGLE)
+}
+#[cfg(test)]
+#[test]
+fn editor_ambient_birds_native_zero_health_records(){
+    for c in [class::BIRD,class::EAGLE]{
+        assert!(neutral_health_allowed(c,0));
+        let mut p=vec![0u8;56];
+        p[..2].copy_from_slice(&56u16.to_le_bytes());
+        p[2..4].copy_from_slice(&(class::stored_base(c)as u16).to_le_bytes());
+        p[8..10].copy_from_slice(&5u16.to_le_bytes());
+        p[10..12].copy_from_slice(&6u16.to_le_bytes());
+        p[12]=10;
+        p[14..16].copy_from_slice(&1u16.to_le_bytes());
+        let r=Record{marker:0,code:code(c).unwrap(),payload:p};
+        let (bytes,header)=super::records::encode(&[r.clone()],&[0;24]).unwrap();
+        assert_eq!(super::records::decode(&bytes,&header).unwrap(),vec![r]);
+    }
+    assert!(!neutral_health_allowed(class::COW,0));
+    assert!(!neutral_health_allowed(26,0));
+}
+'''
+
 p.write_text(s,encoding="utf-8")
 # Birds fly independently of ground collision and terrain. Keep bounds
 # checks and validate serialized records via the ordinary WMP roundtrip.
