@@ -203,6 +203,83 @@ mod editor_diplomacy_runtime_tests {
 }
 '''
     scripting_path.write_text(scripting, encoding="utf-8")
+    # RC1: explicit, versioned inventory data, consumed only for a new mission.
+    world_path = root / "src/world.rs"
+    world = world_path.read_text(encoding="utf-8")
+    world = insert_once(world, "pub struct MissionWorld {\n", "pub struct MissionWorld {\n    #[serde(skip)]\n    pub initial_inventory: Vec<[u16;2]>,\n", "pub initial_inventory:")
+    anchor = "        // Zero and 255 are native sentinels. Only playable objects and active"
+    world = insert_once(world, anchor, "        result.initial_inventory = editor_catalog::inventory::read(c, grid, &result)?;\n" + anchor, "result.initial_inventory = editor_catalog::inventory::read")
+    world_path.write_text(world, encoding="utf-8")
+    gp = root / "src/gameplay.rs"
+    gameplay = gp.read_text(encoding="utf-8")
+    if "// OpenTzar initial inventory RC1" not in gameplay:
+        gameplay += r'''
+// OpenTzar initial inventory RC1
+pub fn validate_initial_inventory(m:&MissionWorld,lib:&ObjectLibrary,c:&Catalog,pairs:&[[u16;2]])->crate::Result<Vec<[usize;2]>>{
+    let pairs=crate::world::editor_catalog::inventory::resolve(m,pairs)?;
+    let mut counts=std::collections::BTreeMap::new();
+    for &[h,j] in &pairs{
+        if !accepts(lib,c,&m.objects[h],&m.objects[j]){
+            return Err(format!("Jednostka #{} nie może nosić przedmiotu #{}",m.objects[h].id,m.objects[j].id).into());
+        }
+        let count=counts.entry(h).or_insert(0usize);*count+=1;
+        if *count>holder_room(m,lib,&m.objects[h])as usize{
+            return Err(format!("Brak miejsca w ekwipunku jednostki #{}",m.objects[h].id).into());
+        }
+    }
+    Ok(pairs)
+}
+pub fn apply_initial_inventory(sim:&mut Simulation,m:&mut MissionWorld,lib:&ObjectLibrary,c:&Catalog)->crate::Result<()>{
+    if m.initial_inventory.is_empty(){return Ok(());}
+    let pairs=validate_initial_inventory(m,lib,c,&m.initial_inventory)?;
+    let mut counts=std::collections::BTreeMap::new();
+    for &[h,j] in &pairs{
+        if h>=sim.objects.len()||j>=sim.objects.len()||m.objects[h].health==0||
+            sim.objects[h].holder.is_some()||sim.objects[j].holder.is_some(){
+            return Err("Nie można przypisać wyposażenia w stanie początkowym".into());
+        }
+        let count=counts.entry(h).or_insert(sim.objects[h].contents.len());*count+=1;
+        if *count>holder_capacity(sim,m,lib,h){return Err("Ekwipunek początkowy jest pełny".into());}
+    }
+    for [h,j] in pairs{
+        garrison(sim,m,h,j);
+        refresh_equipment(sim,m,j);
+    }
+    m.initial_inventory.clear();
+    Ok(())
+}
+'''
+    gp.write_text(gameplay, encoding="utf-8")
+    game_path = root / "src/game.rs"
+    game = game_path.read_text(encoding="utf-8")
+    game = insert_once(game, "        mission.conversations.clear();", "        mission.conversations.clear();\n        mission.initial_inventory.clear();", "mission.initial_inventory.clear();")
+    if "// OpenTzar start with scenario inventory" not in game:
+        game += r'''
+// OpenTzar start with scenario inventory
+pub fn start_with_assets(
+    assets:&GameAssets,mission:&mut MissionWorld,grid:&MapGrid,library:&ObjectLibrary,
+    biome:&str,selection:&Selection,setup:Option<&GameSetup>,climate:Climate,
+)->Result<()>{
+    start(mission,grid,library,biome,selection,setup,climate)?;
+    if !mission.initial_inventory.is_empty(){
+        let catalog=crate::gameplay::Catalog::load(assets)?;
+        let mut sim=mission.simulation.take().ok_or("Brak symulacji")?;
+        let result=crate::gameplay::apply_initial_inventory(&mut sim,mission,library,&catalog);
+        mission.simulation=Some(sim);
+        result?;
+    }
+    Ok(())
+}
+'''
+    game_path.write_text(game, encoding="utf-8")
+    for filename, anchor, replacement in [
+        ("src/frontend/scene.rs", "    retzar::game::start(\n        &mut mission,", "    retzar::game::start_with_assets(\n        assets,\n        &mut mission,"),
+        ("src/bin/retzar-arena.rs", "    game::start(\n        &mut mission,", "    game::start_with_assets(\n        assets,\n        &mut mission,"),
+    ]:
+        p = root / filename
+        source = p.read_text(encoding="utf-8")
+        source = insert_once(source, anchor, replacement, "game::start_with_assets(")
+        p.write_text(source, encoding="utf-8")
     import shutil
     fixture = Path(__file__).resolve().parents[1] / "editor/test-mods"
     shutil.copytree(fixture, root / "tests/survey-profile/Mods", dirs_exist_ok=True)
