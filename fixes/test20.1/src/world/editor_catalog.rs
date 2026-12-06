@@ -13,6 +13,7 @@ pub mod workspace;
 pub mod newmap;
 pub mod triggers;
 pub mod campaign;
+pub mod technology;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
