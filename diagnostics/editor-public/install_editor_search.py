@@ -33,8 +33,8 @@ once("        let e=&mut *e;\n        if let Some(job)=&e.opening{","""        l
                     KeyCode::Escape=>{e.search_query.clear();e.search_focus=false;changed=true;break;}
                     KeyCode::Enter|KeyCode::NumpadEnter=>{e.search_focus=false;changed=true;break;}
                     KeyCode::Backspace=>{e.search_query.pop();changed=true;}
-                    KeyCode::KeyA if ctrl=>{e.search_query.clear();changed=true;}
-                    _ if !ctrl=>if let Some(value)=&event.text{
+                    KeyCode::KeyA if ctrl&&!alt=>{e.search_query.clear();changed=true;}
+                    _ if !ctrl||alt=>if let Some(value)=&event.text{
                         for ch in value.chars().filter(|c|!c.is_control()){
                             if e.search_query.chars().count()<100{e.search_query.push(ch);changed=true;}
                         }
@@ -44,6 +44,7 @@ once("        let e=&mut *e;\n        if let Some(job)=&e.opening{","""        l
             }
         }
         if typing{actions.clear();pan=Vec2::ZERO;}
+        if right&&e.search_focus{e.search_focus=false;e.ui_dirty=true;}
         if changed{e.scroll=0;e.ui_dirty=true;}
         if left&&e.search_focus{
             let l=e.layout();
