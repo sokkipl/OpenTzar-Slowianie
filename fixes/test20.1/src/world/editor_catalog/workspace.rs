@@ -267,7 +267,7 @@ impl Workspace{
         let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
         let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
-            a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k))||
+            a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::portrait_member(k))||
             changes.keys().any(|k|!allowed.contains(k)){
             return Err("Zmieniono katalog WMP poza obsługiwanymi rekordami".into());
         }
@@ -287,7 +287,13 @@ impl Workspace{
             }
         }
         let bytes=hpfs::rewrite(&self.original,&replacements)?;
-        let bytes=hpfs::add_script_members(&bytes,&hn,&additions)?;
+        let mut bytes=hpfs::add_script_members(&bytes,&hn,&additions)?;
+        // Preserve previously imported portrait assets across later edits.
+        for (k,m) in &a.files{
+            if !original.files.contains_key(k)&&hpfs::portrait_member(k){
+                bytes=hpfs::set_root_member(&bytes,std::str::from_utf8(k)?,m.data.clone())?;
+            }
+        }
         decode(bytes)
     }
     /// Cursor preview uses the same constructor and placement test as the
@@ -1006,6 +1012,38 @@ impl Workspace{
     }
     /// Edit only constructor-backed common unit/building records. Unknown
     /// extensions, named/scripted objects and ambiguous IDs remain read-only.
+    pub fn propose_import_portrait(&self,id:u16,size:usize,bytes:Vec<u8>)->crate::Result<State>{
+        let mut identity=self.object_identity(id)?;
+        if !matches!(size,48|96)||bytes.len()>1024*1024{return Err("Wymagany BMP 48×48 lub 96×96".into());}
+        let bitmap=crate::bitmap::Bitmap::decode(&bytes,false)?;
+        if bitmap.width as usize!=size||bitmap.height as usize!=size{return Err("Niewłaściwy rozmiar portretu".into());}
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let name=(1..=65535).map(|i|format!("userotportrait_{id}_{size}_{i}.bmp"))
+            .find(|name|!archive.files.contains_key(name.as_bytes())).ok_or("Brak wolnej nazwy portretu")?;
+        if size==48{identity.portrait=name.clone();}else{identity.portrait_large=name.clone();}
+        let k=key(&s.grid,"objext");
+        let raw=archive.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let ext=super::hero::patch(raw,id,&identity)?;
+        let next=self.rewrite(&archive,BTreeMap::from([(k.clone(),ext.clone())]))?;
+        let next=decode(hpfs::set_root_member(&next.bytes,&name,bytes.clone())?)?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&k)?!=ext.as_slice()||data(&check,name.as_bytes())?!=bytes.as_slice()||
+            next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            archive.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Import portretu naruszył dane mapy".into());
+        }
+        let i=object_pos(s,id)?;
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            let mut expected=before.clone();
+            if i==j{expected.portrait=identity.portrait.clone();expected.portrait_large=identity.portrait_large.clone();}
+            if !same_object(&expected,after){return Err("Silnik nie potwierdził portretu".into());}
+        }
+        let c=Container::from_bytes(next.bytes.clone())?;
+        let portraits=crate::game::portraits(&c,&next.mission);
+        if !portraits.contains_key(&name.to_ascii_uppercase()){return Err("Silnik nie odczytał portretu".into());}
+        Ok(next)
+    }
     pub fn portrait_choices(&self,size:usize)->crate::Result<Vec<String>>{
         if !matches!(size,48|96){return Err("Nieobsługiwany rozmiar portretu".into());}
         let a=hpfs::read(&self.state.bytes)?;
