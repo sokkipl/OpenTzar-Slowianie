@@ -1584,6 +1584,38 @@ mod group_transaction_tests{
         Workspace::open(next.bytes).unwrap()
     }
     #[test]
+    fn editor_inventory_wmp_clipboard_and_save(){
+        use super::super::inventory;
+        let mut doc=fixture();
+        let a=hpfs::read(&doc.state.bytes).unwrap();let on=key(&doc.state.grid,"objects");let hn=key(&doc.state.grid,"header");
+        let mut recs=records::decode(data(&a,&on).unwrap(),data(&a,&hn).unwrap()).unwrap();
+        let mut p=vec![0u8;0x6a];put_word(&mut p,0,0x6a);put_word(&mut p,2,class::stored_base(class::ITEM_PLUSPLUS)as u16);
+        put_cell(&mut p,[11,14]);put_word(&mut p,14,4);p[0x16]=7;p[0x17]=1;put_word(&mut p,0x18,3);
+        p[56..62].copy_from_slice(b"sword1");
+        recs.push(records::Record{marker:0,code:(6<<16)|(class::ITEM_PLUSPLUS as u32-74),payload:p});
+        let (o,h)=records::encode(&recs,data(&a,&hn).unwrap()).unwrap();
+        let next=doc.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap();doc.commit(next);
+        let before=doc.state.bytes.clone();
+        let a=hpfs::read(&doc.state.bytes).unwrap();
+        let k=key(&doc.state.grid,"otinventory");
+        let next=doc.rewrite(&a,BTreeMap::from([(k,inventory::encode(&[[1,4]]).unwrap())])).unwrap();
+        doc.commit(next);
+        assert_eq!(doc.state.mission.initial_inventory,vec![[1,4]]);
+        assert!(doc.copy_selection(&[4],&[]).is_err());
+        let clip=doc.copy_selection(&[1],&[]).unwrap();assert_eq!(clip.objects.len(),2);
+        let (next,ids)=doc.propose_paste_checked(&clip,[20,30],None,|_|[1,1],|_,_,_,_|true).unwrap();
+        assert_eq!(ids,vec![5,6]);doc.commit(next);
+        assert_eq!(doc.state.mission.initial_inventory,vec![[1,4],[5,6]]);
+        let path=std::env::temp_dir().join(format!("ot-inventory-test-{}.wmp",std::process::id()));
+        let _=std::fs::remove_file(&path);
+        doc.save_as(&path).unwrap();
+        let reopened=Workspace::open(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(reopened.state.mission.initial_inventory,vec![[1,4],[5,6]]);
+        std::fs::remove_file(path).unwrap();
+        for _ in 0..2{let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);}
+        assert_eq!(doc.state.bytes,before);
+    }
+    #[test]
     fn editor_clipboard_script_ids_and_preservation(){
         use super::super::triggers::{self,Trigger,TriggerWhen,TriggerAction};
         let mut doc=fixture();
