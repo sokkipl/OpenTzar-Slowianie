@@ -80,8 +80,20 @@ fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
     if r.validate().is_err()||r.id().ok()!=Some(o.id)||r.class().ok()!=Some(o.class)||r.payload!=o.data||
         !o.name.is_empty()||!o.subtitle.is_empty()||!o.portrait.is_empty()||!o.portrait_large.is_empty()||
         o.mole!=0||o.control!=[0;8]||o.sight!=[0;8]{return false;}
-    if safe_remove(r){return o.selectable()&&o.custom_image.is_empty();}
     let p=&r.payload;
+    // Ground items produced by the native item constructor: independent
+    // image, modifiers, spell and charges. Scrolls/soul gems with external
+    // references are not accepted as ordinary portable items.
+    let item_size=match o.class{class::ITEM_PLUSPLUS|class::ITEM_HEALTH=>0x6a,class::ITEM_MAGIC=>0x70,_=>0};
+    if item_size!=0&&p.len()==item_size&&o.selectable()&&o.owner==0&&o.flags==0&&!o.custom_image.is_empty(){
+        return p[40..56].iter().all(|&b|b==0)&&p[0..2]==(item_size as u16).to_le_bytes();
+    }
+    // Registered terrain scenery has a known 116-byte constructor layout.
+    if o.class==class::GROUND_OBJECT&&p.len()==116&&o.flags==0&&o.owner==0&&
+        world::mod_objects::active().objects.iter().any(|e|e.key==o.custom_image){
+        return p[0..2]==116u16.to_le_bytes()&&p[102..104]==(o.x*32).to_le_bytes()&&p[104..106]==(o.y*32).to_le_bytes();
+    }
+    if safe_remove(r){return o.selectable()&&o.custom_image.is_empty();}
     if o.selectable()&&o.custom_image.is_empty()&&p.len()==56&&templates::supported_layout(o.class){
         return u32::from_le_bytes(p[4..8].try_into().unwrap())&!world::wmp_compat::DEFAULT_STATS==0&&
             p[28..36].iter().chain(&p[40..56]).all(|&b|b==0);
@@ -711,9 +723,11 @@ impl Workspace{
         for &id in ids{
             let i=object_pos(s,id)?;
             if !seen.insert(id){return Err("Powtórzony obiekt w zaznaczeniu".into());}
-            let o=&s.mission.objects[i];let r=recs.get(i).ok_or("Brak rekordu WMP")?;
-            if !copy_record_safe(r,o){return Err(format!("Nieobsługiwany rekord #{} ({}); schowek bez zmian",id,o.class_name()).into());}
-            objects.push(o.clone());records.push(r.clone());
+            let o=&s.mission.objects[i];let mut r=recs.get(i).ok_or("Brak rekordu WMP")?.clone();
+            // The native reader normalizes owner 255 to owner 0.
+            if r.payload[12]==255&&o.owner==0{r.payload[12]=0;}
+            if !copy_record_safe(&r,o){return Err(format!("Nieobsługiwany rekord #{} ({}); schowek bez zmian",id,o.class_name()).into());}
+            objects.push(o.clone());records.push(r);
         }
         let mut cells=std::collections::BTreeSet::new();
         for &cell in tree_cells{
@@ -745,6 +759,9 @@ impl Workspace{
             o.id=id;o.x=cell[0];o.y=cell[1];
             put_word(&mut o.data,14,id);put_cell(&mut o.data,cell);
             put_word(&mut r.payload,14,id);put_cell(&mut r.payload,cell);
+            if o.class==class::GROUND_OBJECT&&r.payload.len()==116{
+                for p in [&mut o.data,&mut r.payload]{put_word(p,102,cell[0]*32);put_word(p,104,cell[1]*32);}
+            }
             mission.objects.push(o);records.push(r);
         }
         let mut tree_indices=Vec::new();
@@ -769,6 +786,13 @@ impl Workspace{
     pub fn clipboard_can_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->bool{
         // The script guard is checked before starting paste mode and again at
         // commit; the cheap hover path only validates layout.
+        // Avoid thousands of full-map occupancy scans per cursor movement.
+        // Large groups show a provisional green preview when in bounds;
+        // every member still passes the exact validator before committing.
+        if clip.len()>128{
+            return clip.objects.iter().all(|o|shifted_cell([o.x,o.y],clip.anchor,to,self.state.grid.side).is_ok())&&
+                clip.trees.iter().all(|(c,_)|shifted_cell(*c,clip.anchor,to,self.state.grid.side).is_ok());
+        }
         self.paste_layout(clip,to,lib).is_ok()
     }
     pub fn clipboard_paste_allowed(&self)->crate::Result<()>{
