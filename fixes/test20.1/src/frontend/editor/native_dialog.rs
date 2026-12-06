@@ -111,6 +111,21 @@ pub fn equipment(owner:isize,id:u16,old:Equipment)->Dialog<Equipment>{
     }
 }
 
+/// Choose one addition or removal from a specific unit's starting inventory.
+pub fn initial_inventory(owner:isize,id:u16,assigned:&[(u16,String)],available:&[(u16,String)])->Dialog<(u16,bool)>{
+    let mut choices=Vec::new();
+    if !available.is_empty(){choices.push(("Dodaj przedmiot",true));}
+    if !assigned.is_empty(){choices.push(("Usuń przypisanie przedmiotu",false));}
+    let add=match campaign_combo(owner,"Ekwipunek startowy",&format!("Jednostka #{id} – przypisanych: {}",assigned.len()),choices.iter().map(|(s,_)|(*s).into()).collect()){
+        Dialog::Accepted(i)=>match choices.get(i){Some((_,add))=>*add,None=>return Dialog::Unavailable},
+        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+    };
+    let list=if add{available}else{assigned};
+    match campaign_combo(owner,"Ekwipunek startowy","Wybierz przedmiot:",list.iter().map(|(_,label)|label.clone()).collect()){
+        Dialog::Accepted(i)=>list.get(i).map(|(id,_)|Dialog::Accepted((*id,add))).unwrap_or(Dialog::Unavailable),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
 pub fn campaign_carry(owner:isize,id:u16,old:bool)->Dialog<bool>{
     let mut f=Form{title:format!("Bohater kampanii #{id}"),w:350,h:112,controls:vec![]};
     f.label([8,8,334,30],"W kolejnej misji umieść jednostkę o identycznej nazwie i zaznacz tę samą opcję.");
