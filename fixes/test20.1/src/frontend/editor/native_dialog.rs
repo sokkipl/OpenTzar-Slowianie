@@ -446,6 +446,58 @@ pub fn create_trigger(owner:isize,selected:Option<u16>,players:&[(u8,String)],un
         Dialog::Accepted(_)=>Dialog::Unavailable,Dialog::Cancelled=>Dialog::Cancelled,Dialog::Unavailable=>Dialog::Unavailable,
     }
 }
+use retzar::world::editor_catalog::technology::{Lists,LABELS,valid_name};
+const TECH_PAGE:usize=10;
+fn technology_form(player:u8,category:usize,items:&[(String,String)],current:&[String])->Form{
+    let mut f=Form{title:format!("G{player} – {}",LABELS[category]),w:380,h:52+items.len()as i16*20,controls:vec![]};
+    f.label([8,8,364,12],if category==4{"Tak = badanie ukończone przed startem."}else{"Tak = zakaz danego rozkazu w scenariuszu."});
+    for (i,(name,label)) in items.iter().enumerate(){
+        let y=24+i as i16*20;
+        f.label([8,y+2,238,12],label);
+        f.add(6600+i as u16,[250,y,122,50],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],usize::from(current.contains(name))));
+    }
+    let y=f.h-22;
+    f.buttons([262,y,50,14],[322,y,50,14]);f
+}
+fn technology_values(current:&[String],items:&[(String,String)],values:&[u32])->Option<Vec<String>>{
+    if items.len()!=values.len()||values.iter().any(|&v|v>1){return None;}
+    let mut result=current.to_vec();
+    for ((name,_),&value) in items.iter().zip(values){
+        if value==0{result.retain(|n|n!=name);}
+        else if !result.contains(name){if !valid_name(name){return None;}result.push(name.clone());}
+    }
+    Some(result)
+}
+pub fn technology_dialog(owner:isize,players:&[(u8,String)],catalogue:&[Vec<(String,String)>;5],lists:&Lists)->Dialog<(u8,Lists)>{
+    let player=match campaign_combo(owner,"Technologie królestwa","Wybierz aktywnego gracza:",players.iter().map(|(id,name)|format!("G{id}: {name}")).collect()){
+        Dialog::Accepted(i)=>match players.get(i){Some((id,_))=>*id,None=>return Dialog::Unavailable},
+        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+    };
+    if !(1..=8).contains(&player){return Dialog::Unavailable;}
+    let category=match campaign_combo(owner,"Technologie królestwa","Wybierz typ ograniczenia:",LABELS.iter().map(|s|(*s).into()).collect()){
+        Dialog::Accepted(i) if i<5=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+    };
+    let p=player as usize-1;let current=&lists[category][p];
+    let mut choices=std::collections::BTreeMap::new();
+    for (name,label) in &catalogue[category]{choices.insert(name.clone(),label.clone());}
+    for name in current{choices.entry(name.clone()).or_insert_with(||format!("{name} (z mapy)"));}
+    let items=choices.into_iter().collect::<Vec<_>>();
+    if items.is_empty(){return Dialog::Unavailable;}
+    let page=if items.len()>TECH_PAGE{
+        match campaign_combo(owner,"Technologie królestwa","Wybierz stronę listy:",items.chunks(TECH_PAGE).enumerate().map(|(i,c)|format!("{}: {} – {}",i+1,c[0].0,c.last().unwrap().0)).collect()){
+            Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+        }
+    }else{0};
+    let Some(items)=items.chunks(TECH_PAGE).nth(page)else{return Dialog::Unavailable;};
+    match show(owner,technology_form(player,category,items,current)){
+        Dialog::Accepted(v)=>match technology_values(current,items,&v){
+            Some(row)=>{let mut result=lists.clone();result[category][p]=row;Dialog::Accepted((player,result))}
+            None=>Dialog::Unavailable
+        },
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable,
+    }
+}
+
 pub fn choose_trigger_chain(owner:isize,choices:&[(String,String)])->Dialog<String>{
     match campaign_combo(owner,"Wybierz wyzwalacz","Nowa akcja wykona się po dotychczasowych:",choices.iter().map(|(name,label)|format!("{name}: {label}")).collect()){
         Dialog::Accepted(i)=>choices.get(i).map(|(name,_)|Dialog::Accepted(name.clone())).unwrap_or(Dialog::Unavailable),
@@ -944,6 +996,14 @@ mod trigger_dialog_tests{
         assert_eq!(status_values(&[0,1,0],&players),Some(TriggerAction::Status{kingdom:2,cannot_win:true,cannot_lose:false}));
         assert!(status_values(&[0,2,0],&players).is_none());
         assert!(!template(&status_form(&players)).is_empty());
+    }
+    #[test]
+    fn editor_scenario_technology_dialog(){
+        let items=vec![("peon".into(),"Chłop".into()),("knight".into(),"Rycerz".into())];
+        let current=vec!["peon".into(),"unknown".into()];
+        assert!(!template(&technology_form(1,1,&items,&current)).is_empty());
+        assert_eq!(technology_values(&current,&items,&[0,1]).unwrap(),vec!["unknown","knight"]);
+        assert!(technology_values(&current,&items,&[2,0]).is_none());
     }
     #[test]
     fn editor_scenario_initial_diplomacy_dialog(){
