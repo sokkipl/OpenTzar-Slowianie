@@ -1440,6 +1440,34 @@ mod group_transaction_tests{
         let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);assert_eq!(doc.state.bytes,initial);
     }
     #[test]
+    fn editor_hero_import_and_copy(){
+        let mut doc=fixture();
+        // RGB555 BMP, 48x48, no compression, DWORD-aligned scanlines.
+        let mut bmp=vec![0u8;54+48*48*2];
+        bmp[..2].copy_from_slice(b"BM");let len=bmp.len()as u32;
+        bmp[2..6].copy_from_slice(&len.to_le_bytes());bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());bmp[18..22].copy_from_slice(&48i32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&48i32.to_le_bytes());bmp[26..28].copy_from_slice(&1u16.to_le_bytes());bmp[28..30].copy_from_slice(&16u16.to_le_bytes());
+        bmp[34..38].copy_from_slice(&(48u32*48*2).to_le_bytes());
+        let next=doc.propose_import_portrait(1,48,bmp.clone()).unwrap();doc.commit(next);
+        let mut value=doc.object_identity(1).unwrap();value.name="Weles".into();
+        let next=doc.propose_identity(1,&value).unwrap();doc.commit(next);
+        let next=doc.propose_unit_level(1,12).unwrap();doc.commit(next);
+        assert!(doc.portrait_choices(48).unwrap().contains(&value.portrait));
+        let clip=doc.copy_selection(&[1,2],&[]).unwrap();
+        let (next,ids)=doc.propose_paste_checked(&clip,[20,30],None,|_|[1,1],|_,_,_,_|true).unwrap();
+        assert_eq!(ids,vec![4,5]);doc.commit(next);
+        assert_eq!(doc.object_identity(4).unwrap(),value);assert_eq!(doc.unit_level(4).unwrap(),12);
+        let path=std::env::temp_dir().join(format!("ot-hero-test-{}.wmp",std::process::id()));
+        let _=std::fs::remove_file(&path);
+        doc.save_as(&path).unwrap();
+        let reopened=Workspace::open(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(reopened.object_identity(4).unwrap(),value);
+        assert_eq!(reopened.unit_level(4).unwrap(),12);
+        assert!(reopened.portrait_choices(48).unwrap().contains(&value.portrait));
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn editor_hero_identity_level_roundtrip(){
         let mut doc=fixture();
         let original=doc.state.bytes.clone();
