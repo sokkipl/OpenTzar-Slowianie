@@ -1,0 +1,27 @@
+name: Retire superseded launcher probe
+on:
+  push:
+    branches: [ops/wmp15-release-unblock]
+    paths: ['.github/workflows/retire-superseded-launcher-probe.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Confirm published launcher and cancel only the obsolete run
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = sokkipl/OpenTzar-Slowianie
+          gh api "repos/$GH_REPO/releases/tags/launcher-v0.18" | jq -e '.draft == false and .target_commitish == "0e1c66d217850a29cd22df5a9b039015445e7166" and any(.assets[]; .name == "OpenTzar_Launcher_0.18.zip" and .digest == "sha256:c2ddb0ab25812e1e0a58db7cd7e527d57cda638afc7bab25a72dff9c57a2fa87")'
+          gh api "repos/$GH_REPO/actions/runs/47673144957" | jq -e '.conclusion == "success" and .head_sha == "0e1c66d217850a29cd22df5a9b039015445e7166"'
+          gh api "repos/$GH_REPO/actions/runs/47698719701" | jq -e '.head_sha == "459bd8f8ea45260b9644dfe9922692acce78e428" and .status == "pending"'
+          gh api "repos/$GH_REPO/actions/runs/47672918565" | jq -e '.head_sha == "ff59f7efa1720cc567ac883d8591e6b31c01b81d" and .status == "in_progress" and .path == ".github/workflows/launcher-018-update.yml"'
+          gh api "repos/$GH_REPO/actions/jobs/146155983889" | jq -e '.run_id == 47672918565 and any(.steps[]; .name == "Exercise public 0.16 updater twice with the live public channel" and .status == "in_progress")'
+          gh api --method POST "repos/$GH_REPO/actions/runs/47672918565/cancel"
