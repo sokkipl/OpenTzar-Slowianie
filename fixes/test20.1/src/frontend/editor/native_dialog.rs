@@ -111,6 +111,13 @@ pub fn equipment(owner:isize,id:u16,old:Equipment)->Dialog<Equipment>{
     }
 }
 
+pub fn campaign_carry(owner:isize,id:u16,old:bool)->Dialog<bool>{
+    let mut f=Form{title:format!("Bohater kampanii #{id}"),w:350,h:112,controls:vec![]};
+    f.label([8,8,334,30],"W kolejnej misji umieść jednostkę o identycznej nazwie i zaznacz tę samą opcję.");
+    f.add(6840,[8,43,334,60],"",Kind::Combo(vec!["Nie przenoś".into(),"Przenieś stan bohatera między misjami".into()],usize::from(old)));
+    f.buttons([232,90,50,14],[292,90,50,14]);
+    match show(owner,f){Dialog::Accepted(v) if v.len()==1&&v[0]<=1=>Dialog::Accepted(v[0]!=0),Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable}
+}
 pub fn unit_level(owner:isize,id:u16,level:u16)->Dialog<u16>{
     let mut f=Form{title:format!("Poziom początkowy jednostki #{id}"),w:300,h:90,controls:vec![]};
     f.label([8,8,284,14],"Poziom doświadczenia (0–65535):");
