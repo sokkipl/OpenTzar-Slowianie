@@ -16,6 +16,7 @@ pub mod campaign;
 pub mod technology;
 pub mod ai_settings;
 pub mod hero;
+pub mod conversations;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
