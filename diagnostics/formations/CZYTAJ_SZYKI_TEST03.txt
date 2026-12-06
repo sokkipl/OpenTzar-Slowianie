@@ -1,0 +1,16 @@
+OPENTZAR – SZYKI TEST03 (Windows x64, prywatny test)
+
+1. Rozpakuj ZIP do tej samej kopii WMP-1.2, w której działał TEST02, obok OpenTzar.exe.
+2. Uruchom START_SZYKI_TEST03.cmd. Nie podmieniaj niczego w instalacji oryginalnego Tzara/GOG.
+3. Zaznacz własne jednostki, kliknij trzy hełmy „Szyki” i wybierz: Piechota, Konnica, Łucznicy lub Mieszane.
+4. Wybierz szyk z kropek i kliknij PPM na wolnym terenie. Przycisk Więcej szyków prowadzi do pozostałych szyków wspólnych; Wróć i Esc cofają o jeden poziom. Szyk skośny i Schodki mają podmenu „lewo / prawo”.
+
+Piechota: Ściana tarcz, Falanga, Rzymska szachownica, Korytarze Scypiona, Głęboki blok tebański.
+Konnica: Klin jeździecki, Romb tesalski, Kwadrat jazdy, Potrójny klin, Pierścień konny.
+Łucznicy: Łuk strzelców, Brona, Dwa gniazda, Schodki, Wachlarz.
+Mieszane: Skrzydła, Żółw, Szyk skośny, Naprzemienny front, Szyk łączony.
+Wspólne: Linia, Podwójna linia, Rozsypka.
+
+Na szybki test: 12 piechurów + 8 łuczników + 12 konnych. Wybierz Mieszane → Szyk łączony. Piechota ma być z przodu, łucznicy za nią w dwóch rzędach, a jazda w dwóch klinach po bokach. Sprawdź Konnica → Pierścień na samej jeździe i Łucznicy → Schodki na samych łucznikach. W razie braku miejsca gra użyje zwykłego ruchu. Romb i Pierścień wymagają 4 jednostek jazdy, Kwadrat 2, Potrójny klin 9 jednostek.
+
+23 szyki, 25 wariantów po uwzględnieniu odbić. Układy są dla gracza i ustawiają się po dojściu na miejsce. Nie zmieniono statystyk, AI, launchera ani wersji publicznej gry.
