@@ -94,6 +94,54 @@ fn stats_form(label:&str,id:u16,owner:u8,stats:ObjectStats)->Form{
     f.label([8,181,244,10],"Zakres 0–65535; widzenie 0–255. Mana: obie 0 lub obie > 0.");
     f.buttons([141,195,50,14],[201,195,50,14]);f
 }
+use retzar::world::editor_catalog::hero::Identity;
+pub fn unit_level(owner:isize,id:u16,level:u16)->Dialog<u16>{
+    let mut f=Form{title:format!("Poziom początkowy jednostki #{id}"),w:300,h:90,controls:vec![]};
+    f.label([8,8,284,14],"Poziom doświadczenia (0–65535):");
+    f.add(6800,[8,28,284,14],"",Kind::Bounded(level as u32,65535));
+    f.buttons([182,68,50,14],[242,68,50,14]);
+    match show(owner,f){
+        Dialog::Accepted(v) if v.len()==1&&v[0]<=65535=>Dialog::Accepted(v[0]as u16),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
+fn identity_form(id:u16,old:&Identity,small:&[String],large:&[String])->Form{
+    let mut f=Form{title:format!("Nazwa i portrety obiektu #{id}"),w:370,h:162,controls:vec![]};
+    f.label([8,8,100,12],"Nazwa:");
+    f.add(6810,[108,6,254,14],"",Kind::Text(old.name.clone()));
+    f.label([8,30,100,12],"Przydomek:");
+    f.add(6811,[108,28,254,14],"",Kind::Text(old.subtitle.clone()));
+    for (i,(label,list,old)) in [("Portret 48×48",small,&old.portrait),("Portret 96×96",large,&old.portrait_large)].into_iter().enumerate(){
+        let y=52+i as i16*23;
+        f.label([8,y+2,100,12],label);
+        let labels=list.iter().map(|n|if n.is_empty(){"Brak / domyślny".into()}else{n.clone()}).collect();
+        f.add(6812+i as u16,[108,y,254,120],"",Kind::Combo(labels,list.iter().position(|n|n==old).unwrap_or(0)));
+    }
+    f.label([8,101,354,25],"Nazwy: do 31 bajtów w kodowaniu gry. Portrety wybierane z BMP zapisanych w tej mapie.");
+    f.buttons([252,140,50,14],[312,140,50,14]);f
+}
+fn identity_values(v:&[u32],small:&[String],large:&[String])->Option<Identity>{
+    // Controls are returned in form order; every text is length-prefixed UTF-16.
+    let mut at=0usize;
+    let mut take_text=||{
+        let n=*v.get(at)? as usize;at+=1;
+        let end=at.checked_add(n)?;let chars=v.get(at..end)?.iter().map(|&u|u16::try_from(u).ok()).collect::<Option<Vec<_>>>()?;
+        at=end;String::from_utf16(&chars).ok()
+    };
+    let name=take_text()?;let subtitle=take_text()?;
+    if v.len()!=at+2{return None;}
+    Some(Identity{name,subtitle,portrait:small.get(v[at]as usize)?.clone(),portrait_large:large.get(v[at+1]as usize)?.clone()})
+}
+pub fn object_identity(owner:isize,id:u16,old:&Identity,mut small:Vec<String>,mut large:Vec<String>)->Dialog<Identity>{
+    for (list,prev) in [(&mut small,&old.portrait),(&mut large,&old.portrait_large)]{
+        list.sort();list.dedup();list.retain(|n|!n.is_empty());list.insert(0,String::new());
+        if !list.contains(prev){list.push(prev.clone());}
+    }
+    match show(owner,identity_form(id,old,&small,&large)){
+        Dialog::Accepted(v)=>identity_values(&v,&small,&large).map_or(Dialog::Unavailable,Dialog::Accepted),
+        Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+    }
+}
 pub fn object_stats(owner:isize,label:&str,id:u16,player:u8,stats:ObjectStats)->Dialog<ObjectStats>{
     match show(owner,stats_form(label,id,player,stats)){
         Dialog::Accepted(v) if v.len()==7&&v.iter().all(|n|*n<=65535)&&v[4]<=255=>
@@ -1061,6 +1109,16 @@ mod trigger_dialog_tests{
         assert_eq!(status_values(&[0,1,0],&players),Some(TriggerAction::Status{kingdom:2,cannot_win:true,cannot_lose:false}));
         assert!(status_values(&[0,2,0],&players).is_none());
         assert!(!template(&status_form(&players)).is_empty());
+    }
+    #[test]
+    fn editor_hero_identity_dialog(){
+        let small=vec![String::new(),"userweles.bmp".into()];let large=vec![String::new()];
+        let old=Identity{name:"Weles".into(),subtitle:"Strażnik".into(),portrait:small[1].clone(),portrait_large:String::new()};
+        assert!(!template(&identity_form(1,&old,&small,&large)).is_empty());
+        let mut v=vec![];
+        for name in [&old.name,&old.subtitle]{let chars=name.encode_utf16().map(u32::from).collect::<Vec<_>>();v.push(chars.len()as u32);v.extend(chars);}
+        v.extend([1,0]);
+        assert_eq!(identity_values(&v,&small,&large),Some(old));
     }
     #[test]
     fn editor_scenario_ai_dialog(){
