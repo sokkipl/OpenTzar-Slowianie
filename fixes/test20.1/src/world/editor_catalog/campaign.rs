@@ -109,6 +109,43 @@ impl Draft{
         }
         Ok(result)
     }
+    /// Carry-over uses case-insensitive names, not object IDs. Missing
+    /// heroes are warnings: a story can deliberately retire a character.
+    pub fn hero_report(&self)->Result<String>{
+        use std::fmt::Write as _;
+        let links=self.links()?;
+        let mut maps=Vec::new();
+        let mut report=String::from("Bohaterowie przenoszeni między misjami\n");
+        for mission in &self.missions{
+            let w=Workspace::open(mission.raw.clone())?;
+            let mut names:BTreeMap<String,Vec<String>>=BTreeMap::new();
+            for o in &w.state.mission.objects{
+                if o.flags&crate::world::FLAG_CARRIED==0{continue;}
+                let label=format!("#{}: {}",o.id,o.name);
+                if o.name.trim().is_empty(){let _=writeln!(report,"{}: brak nazwy ({label})",mission.name);continue;}
+                names.entry(o.name.to_ascii_lowercase()).or_default().push(label);
+            }
+            let _=writeln!(report,"\n{}: {} nazw bohaterów",mission.name,names.len());
+            for group in names.values(){
+                let _=writeln!(report,"  {}{}",group.join(", "),if group.len()>1{" – UWAGA: powtórzona nazwa"}else{""});
+            }
+            maps.push(names);
+        }
+        for (i,targets) in links.iter().enumerate(){
+            for &j in targets{
+                let _=writeln!(report,"\n{} → {}",self.missions[i].name,self.missions[j].name);
+                for (name,group) in &maps[i]{
+                    let status=match maps[j].get(name){
+                        Some(next) if next.len()==1&&group.len()==1=>"dopasowanie",
+                        Some(_)=>"niejednoznaczne dopasowanie",
+                        None=>"brak odpowiednika w kolejnej misji",
+                    };
+                    let _=writeln!(report,"  {name}: {status}");
+                }
+            }
+        }
+        Ok(report)
+    }
     pub fn validate(&self)->Result<()>{
         if self.description.trim().is_empty(){return Err("Wpisz tytuł kampanii w pierwszej linii opisu".into());}
         encoded(&self.description,500)?;
@@ -240,6 +277,12 @@ mod tests{
         let original=Workspace::open(linked_source).unwrap();
         assert!(matches!(&original.state.mission.script.actions[1].value,Action::Win(..)));
         assert_eq!(Draft::open(&raw).unwrap(),d);
+    }
+    #[test]
+    fn editor_campaign_empty_hero_report(){
+        let mut d=Draft{description:"Test".into(),missions:vec![]};
+        d.import("Pierwsza",newmap::create(64,"grass").unwrap()).unwrap();
+        assert!(d.hero_report().unwrap().contains("Pierwsza: 0 nazw bohaterów"));
     }
     #[test]
     fn editor_campaign_missing_link_rejected(){
