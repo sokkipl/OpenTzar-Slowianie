@@ -1,0 +1,10 @@
+OPENTZAR – SZYKI TEST01  (Windows x64, prywatny prototyp)
+
+1. Launcher → Graj → Otwórz folder gry. Zamknij grę.
+2. Skopiuj cały folder OpenTzar WMP-1.2 do osobnego miejsca. Nie używaj folderu GOG.
+3. Rozpakuj ZIP do tej kopii, obok OpenTzar.exe. Uruchom START_SZYKI_TEST.cmd.
+4. Zaznacz swoje jednostki lądowe. Kliknij Szyki (trzy hełmy), wybierz ikonę z kropkami i kliknij prawym na pustym terenie. Ponowny wybór aktywnego szyku przywraca zwykły ruch; ponowne zaznaczenie czyści wybór.
+
+Szyki działają dla gracza, przy pojedynczym rozkazie marszu (nie dla Szifta, ataku, AI czy statków). Jednostki idą wyznaczonymi trasami i składają szyk u celu, nie próbują przejść całą szerokością przez bramę. Gdy układu nie da się ustawić przy celu, gra przechodzi na zwykłą zbiórkę. Brak bonusów do statystyk. WMP-1.2 i launcher publiczny pozostają nienaruszone; CMD włącza moduły tylko dla tego uruchomienia.
+
+Próba: 20 piechurów i 5 łuczników, potem 5 piechurów i 20 łuczników. Linia powinna dać piechotę z przodu. Sprawdź klin, zamknięty lub niepełny żółw, układ 2+2 oraz jeden marsz za bramę, klikając w wolne miejsce po drugiej stronie.
