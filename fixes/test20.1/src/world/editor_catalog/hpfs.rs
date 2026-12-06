@@ -209,12 +209,18 @@ pub(super) fn portrait_member(name:&[u8])->bool{
     name.len()<=63&&name.starts_with(b"userotportrait_")&&name.ends_with(b".bmp")&&
         name[15..name.len()-4].iter().all(|b|b.is_ascii_digit()||*b==b'_')&&name.len()>19
 }
+pub(super) fn story_member(name:&[u8])->bool{
+    let Some(rest)=name.strip_prefix(b"userotevent_")else{return false;};
+    let number=rest.strip_suffix(b".wav").or_else(||rest.strip_suffix(b".mid")).or_else(||rest.strip_suffix(b".bmp"));
+    number.is_some_and(|n|!n.is_empty()&&n.len()<=10&&n.iter().all(u8::is_ascii_digit))
+}
+pub(super) fn editor_asset_member(name:&[u8])->bool{portrait_member(name)||story_member(name)}
 pub fn set_root_member(raw: &[u8], name: &str, bytes: Vec<u8>) -> EditResult<Vec<u8>> {
     let old = read(raw)?;
     let key = name.as_bytes().to_vec();
-    if name != super::super::wmp_compat::MEMBER && !portrait_member(&key) { return Err("invalid extension name"); }
+    if name != super::super::wmp_compat::MEMBER && !editor_asset_member(&key) { return Err("invalid extension name"); }
     if let Some(old)=old.files.get(&key) {
-        if portrait_member(&key){
+        if editor_asset_member(&key){
             if old.data==bytes{return Ok(raw.to_vec());}
             return Err("portrait member must not overwrite existing image");
         }
