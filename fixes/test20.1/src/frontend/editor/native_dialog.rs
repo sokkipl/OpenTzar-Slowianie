@@ -585,7 +585,7 @@ fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
 fn campaign_file(owner:isize,folder:&Path,save:bool,wcm:bool)->retzar::Result<Option<PathBuf>>{
     let folder=folder.to_path_buf();
     std::thread::spawn(move||if wcm{super::file_dialog::choose_campaign(save,Some(&folder),owner)}else{super::file_dialog::choose(save,Some(&folder),owner)})
-        .join().map_err(|_|retzar::invalid("Błąd okna wyboru pliku"))?
+        .join().map_err(|_|std::io::Error::other("Błąd okna wyboru pliku"))?
 }
 fn require_extension(path:&Path,ext:&str)->retzar::Result<()>{
     if !path.extension().is_some_and(|e|e.eq_ignore_ascii_case(ext)){return Err(format!("Wymagany plik .{ext}").into());}
