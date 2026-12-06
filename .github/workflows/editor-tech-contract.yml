@@ -1,0 +1,45 @@
+name: OpenTzar technology restriction contract
+on:
+  push:
+    branches: [dev/editor-tech-01]
+    paths:
+      - '.github/workflows/editor-tech-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble exact editor source
+        shell: pwsh
+        run: |
+          python scripts/assemble_editor_wmp.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Inspect campaign catalog, transitions, archive and editor contracts
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import re
+          root = Path("build-editor/src/src")
+          for p in sorted(root.rglob("*.rs")):
+              if "editor_catalog" in str(p) or p.name.endswith("_tests.rs"): continue
+              lines=p.read_text(encoding="utf-8").splitlines()
+              hits=set()
+              for i,line in enumerate(lines):
+                  if re.search(r"(?i)(struct Kingdom|fn read_kingdom|kingdominfo|techlevel|disabled_(units|buildings|tech)|forbidden|prohibit|tech_mask|research_mask|allowed_(units|buildings|tech)|fn (can_research|can_train|can_build|available_tech|tech_available|is_researched)\b|\.restrictions\b)",line):
+                      hits.update(range(max(0,i-5),min(len(lines),i+35)))
+              if hits:
+                  print(f"--- {p.relative_to(root)} ---")
+                  for i in sorted(hits): print(f"{i+1}: {lines[i]}")
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
