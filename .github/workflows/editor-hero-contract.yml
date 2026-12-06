@@ -24,7 +24,7 @@ jobs:
         run: |
           python scripts/assemble_editor_wmp.py build-editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Inspect campaign catalog, transitions, archive and editor contracts
+      - name: Inspect native hero and carried object contracts
         shell: pwsh
         run: |
           @'
