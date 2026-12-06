@@ -465,6 +465,30 @@ impl Workspace{
         }
         Ok(Proposal{state:next,selected})
     }
+    pub fn ai_settings(&self,player:u8)->crate::Result<super::ai_settings::Settings>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        super::ai_settings::read(data(&archive,&key(&s.grid,"kingdominfo"))?,&s.mission,player)
+    }
+    pub fn propose_ai(&self,player:u8,value:&super::ai_settings::Settings)->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+        let kn=key(&s.grid,"kingdominfo");
+        let before=data(&archive,&kn)?;
+        let bytes=super::ai_settings::patch(before,&s.mission,player,value)?;
+        if bytes==before{return decode(s.bytes.clone());}
+        let next=self.rewrite(&archive,BTreeMap::from([(kn.clone(),bytes.clone())]))?;
+        let checked=hpfs::read(&next.bytes)?;
+        if data(&checked,&kn)?!=bytes.as_slice()||
+            super::ai_settings::read(&bytes,&next.mission,player)?!=*value||
+            next.mission.script!=s.mission.script||
+            !super::technology::same_rules(&next.mission,&s.mission)||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+            archive.files.iter().any(|(k,m)|k!=&kn&&checked.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Zmiana AI naruszyła dane mapy".into());
+        }
+        Ok(next)
+    }
     pub fn technology_lists(&self)->crate::Result<super::technology::Lists>{
         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
         super::technology::read(&archive,&s.grid,&s.mission)
@@ -1047,6 +1071,7 @@ impl Workspace{
             if checked.grid.cells!=expected.grid.cells || checked.grid.side!=expected.grid.side ||
                 checked.mission.script!=expected.mission.script ||
                 !super::technology::same_rules(&checked.mission,&expected.mission) ||
+                !super::ai_settings::same_ai(&checked.mission,&expected.mission) ||
                 checked.mission.objects.len()!=expected.mission.objects.len() ||
                 checked.mission.objects.iter().zip(&expected.mission.objects).any(|(a,b)|!same_object(a,b)){
                 return Err(io::Error::new(io::ErrorKind::InvalidData,"Kontrola zapisu nieudana"));
