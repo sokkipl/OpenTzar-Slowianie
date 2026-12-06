@@ -1054,6 +1054,37 @@ impl Workspace{
         }
         Ok(next)
     }
+    pub fn equipment(&self,id:u16)->crate::Result<super::hero::Equipment>{
+        let s=&self.state;let o=&s.mission.objects[object_pos(s,id)?];
+        if o.class!=class::ITEM_PLUSPLUS||!o.selectable()||o.owner!=0||o.flags!=0{return Err("Wskaż niezależny przedmiot wyposażenia na ziemi".into());}
+        let a=hpfs::read(&s.bytes)?;
+        let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
+        let r=recs.get(object_pos(s,id)?).ok_or("Brak rekordu")?;
+        if !copy_record_safe(r,o){return Err("Nieobsługiwany rekord przedmiotu".into());}
+        super::hero::equipment(&r.payload)
+    }
+    pub fn propose_equipment(&self,id:u16,value:super::hero::Equipment)->crate::Result<State>{
+        self.equipment(id)?;
+        let s=&self.state;let a=hpfs::read(&s.bytes)?;let i=object_pos(s,id)?;
+        let on=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+        let mut recs=records::decode(data(&a,&on)?,h)?;
+        super::hero::patch_equipment(&mut recs[i].payload,value)?;
+        let (objects,header)=records::encode(&recs,h)?;
+        if header!=h{return Err("Zmieniono nagłówek".into());}
+        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&on)?!=objects.as_slice()||next.mission.script!=s.mission.script||
+            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            a.files.iter().any(|(k,m)|k!=&on&&check.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Zmiana wyposażenia naruszyła dane mapy".into());
+        }
+        for (j,(before,after)) in s.mission.objects.iter().zip(&next.mission.objects).enumerate(){
+            let mut expected=before.clone();if j==i{super::hero::patch_equipment(&mut expected.data,value)?;}
+            if !same_object(&expected,after){return Err("Silnik nie potwierdził wyposażenia".into());}
+        }
+        Ok(next)
+    }
     pub fn unit_level(&self,id:u16)->crate::Result<u16>{
         let s=&self.state;let a=hpfs::read(&s.bytes)?;let i=object_pos(s,id)?;
         let o=&s.mission.objects[i];let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
