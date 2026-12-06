@@ -8,7 +8,7 @@ pub enum TriggerWhen{Start,Destroyed(u16),GroupDestroyed{ids:Vec<u16>,all:bool},
 pub const MAX_DELAY_SECONDS:u32=86_400;
 pub const MIN_WAVE_SECONDS:u32=10;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum TriggerAction{Message(String),Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation},LoadMap(String),Status{kingdom:u8,cannot_win:bool,cannot_lose:bool},Destroy{ids:Vec<u16>},Lock{ids:Vec<u16>,unlock:bool}}
+pub enum TriggerAction{Message(String),Conversation(String),Story{message:String,image:String,sound:String,music:String,seconds:u32,close:bool},Win(u8),Lose(u8),Spawn{class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4]},Move{ids:Vec<u16>,rect:[u16;4]},Owner{ids:Vec<u16>,owner:u8},Patrol{ids:Vec<u16>,rect:[u16;4]},Attack{ids:Vec<u16>,target:u16},AddQuest(String),RemoveQuest(String),Diplomacy{from:u8,to:u8,relation:DiplomaticRelation},LoadMap(String),Status{kingdom:u8,cannot_win:bool,cannot_lose:bool},Destroy{ids:Vec<u16>},Lock{ids:Vec<u16>,unlock:bool}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum DiplomaticRelation{Enemy,Neutral,Ally}
 impl DiplomaticRelation{
@@ -201,6 +201,13 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
         }
     };
     let (kind,body,expected_action)=match &trigger.action{
+        TriggerAction::Conversation(name)=>{
+            if !valid_conversation_name(name){return Err("Nieprawidłowa nazwa rozmowy".into());}
+            (20,text(name)?,Action::Conversation(name.clone()))
+        }
+        TriggerAction::Story{message,image,sound,music,seconds,close}=>{
+            let (body,action)=story_body(message,image,sound,music,*seconds,*close)?;(14,body,action)
+        }
         TriggerAction::Message(message)=>{
             let message=validate_message(message)?;
             let mut body=text(message)?;body.extend(text("")?);body.extend(text("OpenTzar")?);
@@ -291,6 +298,21 @@ fn parsed_members(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Scri
     }
     if parsed.rules.iter().any(|r|r.actions.iter().any(|a|parsed.action(a).is_none())){return Err("Brak akcji reguły".into());}
     Ok(parsed)
+}
+pub fn valid_conversation_name(name:&str)->bool{
+    !name.is_empty()&&name.len()<=31&&name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
+}
+fn story_body(message:&str,image:&str,sound:&str,music:&str,seconds:u32,close:bool)->Res<(Vec<u8>,Action)>{
+    let message=validate_message(message)?;
+    if seconds>MAX_DELAY_SECONDS||close&&seconds==0{return Err("Automatyczne zamknięcie wymaga dodatniego czasu".into());}
+    for path in [image,sound,music]{
+        if path.len()>127||path.chars().any(|c|c.is_control())||path.contains("..")||path.contains(':')||path.starts_with('/')||path.starts_with('\\'){return Err("Nieprawidłowa ścieżka zasobu mapy".into());}
+    }
+    let time=(seconds*1000).to_string();
+    let mut body=text(message)?;
+    for v in [image,sound,music,time.as_str()]{body.extend(text(v)?);}
+    body.push(u8::from(close));
+    Ok((body,Action::Story{text:message.into(),image:image.into(),sound:sound.into(),music:music.into(),time,close}))
 }
 fn message_record(name:&str,message:&str)->Res<Vec<u8>>{
     let mut body=text(validate_message(message)?)?;
@@ -425,6 +447,14 @@ fn canonical_removals(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
         if repeat&&!matches!(&a.value,Action::Spawn{..}){return Err(reject().into());}
         if i+1<main.len()&&matches!(&a.value,Action::Win(..)|Action::Lose(..)|Action::LoadMap(_)){return Err("Akcja kończąca musi być ostatnia".into());}
         let (raw,label)=match &a.value{
+            Action::Conversation(name) if valid_conversation_name(name)=>(record(&an,20,&text(name)?)?,format!("Rozmowa: {name}")),
+            Action::Story{text:msg,image,sound,music,time,close}=>{
+                let ms=time.parse::<u32>().map_err(|_|reject())?;
+                if ms%1000!=0||time!=&ms.to_string(){return Err(reject().into());}
+                let (body,value)=story_body(msg,image,sound,music,ms/1000,*close)?;
+                if a.value!=value{return Err(reject().into());}
+                (record(&an,14,&body)?,format!("Narracja: {}",msg.chars().take(48).collect::<String>()))
+            }
             Action::Message{text:msg,image,title} if image.is_empty()&&title=="OpenTzar"=>(message_record(&an,msg)?,format!("Komunikat: {}",msg.chars().take(48).collect::<String>())),
             Action::Win(mask,extra)|Action::Lose(mask,extra) if extra.is_empty()&&mask.is_power_of_two()&&*mask<=128=>{
                 let win=matches!(&a.value,Action::Win(..));
@@ -557,6 +587,8 @@ pub fn editable_steps(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<
             let a=parsed.actions.iter().find(|a|&a.name==name).ok_or("Brak akcji")?;
             let label=match &a.value{
                 Action::Message{text,..}=>format!("Komunikat: {text}"),
+                Action::Conversation(name)=>format!("Rozmowa: {name}"),
+                Action::Story{text,..}=>format!("Narracja: {text}"),
                 Action::AddQuest{text,..}=>format!("Cel: {text}"),
                 Action::RemoveQuest(n)=>format!("Zakończ cel {n}"),
                 Action::Win(..)=>"Zwycięstwo".into(),
@@ -794,6 +826,19 @@ mod tests{
         assert_eq!(p.actions[4].value,Action::Destroy(Selector{all:false,ids:vec![42],..Default::default()}));
         assert_eq!(removable_triggers(&d.header,&d.events,&d.actions,&d.rules).unwrap().len(),4);
         assert!(outcome_event(0,false).is_err());
+    }
+    #[test]
+    fn editor_trigger_event_story_and_dialogue(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(5),action:TriggerAction::Conversation("ot_talk_1".into())}).unwrap();
+        let story=TriggerAction::Story{message:"Bitwa".into(),image:"user.bmp".into(),sound:"voice.wav".into(),music:"theme.mid".into(),seconds:10,close:true};
+        let b=append_to_rule(&a.header,&a.events,&a.actions,&a.rules,"ot_rule_1",&story).unwrap();
+        let p=parsed_members(&b.header,&b.events,&b.actions,&b.rules).unwrap();
+        assert_eq!(p.actions[1].value,Action::Conversation("ot_talk_1".into()));
+        assert_eq!(p.actions[2].value,Action::Story{text:"Bitwa".into(),image:"user.bmp".into(),sound:"voice.wav".into(),music:"theme.mid".into(),time:"10000".into(),close:true});
+        assert_eq!(editable_steps(&b.header,&b.events,&b.actions,&b.rules).unwrap()[0].1.len(),2);
+        let c=remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"ot_rule_1").unwrap();
+        assert!(parsed_members(&c.header,&c.events,&c.actions,&c.rules).unwrap().actions.is_empty());
     }
     #[test]
     fn editor_trigger_pack_stable_order_and_remove(){
