@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,KingdomTechnology,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,AppendTriggerAction,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,AppendTriggerAction,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -325,9 +325,30 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
+}
+fn ai_catalogue(assets:&retzar::assets::GameAssets,catalog:&retzar::gameplay::Catalog)->Vec<(String,String)>{
+    use world::editor_catalog::ai_settings::valid_script;
+    let mut items=std::collections::BTreeMap::new();
+    let ini=retzar::assets::Ini::parse(&assets.get("DATA/AI/AI.INI").unwrap_or_default());
+    for (label,file) in ini.entries("scripts"){
+        let normalized=file.replace('\\',"/");
+        let leaf=normalized.rsplit('/').next().unwrap_or("").trim();
+        if valid_script(leaf)&&!leaf.is_empty()&&catalog.ai.compile(leaf).is_ok(){
+            items.insert(leaf.to_ascii_lowercase(),(leaf.to_owned(),format!("{label} [{leaf}]")));
+        }
+    }
+    for file in catalog.ai.files(){
+        let normalized=file.replace('\\',"/");
+        if !normalized.to_ascii_lowercase().starts_with("data/ai/"){continue;}
+        let leaf=&normalized[8..];
+        if valid_script(leaf)&&!leaf.is_empty()&&catalog.ai.compile(leaf).is_ok(){
+            items.entry(leaf.to_ascii_lowercase()).or_insert_with(||(leaf.to_owned(),leaf.to_owned()));
+        }
+    }
+    std::iter::once((String::new(),"Domyślny skrypt gry".into())).chain(items.into_values()).collect()
 }
 fn technology_catalogue(e:&Editor)->Result<[Vec<(String,String)>;5]>{
     use world::editor_catalog::technology::valid_name;
@@ -415,6 +436,41 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
                 }
                 native_dialog::Dialog::Unavailable=>{e.page=Page::New;e.brush=Brush::Select;}
                 native_dialog::Dialog::Cancelled=>{}
+            }
+            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+        }
+        Action::KingdomAi=>{
+            let owner=file_dialog::owner(w);
+            let result=(||->Result<_>{
+                let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8).filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
+                let player=match native_dialog::choose_ai_player(owner,&players){
+                    native_dialog::Dialog::Accepted(player)=>player,native_dialog::Dialog::Cancelled=>return Ok(None),
+                    _=>return Err("Brak dostępnych graczy lub natywnego okna".into()),
+                };
+                let old=e.edit.ai_settings(player)?;
+                let catalog=retzar::gameplay::Catalog::load(&e.assets)?;
+                let scripts=ai_catalogue(&e.assets,&catalog);
+                match native_dialog::ai_settings(owner,player,&old,&scripts){
+                    native_dialog::Dialog::Accepted(value) if value!=old=>{
+                        if value.computer{
+                            let rules=&e.edit.state.mission.game_rules;
+                            let name=if value.script.is_empty(){
+                                if rules.game_type==1&&rules.resource_level==2{"data/ai/dm.ais"}else{"data/ai/random.ais"}
+                            }else{value.script.as_str()};
+                            catalog.ai.compile(name).map_err(|err|format!("Nieprawidłowy skrypt AI: {err:?}"))?;
+                        }
+                        let next=e.edit.propose_ai(player,&value)?;
+                        let rendered=prepare(&e.assets,&next,&e.stem)?;
+                        Ok(Some((next,rendered)))
+                    }
+                    native_dialog::Dialog::Unavailable=>Err("Natywne okno AI niedostępne".into()),
+                    _=>Ok(None),
+                }
+            })();
+            match result{
+                Ok(Some((next,rendered)))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Zmieniono konfigurację AI królestwa.".into();}
+                Ok(None)=>{},
+                Err(err)=>{e.status=format!("Odrzucono zmiany AI: {err}");file_dialog::error(owner,&e.status);}
             }
             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
         }
