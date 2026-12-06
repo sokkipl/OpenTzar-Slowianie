@@ -330,49 +330,43 @@ fn raw_range(data:&[u8],name:&str)->Option<std::ops::Range<usize>>{
     }
     None
 }
+/// Return exact first-string record boundary without interpreting or
+/// reserializing title/image/other bytes from an original scenario.
+fn text_record(actions:&[u8],name:&str,kind:u16,old:&str)->Option<(std::ops::Range<usize>,usize)>{
+    let range=raw_range(actions,name)?;
+    let raw=actions.get(range.clone())?;
+    if u16::from_le_bytes([raw[32],raw[33]])!=kind{return None;}
+    let n=raw[36..].iter().position(|&b|b==0)?+1;
+    if crate::assets::legacy_text(&raw[36..36+n-1])!=old{return None;}
+    Some((range,36+n))
+}
+fn patch_text_record(actions:&[u8],range:std::ops::Range<usize>,end:usize,value:&str)->Res<Vec<u8>>{
+    let old=&actions[range];let mut new=old[..36].to_vec();
+    new.extend(text(value)?);new.extend_from_slice(&old[end..]);
+    let len=u16::try_from(new.len()-36)?;new[34..36].copy_from_slice(&len.to_le_bytes());Ok(new)
+}
 pub fn editable_messages(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,String)>>{
     let parsed=parsed_members(header,events,actions,rules)?;
-    let mut out=Vec::new();
-    for a in &parsed.actions{
-        let Some(serial)=a.name.strip_prefix("ot_action_").and_then(|n|n.parse::<u16>().ok())else{continue;};
-        if serial==0||a.name!=format!("ot_action_{serial}"){continue;}
-        let Action::Message{text:message,image,title}=&a.value else{continue;};
-        if !image.is_empty()||title!="OpenTzar"{continue;}
-        let refs=parsed.rules.iter().filter(|r|r.actions.iter().any(|n|n.eq_ignore_ascii_case(&a.name))).collect::<Vec<_>>();
-        if refs.len()!=1||refs[0].name!=format!("ot_rule_{serial}")||!(refs[0].actions.as_slice()==[a.name.clone()]|| (refs[0].condition=="1"&&refs[0].actions.as_slice()==[format!("ot_delay_{serial}"),a.name.clone()])){continue;}
-        let Some(range)=raw_range(actions,&a.name)else{continue;};
-        if message_record(&a.name,message).is_ok_and(|bytes|bytes.as_slice()==&actions[range]){
-            out.push((a.name.clone(),message.clone()));
+    Ok(parsed.actions.iter().filter_map(|a|{
+        match &a.value{
+            Action::Message{text:message,..} if text_record(actions,&a.name,15,message).is_some()=>Some((a.name.clone(),message.clone())),
+            _=>None,
         }
-    }
-    if let Ok(choices)=canonical_removals(header,events,actions,rules){
-        for choice in &choices{
-            for name in std::iter::once(&choice.action).chain(&choice.extras){
-                if let Some(a)=parsed.actions.iter().find(|a|&a.name==name){
-                    if let Action::Message{text:message,..}=&a.value{
-                        if !out.iter().any(|(n,_)|n==name){out.push((name.clone(),message.clone()));}
-                    }
-                }
-            }
-        }
-    }
-    Ok(out)
+    }).collect())
 }
 pub fn edit_message(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],name:&str,message:&str)->Res<Members>{
     let message=validate_message(message)?;
-    let choices=editable_messages(header,events,actions,rules)?;
-    if !choices.iter().any(|(n,_)|n==name){return Err("Akcja nie jest obsługiwanym komunikatem OpenTzara".into());}
-    let range=raw_range(actions,name).ok_or("Brak rekordu akcji")?;
-    let new_record=message_record(name,message)?;
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    let a=expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji")?;
+    let Action::Message{text:old,..}=&mut a.value else{return Err("Wymagany natywny komunikat".into());};
+    let (range,end)=text_record(actions,name,15,old).ok_or("Nieobsługiwany rekord komunikatu")?;
+    let new_record=patch_text_record(actions,range.clone(),end,message)?;
+    *old=message.into();
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
     result.actions.splice(range,new_record);
     let mut counts=script::counts(header);
-    // Keep the old maximum as a safe upper bound; expand only if needed.
     counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
     result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
-    let mut expected=parsed_members(header,events,actions,rules)?;
-    let a=expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji")?;
-    a.value=Action::Message{text:message.into(),image:String::new(),title:"OpenTzar".into()};
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji komunikatu".into());}
     Ok(result)
 }
@@ -662,35 +656,59 @@ pub(super) fn clipboard_ids_from_script(parsed:&Script)->BTreeSet<u16>{
     }
     ids
 }
-/// Edit only timers from completely canonical scripts; no foreign action references.
+/// Canonical timers retain their rule names. Imported scripts expose
+/// strictly literal Delay records by action name; expressions stay read-only.
+fn literal_timer(actions:&[u8],name:&str,value:&str)->Option<u32>{
+    let ms=value.parse::<u32>().ok()?;
+    if ms%1000!=0||!(1..=MAX_DELAY_SECONDS).contains(&(ms/1000))||value!=ms.to_string(){return None;}
+    let (range,end)=text_record(actions,name,27,value)?;
+    if end!=range.len(){return None;}Some(ms/1000)
+}
 pub fn editable_timers(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Vec<(String,u32)>>{
-    let choices=canonical_removals(header,events,actions,rules)?;
     let parsed=parsed_members(header,events,actions,rules)?;
-    let mut out=Vec::new();
-    for choice in choices{
-        if let Some(name)=choice.delay{
-            let action=parsed.actions.iter().find(|a|a.name==name).ok_or("Brak akcji czasu")?;
-            let Action::Delay(ms)=&action.value else{return Err("Nieprawidłowa akcja czasu".into());};
-            let seconds=ms.parse::<u32>()?/1000;
-            out.push((choice.rule,seconds));
+    let mut out=Vec::new();let mut known=BTreeSet::new();
+    if let Ok(choices)=canonical_removals(header,events,actions,rules){
+        for choice in choices{
+            if let Some(name)=choice.delay{
+                let a=parsed.actions.iter().find(|a|a.name==name).ok_or("Brak akcji czasu")?;
+                if let Action::Delay(ms)=&a.value{if let Some(seconds)=literal_timer(actions,&name,ms){known.insert(name);out.push((choice.rule,seconds));}}
+            }
+        }
+    }
+    for a in &parsed.actions{
+        if known.contains(&a.name){continue;}
+        if let Action::Delay(ms)=&a.value{
+            if let Some(seconds)=literal_timer(actions,&a.name,ms){out.push((a.name.clone(),seconds));}
         }
     }
     Ok(out)
 }
 pub fn edit_timer(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],rule:&str,seconds:u32)->Res<Members>{
     if !(1..=MAX_DELAY_SECONDS).contains(&seconds){return Err("Czas musi wynosić 1–86400 sekund".into());}
-    let choice=canonical_removals(header,events,actions,rules)?.into_iter().find(|r|r.rule==rule).ok_or("Brak wyzwalacza")?;
-    if choice.keep.is_some()&&seconds<MIN_WAVE_SECONDS{return Err("Odstęp fal musi wynosić co najmniej 10 sekund".into());}
-    let name=choice.delay.ok_or("Wyzwalacz nie jest czasowy")?;
-    let range=raw_range(actions,&name).ok_or("Brak akcji czasu")?;
+    if !editable_timers(header,events,actions,rules)?.iter().any(|(name,_)|name==rule){return Err("Brak obsługiwanego zegara".into());}
+    let choice=canonical_removals(header,events,actions,rules).ok().and_then(|v|v.into_iter().find(|r|r.rule==rule));
+    let name=if let Some(choice)=choice{
+        if choice.keep.is_some()&&seconds<MIN_WAVE_SECONDS{return Err("Odstęp fal musi wynosić co najmniej 10 sekund".into());}
+        choice.delay.ok_or("Wyzwalacz nie jest czasowy")?
+    }else{rule.to_owned()};
+    let mut expected=parsed_members(header,events,actions,rules)?;
+    // A foreign repeating rule may reference this delay: require the same
+    // conservative minimum whenever any consuming rule has KeepRule.
+    if seconds<MIN_WAVE_SECONDS&&expected.rules.iter().any(|r|r.actions.iter().any(|n|n.eq_ignore_ascii_case(&name))&&
+        r.actions.iter().any(|n|expected.actions.iter().any(|a|a.name.eq_ignore_ascii_case(n)&&matches!(&a.value,Action::KeepRule)))){
+        return Err("Odstęp cyklu musi wynosić co najmniej 10 sekund".into());
+    }
+    let a=expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji czasu")?;
+    let Action::Delay(old)=&mut a.value else{return Err("Nieobsługiwany zegar".into());};
+    let (range,end)=text_record(actions,&name,27,old).ok_or("Nieobsługiwany rekord czasu")?;
     let duration=(seconds*1000).to_string();
+    let new_record=patch_text_record(actions,range.clone(),end,&duration)?;
+    *old=duration;
     let mut result=Members{header:header.to_vec(),events:events.to_vec(),actions:actions.to_vec(),rules:rules.to_vec()};
-    result.actions.splice(range,record(&name,27,&text(&duration)?)?);
+    result.actions.splice(range,new_record);
     let mut counts=script::counts(header);
     counts[3]=counts[3].max(strict_lengths(&result.actions,counts[1])? as u16);
     result.header[18..20].copy_from_slice(&counts[3].to_le_bytes());
-    let mut expected=parsed_members(header,events,actions,rules)?;
-    expected.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji czasu")?.value=Action::Delay(duration);
     if Script::parse(counts,&result.events,&result.actions,&result.rules)?!=expected{return Err("Silnik nie potwierdził edycji czasu".into());}
     Ok(result)
 }
@@ -1146,6 +1164,24 @@ mod tests{
         assert!(remove_trigger(&b.header,&b.events,&b.actions,&b.rules,"missing").is_err());
         let mut foreign=b.rules.clone();foreign[0]=b'x';
         assert!(remove_trigger(&b.header,&b.events,&b.actions,&foreign,"ot_rule_2").is_err());
+    }
+    #[test]
+    fn editor_trigger_imported_message_and_literal_delay(){
+        let h=vec![0;1570];
+        let a=append(&h,&[],&[],&[],&Trigger{when:TriggerWhen::After(15),action:TriggerAction::Message("Witaj".into())}).unwrap();
+        let mut actions=a.actions.clone();
+        let range=raw_range(&actions,"ot_action_1").unwrap();
+        let mut body=text("Stary tekst").unwrap();body.extend(text("portrait.bmp").unwrap());body.extend(text("Kapitan").unwrap());
+        actions.splice(range,record("ot_action_1",15,&body).unwrap());
+        let mut rules=a.rules.clone();rules[0]=b'x';
+        let b=edit_message(&a.header,&a.events,&actions,&rules,"ot_action_1","Nowy tekst").unwrap();
+        let p=parsed_members(&b.header,&b.events,&b.actions,&b.rules).unwrap();
+        assert_eq!(p.actions[1].value,Action::Message{text:"Nowy tekst".into(),image:"portrait.bmp".into(),title:"Kapitan".into()});
+        assert_eq!(b.rules,rules);assert_eq!(b.events,a.events);
+        assert_eq!(editable_timers(&b.header,&b.events,&b.actions,&b.rules).unwrap(),vec![("ot_delay_1".into(),15)]);
+        let c=edit_timer(&b.header,&b.events,&b.actions,&b.rules,"ot_delay_1",30).unwrap();
+        assert_eq!(parsed_members(&c.header,&c.events,&c.actions,&c.rules).unwrap().actions[0].value,Action::Delay("30000".into()));
+        assert_eq!(c.rules,rules);
     }
     #[test]
     fn editor_trigger_edit_message(){
