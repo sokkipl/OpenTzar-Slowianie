@@ -282,8 +282,8 @@ impl Workspace{
         let original=hpfs::read(&self.original)?;
         let mut replacements=BTreeMap::new();
         let hn=key(&self.state.grid,"header");
-        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
-        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext"].map(|s|key(&self.state.grid,s));
+        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
+        let allowed=["objects","header","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv"].map(|s|key(&self.state.grid,s));
         if original.files.keys().any(|k|!a.files.contains_key(k))||
             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::portrait_member(k))||
             changes.keys().any(|k|!allowed.contains(k)){
@@ -596,9 +596,52 @@ impl Workspace{
     }
     /// Parse through the same interpreter as the game. Do not silently use the
     /// empty fallback script installed by the map loader on a malformed member.
+    pub fn story_assets(&self)->crate::Result<[Vec<String>;3]>{
+        let a=hpfs::read(&self.state.bytes)?;
+        let mut lists:[Vec<String>;3]=std::array::from_fn(|_|vec![String::new()]);
+        for (k,m) in &a.files{
+            let Ok(name)=std::str::from_utf8(k)else{continue;};
+            if name.len()>127||name.contains(".."){continue;}
+            if name.ends_with(".bmp")&&m.data.len()<=1024*1024&&crate::bitmap::Bitmap::decode(&m.data,false).is_ok(){lists[0].push(name.into());}
+            if name.ends_with(".wav")&&m.data.starts_with(b"RIFF")&&m.data.get(8..12)==Some(b"WAVE"){lists[1].push(name.into());}
+            if (name.ends_with(".mid")||name.ends_with(".midi"))&&m.data.starts_with(b"MThd"){lists[2].push(name.into());}
+        }
+        Ok(lists)
+    }
+    pub fn propose_conversation(&self,name:&str,lines:&[super::conversations::Line])->crate::Result<State>{
+        let s=&self.state;let archive=hpfs::read(&s.bytes)?;let k=key(&s.grid,"conv");
+        if s.mission.conversation_error.is_some(){return Err("Nie można zmieniać uszkodzonych rozmów".into());}
+        for line in lines{
+            let o=&s.mission.objects[object_pos(s,line.speaker)?];
+            if !o.selectable()||!class::is_unit(o.class){return Err("Rozmówca musi być istniejącą jednostką".into());}
+        }
+        let raw=archive.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+        let bytes=super::conversations::append(raw,name,lines)?;
+        let next=self.rewrite(&archive,BTreeMap::from([(k.clone(),bytes.clone())]))?;
+        let check=hpfs::read(&next.bytes)?;
+        if data(&check,&k)?!=bytes.as_slice()||next.mission.conversation_error.is_some()||
+            next.mission.conversations.len()!=s.mission.conversations.len()+1||
+            next.mission.conversations.last().is_none_or(|c|c.name!=name)||
+            next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+            next.mission.objects.len()!=s.mission.objects.len()||
+            next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+            archive.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+            return Err("Silnik nie potwierdził rozmowy".into());
+        }
+        Ok(next)
+    }
     fn validate_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<()>{
         use super::triggers::{TriggerWhen,TriggerAction};
         let s=&self.state;
+        if let TriggerAction::Conversation(name)=&trigger.action{
+            if s.mission.conversation_error.is_some()||s.mission.conversations.iter().filter(|c|c.name.eq_ignore_ascii_case(name)).count()!=1{return Err("Wybierz istniejącą jednoznaczną rozmowę".into());}
+        }
+        if let TriggerAction::Story{image,sound,music,..}=&trigger.action{
+            let lists=self.story_assets()?;
+            for (name,list) in [image,sound,music].into_iter().zip(&lists){
+                if !list.contains(name){return Err("Wybierz istniejący zasób mapy".into());}
+            }
+        }
         if let TriggerWhen::Destroyed(id)|TriggerWhen::Exists(id)=trigger.when{
             let i=object_pos(s,id)?;
             if !s.mission.objects[i].selectable()||s.mission.objects[i].health==0{return Err("Wskaż istniejący obiekt".into());}
