@@ -1,7 +1,7 @@
 //! Windows native WMP open/save dialogs; no shell or PowerShell dependency.
 use std::path::{Path,PathBuf};
 #[cfg(windows)]
-fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrait:bool)->retzar::Result<Option<PathBuf>>{
+fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrait:bool,media:bool)->retzar::Result<Option<PathBuf>>{
     use std::{ffi::{c_void,OsString},os::windows::ffi::{OsStrExt,OsStringExt}};
     #[repr(C)]
     struct Ofn {
@@ -33,9 +33,9 @@ fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrai
         if hr<0{return Err(format!("Inicjalizacja okna wyboru pliku: 0x{hr:08X}").into());}
         Some(Apartment)
     };
-    let filter:Vec<u16>=if portrait{"Portret BMP (*.bmp)\0*.bmp\0\0"}else if campaign{"Kampanie Tzara (*.wcm)\0*.wcm\0\0"}else{"Mapy Tzara (*.wmp)\0*.wmp\0\0"}.encode_utf16().collect();
-    let title:Vec<u16>=if portrait{"Importuj portret BMP\0"}else{match (campaign,save){(true,true)=>"Zapisz kopię kampanii WCM\0",(true,false)=>"Otwórz kampanię WCM\0",(false,true)=>"Zapisz nową mapę\0",(false,false)=>"Otwórz mapę WMP\0"}}.encode_utf16().collect();
-    let ext:Vec<u16>=if portrait{"bmp\0"}else if campaign{"wcm\0"}else{"wmp\0"}.encode_utf16().collect();
+    let filter:Vec<u16>=if media{"Zasoby narracji (*.bmp;*.wav;*.mid;*.midi)\0*.bmp;*.wav;*.mid;*.midi\0\0"}else if portrait{"Portret BMP (*.bmp)\0*.bmp\0\0"}else if campaign{"Kampanie Tzara (*.wcm)\0*.wcm\0\0"}else{"Mapy Tzara (*.wmp)\0*.wmp\0\0"}.encode_utf16().collect();
+    let title:Vec<u16>=if media{"Importuj zasób narracji\0"}else if portrait{"Importuj portret BMP\0"}else{match (campaign,save){(true,true)=>"Zapisz kopię kampanii WCM\0",(true,false)=>"Otwórz kampanię WCM\0",(false,true)=>"Zapisz nową mapę\0",(false,false)=>"Otwórz mapę WMP\0"}}.encode_utf16().collect();
+    let ext:Vec<u16>=if media{"\0"}else if portrait{"bmp\0"}else if campaign{"wcm\0"}else{"wmp\0"}.encode_utf16().collect();
     let directory=initial.map(|p|p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
     let mut buffer=vec![0u16;32768];
     let mut ofn:Ofn=unsafe{std::mem::zeroed()};
@@ -56,9 +56,9 @@ fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrai
     Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..n]))))
 }
 #[cfg(not(windows))]
-fn choose_type(save:bool,_initial:Option<&Path>,_owner:isize,campaign:bool,portrait:bool)->retzar::Result<Option<PathBuf>>{
+fn choose_type(save:bool,_initial:Option<&Path>,_owner:isize,campaign:bool,portrait:bool,media:bool)->retzar::Result<Option<PathBuf>>{
     let mut cmd=std::process::Command::new("zenity");
-    cmd.args(["--file-selection",if portrait{"--file-filter=Portret BMP | *.bmp"}else if campaign{"--file-filter=Kampanie Tzara | *.wcm"}else{"--file-filter=Mapy Tzara | *.wmp"}]);
+    cmd.args(["--file-selection",if media{"--file-filter=Zasoby narracji | *.bmp *.wav *.mid *.midi"}else if portrait{"--file-filter=Portret BMP | *.bmp"}else if campaign{"--file-filter=Kampanie Tzara | *.wcm"}else{"--file-filter=Mapy Tzara | *.wmp"}]);
     if save{cmd.args(["--save","--confirm-overwrite"]);}
     let out=cmd.output()?;
     if out.status.code()==Some(1){return Ok(None);}
@@ -68,13 +68,16 @@ fn choose_type(save:bool,_initial:Option<&Path>,_owner:isize,campaign:bool,portr
 
 
 pub fn choose(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
-    choose_type(save,initial,owner,false,false)
+    choose_type(save,initial,owner,false,false,false)
 }
 pub fn choose_campaign(save:bool,initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
-    choose_type(save,initial,owner,true,false)
+    choose_type(save,initial,owner,true,false,false)
 }
 pub fn choose_portrait(initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
-    choose_type(false,initial,owner,false,true)
+    choose_type(false,initial,owner,false,true,false)
+}
+pub fn choose_story_asset(initial:Option<&Path>,owner:isize)->retzar::Result<Option<PathBuf>>{
+    choose_type(false,initial,owner,false,false,true)
 }
 pub fn confirm(_owner:isize,text:&str)->bool{
     #[cfg(windows)] {message(_owner,text,0x134)==6}
