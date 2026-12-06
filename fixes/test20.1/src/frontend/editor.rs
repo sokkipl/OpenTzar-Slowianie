@@ -36,7 +36,7 @@ enum Action{
     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),KingdomResources,InitialDiplomacy,ScenarioSettings,ScriptInspector,CreateTrigger,AppendTriggerAction,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
 }
 #[derive(Clone,Copy)]
 struct Rect{x:i32,y:i32,w:i32,h:i32}
@@ -325,7 +325,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
             0=>vec![("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties)],
             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
-            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+            3=>vec![("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Nowy wyzwalacz...",Action::CreateTrigger),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
             _=>vec![("Sterowanie",Action::Help)],
     }
 }
@@ -431,7 +431,14 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             e.page=if e.category==0{Page::Terrain}else{Page::Objects};
             e.status="Obszar wyzwalacza: przeciągnij LPM od narożnika do narożnika. Esc lub PPM: anuluj.".into();
         }
-        Action::CreateTrigger=>{
+        Action::CreateTrigger|Action::AppendTriggerAction=>{
+            let chain=if matches!(a,Action::AppendTriggerAction){
+                match e.edit.trigger_chain_choices(){
+                    Ok(choices) if !choices.is_empty()=>match native_dialog::choose_trigger_chain(file_dialog::owner(w),&choices){native_dialog::Dialog::Accepted(name)=>Some(name),_=>return},
+                    Ok(_)=>{e.status="Brak reguł, do których można dodać akcję".into();file_dialog::error(file_dialog::owner(w),&e.status);e.ui_dirty=true;return;},
+                    Err(err)=>{e.status=format!("Rozbudowa reguły niedostępna: {err}");file_dialog::error(file_dialog::owner(w),&e.status);e.ui_dirty=true;return;}
+                }
+            }else{None};
             let selected=if e.group.len()>1{None}else{e.selected.filter(|&id|{
                 let mut found=e.edit.state.mission.objects.iter().filter(|o|o.id==id);
                 found.next().is_some_and(|o|o.selectable()&&o.health>0)&&found.next().is_none()
@@ -456,15 +463,15 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
             let targets=e.edit.state.mission.objects.iter().filter(|o|o.id!=0&&o.selectable()&&o.health>0&&(world::class::is_unit(o.class)||o.building())&&target_counts.get(&o.id)==Some(&1))
                 .map(|o|(o.id,format!("#{} – {} – G{}",o.id,world::CLASSES.get(o.class).copied().unwrap_or("?"),o.owner))).collect::<Vec<_>>();
             let quests=e.edit.trigger_quest_choices().unwrap_or_default();
-            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group,&ownership_ids,&targets,&quests){
+            match native_dialog::create_trigger(file_dialog::owner(w),selected,&players,&units,e.edit.state.grid.side as u16,picked,selected_unit,&group,&ownership_ids,&targets,&quests,chain.is_some()){
                 native_dialog::Dialog::Accepted(trigger)=>{
                     let result=(||->Result<_>{
-                        let next=e.edit.propose_trigger(&trigger)?;
+                        let next=if let Some(rule)=&chain{e.edit.propose_append_trigger_action(rule,&trigger.action)?}else{e.edit.propose_trigger(&trigger)?};
                         let rendered=prepare(&e.assets,&next,&e.stem)?;
                         Ok((next,rendered))
                     })();
                     match result{
-                        Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status="Dodano natywny wyzwalacz WMP. Możesz go sprawdzić w podglądzie.".into();}
+                        Ok((next,rendered))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status=if chain.is_some(){"Dodano kolejną akcję do reguły WMP.".into()}else{"Dodano natywny wyzwalacz WMP. Możesz go sprawdzić w podglądzie.".into()};}
                         Err(err)=>{e.status=format!("Odrzucono wyzwalacz: {err}");file_dialog::error(file_dialog::owner(w),&e.status);}
                     }
                 }
