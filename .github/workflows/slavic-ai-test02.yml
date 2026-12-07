@@ -86,7 +86,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Apply Fluent editor overlay and prepare reproducible assets
+      - name: Apply Windows-normalized SI and Fluent overlays
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
