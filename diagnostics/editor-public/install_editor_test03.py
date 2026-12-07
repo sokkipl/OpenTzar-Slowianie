@@ -47,6 +47,19 @@ s=once(s,"    if e.selected.is_some_and(|id|!e.edit.state.mission.objects.iter()
     e.selected_trees.retain(|&[x,y]|(x as usize)<grid.side&&(y as usize)<grid.side&&grid.cells[y as usize*grid.side+x as usize]>>11!=0);""")
 # Select every visible object touched by the drag, rather than only the
 # center of its ground cell (which can be far from tall sprites).
+s=once(s,'''        e.selected=e.opened.as_ref().and_then(|s|retzar::selection::pointed(&s.mission,&s.library,&s.visuals,
+            [point.x,point.y],|_,o|copy_selectable(o)).and_then(|i|s.mission.objects.get(i).map(|o|o.id)));''','''        // The native gameplay picker ignores Layer::Air. In the editor,
+        // birds must be selectable and removable just like other objects.
+        // Replacement units use their actual sprite rect before the old hit box.
+        e.selected=e.opened.as_ref().and_then(|s|{
+            s.mission.objects.iter().rev().filter(|o|copy_selectable(o)&&
+                (matches!(o.class,world::class::BIRD|world::class::EAGLE)||
+                o.civilization==world::SLAVS&&world::class::is_unit(o.class)))
+                .find(|o|e.selection_bounds.get(&o.id).is_some_and(|&[x,y,w,h]|point.x>=x&&point.x<=x+w&&point.y>=y&&point.y<=y+h))
+                .map(|o|o.id)
+                .or_else(||retzar::selection::pointed(&s.mission,&s.library,&s.visuals,
+                    [point.x,point.y],|_,o|copy_selectable(o)).and_then(|i|s.mission.objects.get(i).map(|o|o.id)))
+        });''')
 s=once(s,"fn finish_marquee(e:&mut Editor,a:Vec2,b:Vec2,size:Vec2){",'''fn project_selection_bounds([x,y,w,h]:[f32;4],center:Vec2,scale:f32,size:Vec2)->(Vec2,Vec2){
     let a=Vec2::new(size.x/2.+(x-center.x)/scale,size.y/2.-(y+h-center.y)/scale);
     (a,a+Vec2::new(w,h)/scale)
@@ -125,3 +138,22 @@ s=s.replace("Color::srgba(1.,1.,1.,0.65)","Color::srgba(0.25,1.,0.35,0.65)")
 s=once(s,"OpenTzar - Edytor map i kampanii (WMP-1.8 TEST02)","OpenTzar - Edytor map i kampanii (WMP-1.8 TEST03)")
 p.write_text(s,encoding="utf-8")
 print("TEST03 selection and interaction overlay applied")
+
+p=root/"world/editor_catalog/workspace.rs"
+s=p.read_text(encoding="utf-8")
+# Preserve owner sentinel exactly, as read by the native WMP reader. Changing
+# only the record and not the object's raw data made valid neutral copies fail.
+s=once(s,'''            let o=&s.mission.objects[i];let mut r=recs.get(i).ok_or("Brak rekordu WMP")?.clone();
+            // The native reader normalizes owner 255 to owner 0.
+            if r.payload[12]==255&&o.owner==0{r.payload[12]=0;}''','''            let o=&s.mission.objects[i];let r=recs.get(i).ok_or("Brak rekordu WMP")?.clone();
+            // Retain original 255 (neutral) in the payload. MapObject.owner
+            // already contains the normalized runtime value; do not rewrite it.''')
+s=once(s,'''        for i in start..mission.objects.len(){let o=&mission.objects[i];if !can_move(&grid,&mission,i,[o.x,o.y]){return Err("Grupa koliduje z obiektami lub nie mieści się na terenie".into());}}''','''        for i in start..mission.objects.len(){
+            let o=&mission.objects[i];
+            // Same exception as single ambient bird placement. Coordinates
+            // have already passed shifted_cell's exact map bounds check.
+            if !matches!(o.class,class::BIRD|class::EAGLE)&&!can_move(&grid,&mission,i,[o.x,o.y]){
+                return Err("Grupa koliduje z obiektami lub nie mieści się na terenie".into());
+            }
+        }''')
+p.write_text(s,encoding="utf-8")
