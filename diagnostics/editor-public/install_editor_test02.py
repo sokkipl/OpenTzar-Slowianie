@@ -125,3 +125,101 @@ s=once(s,'''        if let Some((a,b))=e.marquee{if let Some(r)=clip(a,b){outlin
     let wall_preview=''')
 s=once(s,'let preview=if !e.pan_mode&&e.popup.is_none(){','let preview=if !e.pan_mode&&e.popup.is_none()&&!e.marquee.is_some_and(|(a,b)|marquee_is_drag(a,b)){')
 p.write_text(s,encoding="utf-8")
+
+p=root/"frontend/editor.rs"
+s=p.read_text(encoding="utf-8")
+s=once(s,"                clip.rotate_template(turns)?;",'''                let lib=&e.opened.as_ref().ok_or("Brak sceny")?.library;
+                clip.rotate_template_oriented(turns,|o|lib.cell_footprint(o))?;''')
+p.write_text(s,encoding="utf-8")
+
+p=root/"world/editor_catalog/workspace.rs"
+s=p.read_text(encoding="utf-8")
+s=once(s,"    pub fn template_preview(&self,to:",'''    /// Rotate a native gate around the center of its actual passage, not the
+    /// upper-left cell. Horizontal and vertical sprites differ in length.
+    /// For bridges, use the actual native footprint before and after the turn.
+    pub fn rotate_template_oriented(&mut self,turns:u8,footprint:impl Fn(&MapObject)->[usize;2])->crate::Result<()>{
+        if turns>3{return Err("Nieprawidłowy obrót szablonu".into());}
+        if turns==0{return Ok(());}
+        let directional=|c|matches!(c,class::GATE_STONE|class::GATE_WOOD|class::BRIDGE);
+        if !self.objects.iter().any(|o|directional(o.class)){return self.rotate_template(turns);}
+        let mut next=self.clone();
+        let rotate=|[mut x,mut y]:[i32;2]|{
+            for _ in 0..turns{(x,y)=(-y,x);}
+            [x,y]
+        };
+        let gate_center=|way:u8| if way<2{[6,0]}else{[0,4]};
+        let bridge_center=|o:&MapObject|->EditResult<[i32;2]>{
+            let [w,h]=footprint(o);
+            if !(1..=256).contains(&w)||!(1..=256).contains(&h){return Err("Niewłaściwe wymiary mostu");}
+            Ok([w as i32-1,h as i32-1])
+        };
+        let mut positions=Vec::with_capacity(next.objects.len());
+        for (o,r) in next.objects.iter_mut().zip(&mut next.records){
+            let gate=matches!(o.class,class::GATE_STONE|class::GATE_WOOD);
+            let mut offsets=([0,0],[0,0]);
+            if directional(o.class){
+                if r.payload.len()!=64||o.data.len()<64||r.payload[56]!=o.data[56]||
+                    (gate&&o.data[56]>3)||(!gate&&o.data[56]>1){
+                    return Err("Nieznany natywny kierunek bramy lub mostu".into());
+                }
+                let old=o.data[56];let mut new=old;
+                for _ in 0..turns{new=if gate{[2,3,1,0][usize::from(new)]}else{new^1};}
+                offsets.0=if gate{gate_center(old)}else{bridge_center(o)?};
+                o.data[56]=new;r.payload[56]=new;
+                offsets.1=if gate{gate_center(new)}else{bridge_center(o)?};
+            }
+            let p=rotate([2*i32::from(o.x)+offsets.0[0],2*i32::from(o.y)+offsets.0[1]]);
+            positions.push([(p[0]-offsets.1[0]).div_euclid(2),(p[1]-offsets.1[1]).div_euclid(2)]);
+            if class::is_unit(o.class)&&o.variant&0x8000!=0{
+                o.variant=(o.variant&!7)|((o.variant+u16::from(turns)*2)&7);
+                put_word(&mut o.data,16,o.variant);put_word(&mut r.payload,16,o.variant);
+            }
+        }
+        let trees=next.trees.iter().map(|(p,_)|rotate(p.map(i32::from))).collect::<Vec<_>>();
+        let origin=positions.iter().chain(&trees).fold([i32::MAX;2],|a,b|[a[0].min(b[0]),a[1].min(b[1])]);
+        let relative=|p:[i32;2]|->EditResult<[u16;2]>{
+            let p=[p[0]-origin[0],p[1]-origin[1]];
+            if p.iter().any(|&v|!(0..=1023).contains(&v)){return Err("Obrócony szablon nie mieści się na siatce");}
+            Ok(p.map(|v|v as u16))
+        };
+        for ((o,r),p) in next.objects.iter_mut().zip(&mut next.records).zip(positions){
+            let cell=relative(p)?;
+            [o.x,o.y]=cell;put_cell(&mut o.data,cell);put_cell(&mut r.payload,cell);
+            if o.class==class::GROUND_OBJECT&&r.payload.len()==116{
+                for p in [&mut o.data,&mut r.payload]{put_word(p,102,cell[0]*32);put_word(p,104,cell[1]*32);}
+            }
+        }
+        for ((p,_),pos) in next.trees.iter_mut().zip(trees){*p=relative(pos)?;}
+        next.anchor=[0,0];
+        *self=next;Ok(())
+    }
+    pub fn template_preview(&self,to:''')
+s=once(s,"    fn editor_template_file_roundtrip(){",'''    fn editor_template_native_gate_bridge_rotate(){
+        let doc=fixture();
+        let a=hpfs::read(&doc.state.bytes).unwrap();
+        let on=key(&doc.state.grid,"objects");let hn=key(&doc.state.grid,"header");
+        let mut records=records::decode(data(&a,&on).unwrap(),data(&a,&hn).unwrap()).unwrap();
+        for (id,class,cell) in [(4,class::GATE_WOOD,[20,20]),(5,class::BRIDGE,[35,35])]{
+            let mut p=records[0].payload.clone();p.resize(64,0);
+            put_word(&mut p,2,class::stored_base(class)as u16);put_word(&mut p,14,id);put_cell(&mut p,cell);
+            records.push(records::Record{marker:0,code:(5<<16)|(class as u32-44),payload:p});
+        }
+        let (o,h)=records::encode(&records,data(&a,&hn).unwrap()).unwrap();
+        let next=doc.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap();
+        let source=Workspace::open(next.bytes).unwrap();
+        let mut clip=source.copy_selection(&[4,5],&[]).unwrap();
+        let dim=|o:&MapObject|if o.byte(56)==0{[11,7]}else{[6,11]};
+        clip.rotate_template_oriented(1,dim).unwrap();
+        assert_eq!((clip.records[0].payload[56],clip.records[1].payload[56]),(2,1));
+        assert_eq!([clip.objects[0].x,clip.objects[0].y],[21,0]);
+        assert_eq!([clip.objects[1].x,clip.objects[1].y],[0,14]);
+        assert!(clip.objects.iter().zip(&clip.records).all(|(o,r)|copy_record_safe(r,o)));
+        let (bytes,head)=records::encode(&clip.records,&[0;12]).unwrap();
+        assert_eq!(records::decode(&bytes,&head).unwrap(),clip.records);
+        let mut half=source.copy_selection(&[4,5],&[]).unwrap();
+        half.rotate_template_oriented(2,dim).unwrap();
+        assert_eq!((half.records[0].payload[56],half.records[1].payload[56]),(1,0));
+    }
+    #[test]
+    fn editor_template_file_roundtrip(){''')
+p.write_text(s,encoding="utf-8")
