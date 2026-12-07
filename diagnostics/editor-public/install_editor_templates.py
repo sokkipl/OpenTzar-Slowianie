@@ -5,6 +5,10 @@ root=Path(sys.argv[1])/"src"
 def once(s,a,b):
     assert s.count(a)==1,f"Template anchor {a[:110]!r}: {s.count(a)}"
     return s.replace(a,b,1)
+p=root/"world/editor_catalog/hpfs.rs"
+s=p.read_text(encoding="utf-8")
+s=once(s,'if name != super::super::wmp_compat::MEMBER && !editor_asset_member(&key) { return Err("invalid extension name"); }','if name != super::super::wmp_compat::MEMBER && !editor_asset_member(&key) && !(name=="opentzar.template"&&bytes.as_slice()==b"OTPL1") { return Err("invalid extension name"); }')
+p.write_text(s,encoding="utf-8")
 p=root/"world/editor_catalog/workspace.rs"
 s=p.read_text(encoding="utf-8")
 s=once(s,"pub const MAX_CLIPBOARD_ITEMS:usize=4096;",'''pub const MAX_CLIPBOARD_ITEMS:usize=4096;
@@ -62,7 +66,7 @@ s=once(s,"    /// Same in-memory placement validator for preview and committed p
     /// map, scenario scripts, terrain or player settings. The embedded WMP
     /// supplies native record validation and the required-mod manifest.
     pub fn save_template(&self,clip:&Clipboard,path:&Path)->crate::Result<()>{
-        if clip.is_empty()||clip.len()>MAX_CLIPBOARD_ITEMS||clip.records.len()!=clip.objects.len(){
+        if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("otpl"))||clip.is_empty()||clip.len()>MAX_CLIPBOARD_ITEMS||clip.records.len()!=clip.objects.len(){
             return Err("Nieprawidłowy szablon".into());
         }
         if clip.objects.iter().any(|o|super::hero::Identity::from_object(o)!=Default::default()){
