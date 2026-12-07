@@ -1,0 +1,110 @@
+--- a/src/gameplay/ai.rs
++++ b/src/gameplay/ai.rs
+@@ -190,6 +190,24 @@
+     }
+ }
+ 
++fn uses_slavs_skirmish(civilization: u8, selected: &str) -> bool {
++    civilization == world::SLAVS
++        && matches!(
++            crate::archive::key(selected).as_str(),
++            "DATA/AI/RANDOM.AIS" | "RANDOM.AIS"
++        )
++}
++
++#[cfg(test)]
++#[test]
++fn slavs_replace_only_the_generic_skirmish_plan() {
++    assert!(uses_slavs_skirmish(world::SLAVS, "data\\ai\\Random.ais"));
++    assert!(uses_slavs_skirmish(world::SLAVS, "random.ais"));
++    assert!(!uses_slavs_skirmish(1, "random.ais"));
++    assert!(!uses_slavs_skirmish(world::SLAVS, "data/ai/dm.ais"));
++    assert!(!uses_slavs_skirmish(world::SLAVS, "data/ai/scenario.ais"));
++}
++
+ /// 0x402760 at the start and 0x402440 for a player made later: the players
+ /// still without a program compile their script. One that does not compile
+ /// leaves the kingdom without a computer player, its error shown; at the
+@@ -206,7 +224,13 @@
+         .collect();
+     for (n, &k) in waiting.iter().enumerate() {
+         let player = &sim.gameplay.ai.players[&k];
+-        match library.compile(script_name(&player.script, &m.game_rules)) {
++        let selected = script_name(&player.script, &m.game_rules);
++        let program = if uses_slavs_skirmish(player.civilization, selected) {
++            library.compile_slavs_skirmish()
++        } else {
++            library.compile(selected)
++        };
++        match program {
+             Ok(program) => {
+                 if let Some(p) = sim.gameplay.ai.players.get_mut(&k) {
+                     p.program = Some(program);
+--- a/src/gameplay/ai/script.rs
++++ b/src/gameplay/ai/script.rs
+@@ -26,6 +26,18 @@
+     pub technologies: usize,
+ }
+ impl Library {
++    pub(super) const SLAVS_SKIRMISH: &'static str = "data/ai/opentzar_slavs_skirmish.ais";
++
++    pub(super) fn compile_slavs_skirmish(&self) -> std::result::Result<Program, Error> {
++        // Keep the installed original archive read-only. Expose the built-in
++        // script only to this path, so it does not appear in the scenario UI.
++        let mut library = self.clone();
++        library.files.insert(
++            crate::archive::key(Self::SLAVS_SKIRMISH),
++            include_bytes!("slavs_skirmish.ais").to_vec(),
++        );
++        library.compile(Self::SLAVS_SKIRMISH)
++    }
+     pub fn load(a: &GameAssets) -> Result<Self> {
+         let mut files = HashMap::new();
+         for name in a.names().iter().filter(|n| n.starts_with("DATA/AI/")) {
+--- /dev/null
++++ b/src/gameplay/ai/slavs_skirmish.ais
+@@ -0,0 +1,44 @@
++; OpenTzar: Slavic standard skirmish. Use the real faction production tree.
++; No resource grants. Native construction, harvesting and budgeting do the work.
++rule have castle end
++include "houses.ai"
++
++rule when castle have 6 peon end
++rule when castle, peon 6 have te_feudalism end
++rule when castle, peon 5 have barrack end
++rule when castle have 500 food end
++rule when castle have 400 wood end
++rule when barrack have 5 tribal end
++rule when barrack have 4 slinger end
++rule when castle, peon 6 have 12 peon end
++rule when peon 7 have farm end
++rule when peon 7 have lumber end
++rule when peon 8 have 450 gold end
++rule when barrack, tribal 3 have 3 shieldman end
++
++rule when farm, peon 10 have 20 peon end
++rule when barrack, tribal 4 have blacksmith end
++rule when barrack, tribal 4 have stable end
++rule when stable have 4 rider end
++rule when blacksmith, stable have te_sl_lances end
++rule when te_sl_lances have 4 lancer end
++rule when blacksmith, te_sl_lances, tribal 6 have te_sl_retinue end
++rule when te_sl_retinue have 2 retainer end
++
++rule when blacksmith, tribal 5 have te_temperiron end
++rule when castle, blacksmith, te_feudalism, tribal 7 have te_learning end
++rule when blacksmith, tribal 7 have academy end
++rule when academy have te_sl_scouting end
++rule when te_sl_scouting have watcher end
++rule when blacksmith, academy have te_sl_tips end
++rule when te_sl_tips, academy have te_sl_throwing end
++rule when te_sl_throwing have 4 javelin end
++rule when academy, stable, lancer 3 have te_sl_heavy end
++rule when te_sl_heavy have 3 heavyhorse end
++
++rule when peon 16 have storage end
++rule when tribal 6, slinger 4 have 2 barrack end
++rule when barrack 2 have 12 tribal end
++rule when barrack 2 have 10 slinger end
++rule when barrack 2 have 7 shieldman end
++rule when barrack 2, farm have 30 peon end
