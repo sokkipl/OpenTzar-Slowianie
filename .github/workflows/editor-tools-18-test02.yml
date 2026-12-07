@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: editor-tools-18-test02
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   game:
     if: github.ref == 'refs/heads/dev/editor-tools-18-test02'
