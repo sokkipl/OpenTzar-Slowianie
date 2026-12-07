@@ -4,7 +4,14 @@ import subprocess
 import sys
 install=Path(__file__).resolve().parent
 engine=Path(sys.argv[1]).resolve()
-subprocess.run(["git","apply","--no-index",str(install/"SI_SLOWIAN_WMP16.patch")],cwd=engine,check=True)
+# Git for Windows can convert the patch to CRLF on checkout. Match the
+# exact native source anchors in LF before applying, including in nested CI.
+for target in ("src/gameplay/ai.rs","src/gameplay/ai/script.rs"):
+    source=engine/target
+    raw=source.read_bytes()
+    source.write_bytes(raw.replace(b"\r\n",b"\n"))
+patch=(install/"SI_SLOWIAN_WMP16.patch").read_bytes().replace(b"\r\n",b"\n")
+subprocess.run(["git","apply","--no-index","-"],input=patch,cwd=engine,check=True)
 root=engine/"src/gameplay/ai"
 p=root/"slavs_skirmish.ais"
 s=p.read_text()
