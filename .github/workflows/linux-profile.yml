@@ -102,14 +102,15 @@ jobs:
 
           python diagnostics/turbo/apply.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          python diagnostics/turbo/arena.py
+          python -c "from pathlib import Path; p=Path('build-editor/src/src/gameplay.rs'); s=p.read_text(); i=s.index('let root = ',s.index('pub(super) fn setup(civ: u8)')); j=s.index('let assets = GameAssets::open(root)',i); p.write_text(s[:i]+'let root = std::path::Path::new(&std::env::current_dir().unwrap()).to_path_buf(); let root=root.as_path(); '+s[j:])"
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - name: Build headless test runner without any game assets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev
           cd build-editor/src
-          cargo +1.99.0 build --release --no-default-features --features arena --bin retzar-arena
+          cargo +1.99.0 test --release --no-default-features --lib --no-run
+          cp "$(find target/release/deps -type f -executable -name 'retzar-*')" target/release/retzar-arena
           sha256sum target/release/retzar-arena
       - uses: actions/upload-artifact@v4
         with:
