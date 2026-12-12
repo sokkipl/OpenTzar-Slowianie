@@ -101,3 +101,25 @@ fn turbo_recycle_grid() {
         assert_eq!(ptr,sim.gameplay.pathing.cells.word.as_ptr());
     }
 }
+
+#[test]
+fn turbo_worker_priority_and_reassignment() {
+    let (_,lib) = bare();
+    let mut m = turbo_world(64,12);
+    let mut sim = Simulation::new(&m,&lib,64,"grass");
+    sync(&mut sim, &mut m, &lib);
+    for changed in [2,0,9,5,11,1] {
+        sim.gameplay.actors[changed].intent=Some(Intent::Harvest(7));
+        sim.gameplay.actors[3].intent=Some(Intent::Trade(8));
+        sim.gameplay.actors[6].intent=Some(Intent::Harvest(usize::MAX));
+        for w in 0..m.objects.len() {
+            let reserved=field_reservations(&sim,m.objects.len(),w);
+            for (k,&busy) in reserved.iter().enumerate() {
+                let first=sim.gameplay.actors.iter().position(|a| a.intent==Some(Intent::Harvest(k)));
+                assert_eq!(field_worker(&sim,k),first);
+                assert_eq!(busy,first.is_some_and(|n| n!=w));
+            }
+        }
+        sim.gameplay.actors[0].intent=None;
+    }
+}
