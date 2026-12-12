@@ -91,20 +91,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Editor overlay failed' }
           python diagnostics/editor-public/install_editor_corrections.py build-editor/src
           if ($LASTEXITCODE) { throw 'Editor correction overlay failed' }
-          git checkout 3358b00437a411e3a029eb96640bef5fedb7819a -- fixes/legacy-gpu fixes/legacy-fps-diag fixes/legacy-render-diag fixes/legacy-coast fixes/legacy-idle-uploads
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          git checkout d97690eb1501bb6529ae4321b480245ecea5662a -- fixes/legacy-scenery
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          foreach ($part in @("gpu","fps-diag","render-diag","coast","idle-uploads","scenery")) {
-            python "fixes/legacy-$part/apply.py" build-editor/src
-            if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          }
-
-          python diagnostics/turbo/apply.py build-editor/src
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
           python -c "from pathlib import Path; p=Path('build-editor/src/src/gameplay.rs'); s=p.read_text(); i=s.index('let root = ',s.index('pub(super) fn setup(civ: u8)')); j=s.index('let assets = GameAssets::open(root)',i); p.write_text(s[:i]+'let root = std::path::Path::new(&std::env::current_dir().unwrap()).to_path_buf(); let root=root.as_path(); '+s[j:])"
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-      - name: Build headless test runner without any game assets
+      - name: Build original WMP-1.6 movement tests without game assets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev
