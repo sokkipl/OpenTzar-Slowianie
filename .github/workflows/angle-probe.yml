@@ -1,0 +1,22 @@
+name: Legacy ANGLE OpenGL ES 3 Windows readback
+on:
+  push:
+    branches: [diag/angle-win-161]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/EdgeFirstAI/angle-package/releases/download/v2.1.28252/angle-windows-x64-v2.1.28252.zip' -OutFile angle.zip
+          python diagnostics/turbo/angle_probe.py
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
