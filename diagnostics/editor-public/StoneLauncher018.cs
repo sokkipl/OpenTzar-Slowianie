@@ -397,7 +397,7 @@ class StoneLauncher : Form {
    }
   }
   Say("Uruchomiono grę.");
- }}
+ }
  const string EditorCapability="Edytor/WMP-KOMPAT.md";
  static bool HasNativeEditor(ReleaseInfo m){return m!=null&&m.files!=null&&m.files.ContainsKey("OpenTzar.exe")&&m.files.ContainsKey(EditorCapability)&&HashOK(m.files["OpenTzar.exe"])&&HashOK(m.files[EditorCapability]);}
  bool NativeEditorAvailable(){return ExistsGame()&&HasNativeEditor(local);}
