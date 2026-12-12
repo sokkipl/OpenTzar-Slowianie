@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenTzar • Porównanie Turbo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101917;color:#f8f2e4;font:16px/1.5 system-ui,sans-serif}
+main{width:min(920px,94%);margin:5vh auto}header,small{font-size:.77rem;letter-spacing:.14em;color:#d9b677;font-weight:bold}
+h1{font:normal clamp(30px,5vw,47px) Georgia,serif;margin:12px 0}
+p,footer{color:#bfcdc5}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,314px),1fr));gap:16px}
+article{background:#1b2b26;border:1px solid #40534a;border-radius:12px;padding:24px;min-width:0}
+input{display:block;width:100%;margin:12px 0 16px;color:#c1cdc4}
+::file-selector-button{background:#e5c183;color:#191911;padding:9px 16px;border:0;border-radius:5px;font-weight:bold;cursor:pointer}
+strong{font-size:2rem;color:#fcf4da;display:block}b{color:#fff}em{color:#92e2bb;font-style:normal}
+meter{width:100%;height:19px;accent-color:#79d3ab}output{display:block;font-weight:600;margin:22px 0;border-left:3px solid #dfb879;padding:8px 18px;background:#23382f}
+dl{margin:14px 0}dl div{display:flex;justify-content:space-between;border-top:1px solid #3a4e45;padding:7px 0;font-size:14px}
+dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}footer{font-size:14px}
+</style>
+<main><header>OPENTZAR &nbsp; / &nbsp; POMIAR WYDAJNOŚCI</header><h1>Jak płynnie działa Turbo?</h1>
+<p>W każdym oknie wybierz <b>FPS_TEST3_RENDER.log</b> z odpowiedniego folderu. Pliki są analizowane na tym komputerze. Strona działa bez internetu.</p>
+<section><article><small>01 &nbsp; PUBLICZNA · WMP-1.6.1</small><input type="file" accept=".log,.txt" aria-label="Log wersji publicznej"><div class="info">Wybierz log z folderu PUBLICZNA.</div></article>
+<article><small>02 &nbsp; TEST02 · TURBO</small><input type="file" accept=".log,.txt" aria-label="Log TEST02"><div class="info">Wybierz log z folderu TEST02.</div></article></section>
+<output aria-live="polite">Po wczytaniu obu plików zobaczysz zmianę średniej liczby klatek na sekundę.</output>
+<footer>Więcej FPS oznacza płynniejszą grę. Im krótsza najdłuższa klatka, tym mniej dotkliwe było największe zacięcie. Czas obsługi renderowania uwzględnia też czekanie na sprzęt. Wartości mogą się nakładać. Porównuj ten sam zapis, widok, prędkość i rozdzielczość.</footer></main>
+<script>
+function parse(text){
+ const rows=[];
+ for(const line of text.split(/\r?\n/)){
+   if(!line.startsWith('map='))continue;
+   const obj=Object.fromEntries(line.trim().split(/\s+/).map(el=>{const [key,x]=el.split('=');return [key,Number(x)]}));
+   if(!['side','map','frames','frame_total_ms','frame_max_ms','simulation_total_ms','render_schedule_total_ms'].every(k=>Number.isFinite(obj[k])&&obj[k]>=0)||!obj.frames||!obj.frame_total_ms||!obj.side)continue;
+   rows.push(obj)
+ }
+ if(!rows.length)throw Error('Brak pełnych pomiarów. Uruchom grę skrótem testowym i rozegraj przynajmniej kilkanaście sekund.');
+ const last=rows.at(-1);
+ let start=rows.length-1;
+ while(start>0&&rows[start-1].map===last.map&&rows[start-1].side===last.side)start--;
+ const data=rows.slice(start),sum=k=>data.reduce((v,r)=>v+r[k],0),frames=sum('frames'),ms=sum('frame_total_ms');
+ return {side:last.side,duration:ms/1000,n:data.length,fps:frames*1000/ms,max:data.reduce((v,r)=>Math.max(v,r.frame_max_ms),0),simulation:sum('simulation_total_ms')/frames,render:sum('render_schedule_total_ms')/frames}
+}
+const results=[null,null],format=x=>x.toLocaleString('pl-PL',{maximumFractionDigits:2});
+function summary(a,b){
+ if(!a||!b)return 'Do porównania potrzebne są oba logi.';
+ if(a.side!==b.side)return 'Mapy mają różne rozmiary. Powtórz próbę na tym samym zapisie.';
+ const delta=(b.fps/a.fps-1)*100;
+ let diff=Math.abs(delta)<0.005?'Taki sam średni FPS w obu próbach.':'TEST02 ma o '+format(Math.abs(delta))+'% '+(delta>0?'więcej':'mniej')+' FPS.';
+ if(Math.min(a.duration,b.duration)<45||Math.abs(a.duration-b.duration)>10) diff+=' Próby krótkie lub różnej długości. Dla pewności porównaj po 60 sekund.';
+ return diff
+}
+document.querySelectorAll('input').forEach((input,i)=>input.onchange=async()=>{
+ const file=input.files[0],div=document.querySelectorAll('.info')[i];results[i]=null;
+ try{
+  if(!file||file.size>32000000)throw Error('Wybierz log do 32 MB.');
+  const r=parse(await file.text());results[i]=r;
+  div.innerHTML='<strong>'+format(r.fps)+' FPS</strong><meter min="0" max="120" value="'+Math.min(r.fps,120)+'"></meter><em>Ostatnia mapa '+r.side+' × '+r.side+' · '+format(r.duration)+' s</em><dl>'+[['Najdłuższa klatka',r.max],['Symulacja na klatkę',r.simulation],['Renderowanie na klatkę',r.render]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+format(v)+' ms</dd></div>').join('')+'</dl>'
+ }catch(e){div.textContent=e.message}
+ document.querySelector('output').textContent=summary(...results)
+})
+</script></html>

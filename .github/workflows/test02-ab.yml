@@ -1,0 +1,85 @@
+name: Check standalone A and B bundle and FPS viewer
+on:
+  push:
+    branches: [diag/compare-turbo-win]
+    paths: ['.github/workflows/test02-ab.yml','diagnostics/turbo/compare/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      GH_REPO: ${{ github.repository }}
+      SOURCE_ID: '49023722098'
+      SOURCE_SHA: '8c23374cbcc0544a31ccbaadc18b963cd6d968df'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch checked Windows build and pinned WMP-1.6.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $job=gh api "repos/$env:GH_REPO/actions/runs/$env:SOURCE_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $job.head_sha -ne $env:SOURCE_SHA -or $job.conclusion -ne 'success'){throw 'Unverified game build'}
+          gh run download $env:SOURCE_ID -n opentzar-turbo-test02 -D test
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          gh release download wmp-public-1-6-1 -p OpenTzar_WMP_1_6_1_Windows_x64.zip -O base.zip
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Verify identical files except the exe and exercise both shortcuts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python diagnostics/turbo/compare/pack.py
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Expand-Archive OpenTzar_Turbo_TEST02_AB_Windows_x64.zip 'trial case'
+          foreach($type in @('1_PUBLICZNA','2_TEST02')){
+            $leaf=$type.Substring(2)
+            & "./trial case/$type.cmd" --check
+            if ($LASTEXITCODE -or !(Test-Path "trial case/$leaf/runtime-art-v1.ok")) {throw "Shortcut failed $type"}
+            Write-Host "Asset check passed $type"
+          }
+      - name: Check offline report for both viewport sizes and mismatched maps
+        shell: pwsh
+        run: |
+          npm install --prefix diagnostics/turbo/compare --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node diagnostics/turbo/compare/check.cjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Scan final archive and both expanded installations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal'){throw 'Defender unavailable'}
+          Update-MpSignature -ErrorAction Stop
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $since=Get-Date
+          foreach($item in @((Resolve-Path 'trial case').Path,(Resolve-Path OpenTzar_Turbo_TEST02_AB_Windows_x64.zip).Path)){
+            $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
+            if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            $complete=$false
+            for($i=0;$i -lt 15;$i++){
+              $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
+              if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
+              foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev | Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}; Start-Sleep 2
+            }
+            if(!$complete){throw 'Defender scan completion not found'}
+          }
+          if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
+          $hash=(Get-FileHash OpenTzar_Turbo_TEST02_AB_Windows_x64.zip).Hash.ToLowerInvariant()
+          Write-Host "Approved AB SHA256 $hash"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTzar-Turbo-TEST02-AB
+          path: OpenTzar_Turbo_TEST02_AB_Windows_x64.zip
+          if-no-files-found: error
