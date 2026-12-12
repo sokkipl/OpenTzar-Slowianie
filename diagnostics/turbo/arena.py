@@ -37,3 +37,21 @@ body=body.rstrip()[:-1]+'''
 }
 '''
 p.write_text(s[:a]+body+s[b:])
+# Split out fish and cattle and measure the slowest 100 ms Turbo batches.
+s=p.read_text()
+a=s.index('fn step(\n',s.index('pub fn advance_with_diplomacy('))
+b=s.index('/// 0x504e30: a unit casting heal',a)
+body=s[a:b]
+needle='    poach_cows(sim, m, lib);'
+assert body.count(needle)==1
+body=body.replace(needle,'    profile[10]=timer.elapsed().as_nanos() as u64;\n'+needle)
+body=body.replace('[0u64;10]','[0u64;11]').replace('[u64;10]','[u64;11]').replace('[0;10]','[0;11]')
+p.write_text(s[:a]+body+s[b:])
+p=src/'bin/retzar-arena.rs'
+s=p.read_text()
+needle='            second(&mut w, c);'
+assert s.count(needle)==1
+s=s.replace(needle,'''            let batch=Instant::now();
+            second(&mut w, c);
+            println!("BATCH {} {}",w.sim.ticks,batch.elapsed().as_micros());''')
+p.write_text(s)
