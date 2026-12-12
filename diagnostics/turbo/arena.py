@@ -91,3 +91,21 @@ for ix,needle in enumerate(['p.search_on(&mut w);','p.forest_on(&mut w);','p.loo
             println!("AI tick={} kingdom={} event='''+['site','forest','look'][ix]+''' phase={} us={}",w.sim.ticks,k,phase,profile_time.elapsed().as_micros());
         }''')
 p.write_text(s)
+for unit,functions in [('navy',['navy','fish_patch','harbor_spot']),('defence',['towers','defences','defence','raise']),('build',['place','search','lay','builder','safe']),('think',['find_home','take_over'])]:
+    p=src/('gameplay/ai/'+unit+'.rs')
+    s=p.read_text()
+    for name in functions:
+        i=s.index('fn '+name+'(')
+        k=s.index('{',i)+1
+        s=s[:k]+'''
+        let _region=RegionTrace(std::time::Instant::now(),"'''+name+'''");
+'''+s[k:]
+    p.write_text(s+'''
+struct RegionTrace(std::time::Instant,&'static str);
+impl Drop for RegionTrace {
+    fn drop(&mut self){
+        let t=self.0.elapsed().as_micros();
+        if t>1500 {println!("PROFILE {} us={}",self.1,t);}
+    }
+}
+''')
