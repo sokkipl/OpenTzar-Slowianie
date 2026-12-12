@@ -1,0 +1,118 @@
+name: OpenTzar - Late game simulation profile
+on:
+  push:
+    branches: [diag/late-turbo-161]
+permissions:
+  contents: read
+concurrency:
+  group: turbo-profile-161
+  cancel-in-progress: true
+jobs:
+  game:
+    if: github.ref == 'refs/heads/diag/late-turbo-161'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'none'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c51633198911dcb5c1b9e2269718ef1b8c3c79ce
+          path: approved-editor
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned wall clearance source and install toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git merge-base --is-ancestor 691b99fe931f9b38d0e42994b6285c90a57e92f1 HEAD
+          if ($LASTEXITCODE) { throw 'Wrong diagnostic base' }
+          # RC1 source overlay only. Retain the current public movement patch,
+          # assembly inputs, launcher/mod install scripts and runtime assets.
+          if ((git -C approved-editor rev-parse HEAD) -ne 'c51633198911dcb5c1b9e2269718ef1b8c3c79ce') { throw 'Wrong editor source' }
+          python -c "from pathlib import Path; import shutil; p=Path('approved-editor'); shutil.copytree(p/'fixes/test20.1/src', 'fixes/test20.1/src', dirs_exist_ok=True); shutil.copytree(p/'editor','editor',dirs_exist_ok=True); [shutil.copy2(p/'scripts'/n,Path('scripts')/n) for n in ('install_native_editor.py','verify_editor_worker.py','editor_original_art_fixture.py')]"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # RC1 appends its inventory code after the old end of gameplay.rs.
+          # Re-anchor only the module declaration hunk; keep every routing change unchanged.
+          @'
+          from pathlib import Path
+          path = Path("fixes/pathfinding/ground-movement.patch")
+          patch = path.read_bytes().replace(b"\r\n", b"\n")
+          old = b"@@ -18348,3 +18349,7 @@ mod tests {\n         );\n     }\n }\n+\n+#[cfg(test)]\n+mod villagers_regression;\n+mod ground_move;\n"
+          if patch.count(old) != 1:
+              raise SystemExit("Unexpected pathfinding module hunk")
+          new = old.replace(b"18348,3 +18349,7", b"18348,5 +18349,9") + b" \n // OpenTzar initial inventory RC1\n"
+          path.write_bytes(patch.replace(old, new))
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # git apply from the nested checkout can silently skip the engine patch.
+          $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
+          python diagnostics/pathfinding/assemble_for_trace.py $assembled
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $assembled -Destination 'build-editor'
+          $movement = 'build-editor/src/src/gameplay/movement.rs'
+          if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
+          $ground = 'build-editor/src/src/gameplay/ground_move.rs'
+          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_clearance_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
+          $groundHash = git hash-object --no-filters $ground
+          if ($groundHash -notin @('0ef83731e204aae5990a456183895805923dc320','8fa374d08db30df53644d9be40bf50ee397e3090')) { throw "Assembled wall source hash mismatch: $groundHash" }
+          python diagnostics/pathfinding/install_pf_diag.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/pathfinding/install_pf_mod.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/pathfinding/install_pf_ai.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formations.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formations_02.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formations_03.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_musztra.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python diagnostics/formations/install_formation_ai.py build-editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install 1.99.0 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Apply Fluent editor overlay and prepare reproducible assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python diagnostics/editor-public/install_fluent.py build-editor/src
+          if ($LASTEXITCODE) { throw 'Editor overlay failed' }
+          python diagnostics/editor-public/install_editor_corrections.py build-editor/src
+          if ($LASTEXITCODE) { throw 'Editor correction overlay failed' }
+          git checkout 3358b00437a411e3a029eb96640bef5fedb7819a -- fixes/legacy-gpu fixes/legacy-fps-diag fixes/legacy-render-diag fixes/legacy-coast fixes/legacy-idle-uploads
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          git checkout d97690eb1501bb6529ae4321b480245ecea5662a -- fixes/legacy-scenery
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          foreach ($part in @("gpu","fps-diag","render-diag","coast","idle-uploads","scenery")) {
+            python "fixes/legacy-$part/apply.py" build-editor/src
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }
+
+          python diagnostics/turbo/apply.py build-editor/src
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python diagnostics/turbo/arena.py
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Build headless test runner without any game assets
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+          cd build-editor/src
+          cargo +1.99.0 build --release --no-default-features --features arena --bin retzar-arena
+          sha256sum target/release/retzar-arena
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-local
+          path: build-editor/src/target/release/retzar-arena
+          retention-days: 1

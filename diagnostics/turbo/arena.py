@@ -1,0 +1,39 @@
+from pathlib import Path
+src=Path('build-editor/src/src')
+p=src/'bin/retzar-arena.rs'
+s=p.read_text().replace('let source = root();','let source = std::env::current_dir()?;')
+s=s.replace('let mut mission = opened.mission;', '''let mut mission = opened.mission;
+    mission.game_rules.no_fog = std::env::var_os("NO_FOG").is_some();
+    mission.game_rules.explored = std::env::var_os("EXPLORED").is_some();''')
+s=s.replace('Duration::from_secs(1),\n        10,','Duration::from_millis(100),\n        100,')
+s=s.replace('    let start = Instant::now();','''    println!("rules {:?} initial {} AI {}",w.mission.game_rules,w.mission.objects.len(),w.sim.gameplay.ai.players.len());
+    let start = Instant::now();''')
+s=s.replace('    report.seconds = start.elapsed().as_secs_f64();','''    report.seconds = start.elapsed().as_secs_f64();
+    println!("seconds={:.6} ticks={} objects={} state={}",report.seconds,w.sim.ticks,w.mission.objects.len(),blake3::hash(&state(&w)));''')
+s=s.replace('        for _ in 0..60 {','''        let minute_start=Instant::now();
+        for _ in 0..60 {''',1)
+s=s.replace('        report.minutes = minute;', '''        println!("minute={} ms={:.3} ticks={} objects={}",minute,minute_start.elapsed().as_secs_f64()*1000.0,w.sim.ticks,w.mission.objects.len());
+        report.minutes = minute;''')
+p.write_text(s)
+p=src/'gameplay.rs'
+s=p.read_text()
+a=s.index('fn step(\n',s.index('pub fn advance_with_diplomacy('))
+b=s.index('/// 0x504e30: a unit casting heal',a)
+body=s[a:b]
+names=['fell_under_grounds(', 'movement::refresh(', 'if sim.ticks % 40', 'economy(', 'ai::places::watch(', 'ai::think::watch(', 'fish_patches(', 'let count = m.objects.len();', 'if !sim.gameplay.ai_taken.is_empty()', 'if sim.ticks % 5 == 0 {']
+for i,name in enumerate(names):
+    anchor='\n    '+name
+    assert body.count(anchor)==1,name
+    line='let mut timer=std::time::Instant::now(); let mut profile=[0u64;10];' if i==0 else f'profile[{i-1}]=timer.elapsed().as_nanos() as u64; timer=std::time::Instant::now();'
+    body=body.replace(anchor,'\n    '+line+anchor)
+body=body.rstrip()[:-1]+'''
+    profile[9]=timer.elapsed().as_nanos() as u64;
+    thread_local! { static T: std::cell::RefCell<[u64;10]>=const {std::cell::RefCell::new([0;10])}; }
+    T.with(|t| {
+        let mut acc=t.borrow_mut();
+        for (total,dt) in acc.iter_mut().zip(profile) {*total+=dt;}
+        if sim.ticks%1200==0 {println!("STAGES {} {:?}",sim.ticks/1200,*acc); *acc=[0;10];}
+    });
+}
+'''
+p.write_text(s[:a]+body+s[b:])
