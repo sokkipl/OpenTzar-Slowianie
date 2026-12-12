@@ -1,0 +1,300 @@
+diff --git a/frontend/environment.rs b/frontend/environment.rs
+index 749076e..85fdad7 100644
+--- a/frontend/environment.rs
++++ b/frontend/environment.rs
+@@ -278,7 +278,7 @@ pub fn update(
+                 {
+                     // Others' buildings show only once seen, as remembered
+                     // while the fog covers them (0x4204b0).
+-                    *visible = if !o.selectable()
++                    let next = if !o.selectable()
+                         || sim.visible(o)
+                         || (!retzar::selection::unit(o)
+                             && sim.known(o)
+@@ -288,6 +288,7 @@ pub fn update(
+                     } else {
+                         Visibility::Hidden
+                     };
++                    if *visible != next { *visible = next; }
+                 }
+             }
+             let n = ui.hud.selected.len();
+@@ -331,7 +332,7 @@ pub fn update(
+             ((lo.x.max(hi.x) / 32.).ceil() as i32 + 1).clamp(0, side),
+             ((-lo.y.min(hi.y) / 32.).ceil() as i32 + 1).clamp(0, side),
+         ];
+-        if settings.soft_fog {
++        if settings.soft_fog || (scene.mission.game_rules.no_fog && sim.fog.open_vertices()) {
+             // «Nebbia morbida» (`soft_fog`) takes the place of the tiles.
+             if env.fog_drawn.take().is_some() {
+                 for &e in &env.fog_tiles {
+diff --git a/frontend/gameplay.rs b/frontend/gameplay.rs
+index d0d9af6..6fafff9 100644
+--- a/frontend/gameplay.rs
++++ b/frontend/gameplay.rs
+@@ -525,6 +525,7 @@ fn synchronize(
+     if depleted != renderer.depleted {
+         let terrain = retzar::terrain::Terrain::load(assets, &s.biome)?;
+         s.cells = terrain.minimap(&s.grid)?;
++        s.clear_minimap = s.cells.resample(128, 128);
+         renderer.depleted = depleted;
+     }
+     let changed = !removed.is_empty()
+diff --git a/frontend/mission.rs b/frontend/mission.rs
+index 75e80be..967d4d9 100644
+--- a/frontend/mission.rs
++++ b/frontend/mission.rs
+@@ -3172,24 +3172,29 @@ pub fn minimap_image(
+     selected: &[usize],
+     size: u32,
+ ) -> Bitmap {
+-    let mut terrain = scene.cells.clone();
+-    if let Some(sim) = &scene.mission.simulation {
+-        for y in 0..scene.side {
+-            for x in 0..scene.side {
+-                let (seen, visible) = sim.fog.at(x, y);
+-                let at = (y * scene.side + x) * 4;
+-                if !seen {
+-                    terrain.rgba[at..at + 3].fill(0);
+-                } else if !visible {
+-                    for c in &mut terrain.rgba[at..at + 3] {
+-                        *c /= 2;
++    let logical_size = 128;
++    let mut b = if scene.mission.simulation.as_ref().is_some_and(|s| s.fog.open_cells()) {
++        // Only the terrain is static. Redraw every unit and selection below.
++        scene.clear_minimap.clone()
++    } else {
++        let mut terrain = scene.cells.clone();
++        if let Some(sim) = &scene.mission.simulation {
++            for y in 0..scene.side {
++                for x in 0..scene.side {
++                    let (seen, visible) = sim.fog.at(x, y);
++                    let at = (y * scene.side + x) * 4;
++                    if !seen {
++                        terrain.rgba[at..at + 3].fill(0);
++                    } else if !visible {
++                        for c in &mut terrain.rgba[at..at + 3] {
++                            *c /= 2;
++                        }
+                     }
+                 }
+             }
+         }
+-    }
+-    let logical_size = 128;
+-    let mut b = terrain.resample(logical_size, logical_size);
++        terrain.resample(logical_size, logical_size)
++    };
+     let sim = scene.mission.simulation.as_ref();
+     for (index, real) in scene.mission.objects.iter().enumerate() {
+         // 0x4204b0: the fog covers another kingdom's building (flag 0x2000,
+diff --git a/frontend/mod.rs b/frontend/mod.rs
+index 2b0a863..a7a21c8 100644
+--- a/frontend/mod.rs
++++ b/frontend/mod.rs
+@@ -1125,7 +1125,7 @@ fn present(
+             if let Ok((_, _, mut sprite)) = items.get_mut(entities.hud) {
+                 // Legacy GL pays to recreate the texture and its bindings even
+                 // when a dirty HUD yields exactly the same pixels.
+-                let same = legacy.is_some() && images.get(&sprite.image).is_some_and(|old| {
++                let same = (legacy.is_some() || s.mission.game_rules.no_fog) && images.get(&sprite.image).is_some_and(|old| {
+                     unchanged::same_pixels(
+                         old.data.as_deref(),
+                         Some(bitmap.rgba.as_slice()),
+diff --git a/frontend/scene.rs b/frontend/scene.rs
+index 3f94a88..6982457 100644
+--- a/frontend/scene.rs
++++ b/frontend/scene.rs
+@@ -307,6 +307,7 @@ pub(super) struct SceneryBlock {
+
+ /// A mission on screen and every GPU resource it owns.
+ pub struct Scene {
++    pub(super) clear_minimap: Bitmap,
+     pub(super) legacy_scenery: Vec<SceneryBlock>,
+     pub grid: MapGrid,
+     pub source_entries: std::collections::BTreeMap<String, std::sync::Arc<Vec<u8>>>,
+@@ -656,6 +657,7 @@ pub fn install(world: &mut World, p: PreparedScene) -> Scene {
+         mission: p.mission,
+         library: p.library,
+         visuals: p.objects.visuals,
++        clear_minimap: p.cells.resample(128, 128),
+         cells: p.cells,
+         entities,
+         images: textures,
+diff --git a/frontend/soft_fog.rs b/frontend/soft_fog.rs
+index 1ebcd58..c9f43ec 100644
+--- a/frontend/soft_fog.rs
++++ b/frontend/soft_fog.rs
+@@ -15,7 +15,7 @@ use bevy::{
+ pub struct SoftFog {
+     image: Handle<Image>,
+     /// The fog revision and side the texture shows.
+-    shown: Option<(u64, usize)>,
++    shown: Option<(u32, Option<u64>, usize)>,
+ }
+
+ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+@@ -89,7 +89,10 @@ pub fn update(
+     };
+     let side = sim.fog.side;
+     if settings.soft_fog {
+-        if fog.shown != Some((sim.fog.revision, side)) {
++        // A new scene may reuse the previous side and revision. Only
++        // reuse the all-visible texture inside the same scene.
++        let key = (loaded.generation, (!sim.fog.open_vertices()).then_some(sim.fog.revision), side);
++        if fog.shown != Some(key) {
+             let fresh = vertices(side + 1, |x, y| sim.fog.vertex(x, y));
+             let same = legacy.is_some() && images.get(&fog.image).is_some_and(|old| {
+                 super::unchanged::same_pixels(
+@@ -102,7 +105,7 @@ pub fn update(
+             if !same && let Some(mut image) = images.get_mut(&fog.image) {
+                 *image = fresh;
+             }
+-            fog.shown = Some((sim.fog.revision, side));
++            fog.shown = Some(key);
+         }
+         color.fog = Some(fog.image.clone());
+     } else {
+diff --git a/gameplay/movement.rs b/gameplay/movement.rs
+index 04ef7cb..cace1f1 100644
+--- a/gameplay/movement.rs
++++ b/gameplay/movement.rs
+@@ -772,11 +772,11 @@ pub(super) fn cells_now(
+     } else {
+         let (movers, prints) = movers_and_prints(sim, m);
+         if prints == f.prints && f.grid == g.cells {
+-            with_movers(f, sim, m, lib, &movers).0
++            with_movers(f, sim, m, lib, &movers, Cells::default()).0
+         } else {
+             let mut now = f.clone();
+             update_fixed(&mut now, m, g, lib, prints);
+-            with_movers(&now, sim, m, lib, &movers).0
++            with_movers(&now, sim, m, lib, &movers, Cells::default()).0
+         }
+     };
+     #[cfg(test)]
+@@ -795,9 +795,13 @@ fn with_movers(
+     m: &MissionWorld,
+     lib: &ObjectLibrary,
+     movers: &[usize],
++    mut cells: Cells,
+ ) -> (Cells, Vec<usize>) {
+     let t = now(sim);
+-    let mut cells = fixed.cells.clone();
++    cells.side = fixed.cells.side;
++    cells.trunks = fixed.cells.trunks;
++    cells.word.clone_from(&fixed.cells.word);
++    cells.marks.clone_from(&fixed.cells.marks);
+     let mut marked = Vec::with_capacity(movers.len());
+     for &k in movers {
+         let o = &m.objects[k];
+@@ -865,7 +869,8 @@ pub(super) fn refresh(sim: &mut Simulation, m: &MissionWorld, g: &MapGrid, lib:
+     } else {
+         update_fixed(fixed, m, g, lib, prints)
+     };
+-    let (cells, marked) = with_movers(&sim.gameplay.pathing.fixed, sim, m, lib, &movers);
++    let recycled = std::mem::take(&mut sim.gameplay.pathing.cells);
++    let (cells, marked) = with_movers(&sim.gameplay.pathing.fixed, sim, m, lib, &movers, recycled);
+     #[cfg(test)]
+     let before = sim.gameplay.pathing.regions.clone();
+     let p = &mut sim.gameplay.pathing;
+diff --git a/simulation.rs b/simulation.rs
+index 49e7e64..fb9719d 100644
+--- a/simulation.rs
++++ b/simulation.rs
+@@ -689,7 +689,13 @@ impl Simulation {
+     pub fn refresh_visibility(&mut self, mission: &MissionWorld, diplomacy: Option<&[u32]>) {
+         let _fps = crate::fps_diag::span(crate::fps_diag::Stage::Fog);
+         let previous = std::mem::take(&mut self.fog.sources);
+-        self.fog.clear_visible();
++        // Old saves may predate vertex grids. A scenario flag alone does
++        // not prove that the loaded map is actually fully explored.
++        self.fog.ensure_vertices();
++        let open = mission.game_rules.no_fog && self.fog.explored_vertices.iter().all(|&v| v);
++        if !open {
++            self.fog.clear_visible();
++        }
+         let player = mission.player();
+         let d = diplomacy.unwrap_or(&mission.diplomacy);
+         let shared = |owner: u8| vision_shared(d, owner, player);
+@@ -703,7 +709,7 @@ impl Simulation {
+             if crate::selection::unit(o) || o.building() || o.class == class::FOG_REVEALER {
+                 // A large object sees from its centre (0x50208b).
+                 let [w, h] = state.size.unwrap_or([1, 1]);
+-                self.fog.reveal(
++                self.fog.sight(open,
+                     o.x as i32 + w as i32 / 2,
+                     o.y as i32 + h as i32 / 2,
+                     if o.class==class::WATCHER && self.gameplay.actors.get(i).is_some_and(|a|a.watching) {27} else if o.class_name() == "bear" && o.civilization == crate::world::SLAVS && o.owner != 0 { state.sight.max(6) } else { state.sight } as i32,
+@@ -728,24 +734,34 @@ impl Simulation {
+                 None => (vision.cell, vision.radius),
+             };
+             self.fog
+-                .reveal(cell[0] as i32, cell[1] as i32, radius as i32);
++                .sight(open, cell[0] as i32, cell[1] as i32, radius as i32);
+         }
+         self.fog.note_changes(previous);
+-        self.fog.remember();
++        if open {
++            // Keep the source delta for stumps, revision for actors and
++            // minimap markers, and all building memory processing below.
++            self.fog.explored.fill(true);
++            self.fog.visible.fill(true);
++            self.fog.visible_vertices.fill(true);
++            self.fog.revision += 1;
++        } else {
++            self.fog.remember();
++        }
+         // No fog removes the shroud over previously explored ground, while
+         // exploration controls the initial black, undiscovered part of the map.
+-        if mission.game_rules.no_fog {
++        if !open && mission.game_rules.no_fog {
+             self.fog.visible.clone_from(&self.fog.explored);
+             self.fog
+                 .visible_vertices
+                 .clone_from(&self.fog.explored_vertices);
+         }
+-        self.footprints = mission
++        self.footprints.clear();
++        self.footprints.extend(mission
+             .objects
+             .iter()
+             .zip(&self.objects)
+             .map(|(o, s)| (o.id, s.size.unwrap_or([1, 1])))
+-            .collect();
++        );
+         // Other kingdoms' buildings and mines (0x4204b0): seen ones are
+         // remembered as they were when the fog covers them (0x420b90), until
+         // any of their cells is in view again (0x420e30).
+@@ -949,6 +965,24 @@ impl Fog {
+             }
+         }
+     }
++    /// Cell masks for the classic minimap. Keep partially explored maps
++    /// on the ordinary path even with the no-fog option selected.
++    pub fn open_cells(&self) -> bool {
++        self.visible.iter().all(|&v| v) && self.explored.iter().all(|&v| v)
++    }
++    pub fn open_vertices(&self) -> bool {
++        self.visible_vertices.len() == (self.side + 1).pow(2)
++            && self.explored_vertices.len() == self.visible_vertices.len()
++            && self.visible_vertices.iter().all(|&v| v)
++            && self.explored_vertices.iter().all(|&v| v)
++    }
++    fn sight(&mut self, open: bool, x: i32, y: i32, r: i32) {
++        if open {
++            self.sources.push([x, y, r.clamp(0, 31)]);
++        } else {
++            self.reveal(x, y, r);
++        }
++    }
+     /// Nothing in view until the sources reveal again.
+     pub fn clear_visible(&mut self) {
+         self.ensure_vertices();
+@@ -1217,3 +1251,6 @@ mod rng_tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++include!("turbo_reference.rs");

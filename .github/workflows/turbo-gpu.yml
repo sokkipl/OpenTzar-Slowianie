@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: turbo-legacy-qa
+  group: turbo-legacy-qa2
   cancel-in-progress: true
 jobs:
   game:
@@ -163,11 +163,85 @@ jobs:
           } finally { Pop-Location }
           "OT_EDITOR_ART_FIXTURE=$((Resolve-Path editor-art-fixture).Path)" >> $env:GITHUB_ENV
 
-      - name: Build Windows and validate legacy integration
-        working-directory: build-editor/src
+
+      - name: Compare visibility on six kingdoms and run regression tests
         shell: pwsh
         run: |
-          cargo +1.99.0-x86_64-pc-windows-msvc test --release --lib formation
+          $env:OT_WMP_TEST_COPY = Join-Path $env:GITHUB_WORKSPACE "Survey.wmp"
+          python diagnostics/turbo/apply.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          cd build-editor/src
+          cargo +1.99.0-x86_64-pc-windows-msvc test --release --lib turbo_ -- --nocapture --test-threads=1
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          foreach ($case in @('simulation::tests::','formation','editor_catalog::','editor_mod_wmp_roundtrip','editor_wmp_compat_manifest','editor_system_font_polish','editor_ambient_birds_native_zero_health_records','editor_original_resource_module_fixture')) {
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release $case | Tee-Object -FilePath tests.log
+            if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '... ok' -Quiet)) {throw "Regression: $case"}
+          }
           cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: Package only the new engine and capability marker
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download launcher-public-channel -p update.json -O previous.json
+          if($LASTEXITCODE){throw 'Could not verify old game channel'}
+          gh release download launcher-self-channel -p launcher.json -O previous-launcher.json
+          if($LASTEXITCODE){throw 'Could not verify old launcher channel'}
+          $launcher=Get-Content previous-launcher.json -Raw | ConvertFrom-Json
+          if($launcher.version -notin @('0.18','0.19')){throw 'Public launcher changed; no publication'}
+          $launcherDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/launcher-v$($launcher.version)" --jq '.assets[] | select(.name|endswith(".zip")) | .digest'
+          if($LASTEXITCODE -or $launcherDigest -ne ("sha256:"+$launcher.sha256)){throw 'Public launcher payload digest mismatch'}
+          gh release download wmp-public-1-6 -p OpenTzar_WMP_1_6_Windows_x64.zip -O previous.zip
+          if($LASTEXITCODE){throw 'Could not fetch previous ZIP'}
+          $prior=Get-Content previous.json -Raw | ConvertFrom-Json
+          $priorDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/wmp-public-1-6" --jq '.assets[] | select(.name=="OpenTzar_WMP_1_6_Windows_x64.zip") | .digest'
+          if($LASTEXITCODE -or $priorDigest -ne ("sha256:"+$prior.full_sha256)){throw 'Public game payload digest mismatch'}
+          Invoke-WebRequest 'https://github.com/EdgeFirstAI/angle-package/releases/download/v2.1.28252/angle-windows-x64-v2.1.28252.zip' -OutFile angle.zip
+          python diagnostics/turbo/package.py
+          if($LASTEXITCODE){throw 'Baseline or payload mismatch'}
+          python launcher/stone/channel.py --previous previous.json --zip OpenTzar_WMP_1_6_1_Windows_x64.zip --tag wmp-public-1-6-1 --version WMP-1.6.1 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
+          if($LASTEXITCODE){throw 'Game manifest failed'}
+          Expand-Archive -LiteralPath OpenTzar_WMP_1_6_1_Windows_x64.zip -DestinationPath exact-game
+          $exe=(Resolve-Path exact-game/OpenTzar.exe).Path
+          $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal'){throw 'Defender unavailable'}
+          Update-MpSignature -ErrorAction Stop
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $since=Get-Date
+          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_6_1_Windows_x64.zip).Path)){
+            $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
+            if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            $complete=$false
+            for($i=0;$i -lt 15;$i++){
+              $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
+              if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
+              foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev | Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}; Start-Sleep 2
+            }
+            if(!$complete){throw 'Defender scan completion not found'}
+          }
+          if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
+          $m=Get-Content channel/update.json -Raw | ConvertFrom-Json
+          if((Get-FileHash OpenTzar_WMP_1_6_1_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
+          Copy-Item build-editor/src/Cargo.lock Cargo.lock
+          Write-Host "Approved ZIP SHA256 $($m.full_sha256)"
+          $m.full_sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-GAME.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentzar-wmp-161-reviewed
+          path: |
+            OpenTzar_WMP_1_6_1_Windows_x64.zip
+            channel/
+            previous.json
+            previous-launcher.json
+            Cargo.lock
+            DEFENDER-APPROVED-GAME.txt
+          if-no-files-found: error
