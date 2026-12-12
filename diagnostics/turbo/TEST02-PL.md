@@ -46,3 +46,29 @@ Wszystkie sześć prób zakończyło się po 31 200 krokach w 26. minucie, przy 
 | 512 / 42 | 6 | 26 | nie | tak | tylko poruszanie | 68,52 | 43,64 |
 
 Każdy wiersz porównuje wersje przy identycznych ustawieniach. Zmiana modów może zmienić przebieg meczu, dlatego różnice między wierszami nie są miarą kosztu samych modów.
+
+## Zacięcia i koszt łowisk
+
+[Próba z podziałem obliczeń](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/49024370311) mierzyła po 20 kroków w wywołaniu symulacji na 100 ms czasu wejściowego. Te odcinki nie odpowiadają pojedynczym klatkom gry. W próbie 512/42 dwa z 1560 odcinków przekroczyły 100 ms, najdłuższy trwał 111 ms. Na mapie 512/87 powtarzał się znacznie większy skok.
+
+| Mapa | Liczba królestw | Udział aktualizacji łowisk w czasie kroków |
+|---|---:|---:|
+| 384 / 5 | 8 | 25,5% |
+| 512 / 87 | 8 | 23,5% |
+| 512 / 42 | 6 | 3,2% |
+
+Aktualizacja łowisk wywołuje funkcję `movement::cells_now` przy sprawdzaniu zajętości terenu. Funkcja tworzy bieżącą siatkę całej mapy, choć sprawdzenie dotyczy niewielkiego obszaru. Optymalizacja tego fragmentu wymaga zachowania kolejności ruchu łowisk i zmian zajętości między kolejnymi testami. Nie zmieniano tych reguł w TEST02.
+
+W trzech przebiegach na mapie 512/87 odcinek kończący się na kroku 17 700 trwał 350, 336 i 354 ms. W [dokładniejszym pomiarze](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/49024983411) krok 17 693 zawierał 312 ms w funkcji `ai::think::watch`. To osobny problem względem regularnego kosztu łowisk.
+
+## Weryfikacja zestawu Windows
+
+[Sprawdzenie obu wersji i porównywarki](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/49025152555). Z 237 plików gry różni się wyłącznie OpenTzar.exe. Sprawdzono skróty w trybie kontroli zasobów, bez rozgrywania meczu Windows. Przeglądarka Chrome poprawnie rozpoznała różne rozmiary map, zgodne wyniki i zmianę z 30 na 40 FPS w danych kontrolnych. Sprawdzono widok 360 i 1080 pikseli. Oba rozpakowane foldery i końcowy ZIP przeszły skan Defendera.
+
+W automatycznych testach Windows pominięto test indywidualnych miejsc w szyku wymagający zainstalowanych archiwów gry. Testy rozgrywki na oryginalnych danych odbyły się lokalnie na Linuksie.
+
+SHA-256 paczki porównawczej `ef9cd75d18a7abda16cfb93a600f8f9d309f310159d21a28eff6fd8afd265a17`.
+
+## Zlokalizowane zacięcie SI
+
+[Pomiar zdarzeń SI](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/49025254147) wskazał siódme królestwo w kroku 17 693. Wywołanie `Player::look` w fazie 4 zajęło 313,609 ms z 352,833 ms badanego odcinka. Ta faza prowadzi do `Player::special`, gdzie SI ocenia zasoby, flotę i obronę, w tym wieże. Pomiar nie rozdziela tych podfunkcji. TEST02 nadal wykazuje ten skok. Próba dotyczy mapy 512/87 z ośmioma królestwami i nie pozwala przypisać tej samej przyczyny innej mapie.
