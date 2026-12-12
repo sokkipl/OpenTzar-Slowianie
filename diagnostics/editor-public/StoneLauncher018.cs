@@ -34,13 +34,14 @@ class GitHubAsset {
 class Preferences {
  public string path {get;set;} public string channel {get;set;} public bool automatic {get;set;}
 
+ public int renderer {get;set;}
  public bool? desktopShortcut {get;set;} public string launcherInstallRoot {get;set;} public bool fullscreen {get;set;} public int resolution {get;set;} public int language {get;set;} public int volume {get;set;}
  public Preferences(){path=@"C:\Program Files\GOG Galaxy\Games\Tzar";channel="PUBLICZNY";automatic=true;resolution=2;language=5;volume=80;}
 }
 class StoneLauncher : Form {
  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
  const string State=".ot-launcher-manifest.json";
- const string LauncherVersion="0.18";
+ const string LauncherVersion="0.19";
  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
  const long LauncherMaxBytes=64L*1024*1024;
  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
@@ -66,6 +67,21 @@ class StoneLauncher : Form {
  static bool SupportsFormations(ReleaseInfo m){return SupportsPathfinding(m)&&HasCapability(m,FormationsCapability);}
  bool ModOn(string id){bool on;return modStates.TryGetValue(id,out on)&&on;}
  bool PfOn(){return ModOn(PfId);}
+ static readonly string[] RendererNames={"Auto","Vulkan","Legacy (starsze karty)"};
+ static readonly string[] RendererValues={"auto","vulkan","opengl"};
+ static int RendererIndex(int i){return i>=0&&i<RendererValues.Length?i:0;}
+ static void SetRenderer(ProcessStartInfo start,ReleaseInfo game,int choice){
+  start.EnvironmentVariables.Remove("OT_RENDERER");
+  bool supported=HasCapability(game,"libEGL.dll")&&HasCapability(game,"libGLESv2.dll");
+  if(supported)start.EnvironmentVariables["OT_RENDERER"]=RendererValues[RendererIndex(choice)];
+  else if(choice==2)throw new IOException("Tryb Legacy wymaga aktualizacji gry do WMP-1.6.1. Wybierz Auto lub zaktualizuj grę.");
+ }
+ void NextRenderer(){
+  prefs.renderer=(prefs.renderer+1)%RendererNames.Length;
+  dirty=true;
+  Say(prefs.renderer==2?"Legacy wymaga gry WMP-1.6.1 i obsługi Direct3D 11. Kliknij Zapisz.":
+      prefs.renderer==1?"Wymuś Vulkan. Kliknij Zapisz.":"Auto wybiera Vulkan, a przy braku urządzenia próbuje Legacy. Kliknij Zapisz.");
+ }
  static void SetGameModEnvironment(ProcessStartInfo p,ReleaseInfo m,bool pathfinding,bool formations){
   // Clear inherited switches and set explicit values for supported modules.
   p.EnvironmentVariables.Remove("OT_PF_MOD");
@@ -303,6 +319,20 @@ class StoneLauncher : Form {
   VerifyPublishedRelease(m,release);
   release.draft=true;RequireRejected(()=>VerifyPublishedRelease(m,release));release.draft=false;
   asset.digest="sha256:"+new string('c',64);RequireRejected(()=>VerifyPublishedRelease(m,release));
+  var gpuGame=new ReleaseInfo{files=new Dictionary<string,string>{{"libEGL.dll",new string('a',64)},{"libGLESv2.dll",new string('b',64)}}};
+  var start=new ProcessStartInfo{UseShellExecute=false};
+  if(Json.Deserialize<Preferences>("{}").renderer!=0)throw new IOException("Old settings must default to Auto");
+  for(int choice=0;choice<3;choice++){
+   var saved=Json.Deserialize<Preferences>(Json.Serialize(new Preferences{renderer=choice}));
+   SetRenderer(start,gpuGame,saved.renderer);
+   if(start.EnvironmentVariables["OT_RENDERER"]!=RendererValues[choice])throw new IOException("Renderer round trip failed");
+  }
+  SetRenderer(start,gpuGame,99);
+  if(start.EnvironmentVariables["OT_RENDERER"]!="auto")throw new IOException("Unsafe renderer fallback");
+  gpuGame.files.Remove("libEGL.dll");
+  RequireRejected(()=>SetRenderer(start,gpuGame,2));
+  SetRenderer(start,null,0);
+  if(start.EnvironmentVariables.ContainsKey("OT_RENDERER"))throw new IOException("Old game inherited a renderer");
   var game=new ReleaseInfo{version="TEST20.4-B3.2",files=new Dictionary<string,string>{{"OpenTzar.exe",new string('a',64)}}};
   if(HasNativeEditor(null)||HasNativeEditor(game))throw new IOException("Legacy editor must not be selectable.");
   game.files[EditorCapability]="bad";if(HasNativeEditor(game))throw new IOException("Invalid editor capability.");
@@ -318,7 +348,7 @@ class StoneLauncher : Form {
  static bool IsRunning(){return Process.GetProcessesByName("OpenTzar").Length>0;}
  static void EnsureClosed(){if(IsRunning())throw new IOException("Najpierw zamknij grę.");}
  static string ChannelTag(string channel){return channel=="TESTOWY"?"launcher-test-channel":"launcher-public-channel";}
- static Preferences LoadPrefs(){try{var p=Json.Deserialize<Preferences>(File.ReadAllText(PrefFile));if(p!=null){p.channel=p.channel=="TESTOWY"?"TESTOWY":"PUBLICZNY";p.resolution=Math.Max(0,Math.Min(4,p.resolution));p.language=Math.Max(0,Math.Min(7,p.language));p.volume=Math.Max(0,Math.Min(100,p.volume));return p;}}catch{}return new Preferences();}
+ static Preferences LoadPrefs(){try{var p=Json.Deserialize<Preferences>(File.ReadAllText(PrefFile));if(p!=null){p.channel=p.channel=="TESTOWY"?"TESTOWY":"PUBLICZNY";p.renderer=RendererIndex(p.renderer);p.resolution=Math.Max(0,Math.Min(4,p.resolution));p.language=Math.Max(0,Math.Min(7,p.language));p.volume=Math.Max(0,Math.Min(100,p.volume));return p;}}catch{}return new Preferences();}
  static void AtomicWrite(string p,string s){Directory.CreateDirectory(Path.GetDirectoryName(p));var tmp=p+".tmp";File.WriteAllText(tmp,s,new System.Text.UTF8Encoding(false));if(File.Exists(p))File.Replace(tmp,p,null);else File.Move(tmp,p);}
  static void Remove(string p){if(Directory.Exists(p))Directory.Delete(p,true);}
  static string Safe(string root,string relative){if(String.IsNullOrEmpty(relative)||relative.Contains(":")||relative.Contains("\\")||relative.StartsWith("/")||relative.Split('/').Any(s=>s==""||s=="."||s==".."||s.EndsWith(".")||s.EndsWith(" ")))throw new IOException("Niedozwolona ścieżka w paczce.");string p=Path.GetFullPath(Path.Combine(root,relative.Replace('/',Path.DirectorySeparatorChar)));if(!p.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Ścieżka poza katalogiem gry.");return p;}
@@ -357,7 +387,17 @@ class StoneLauncher : Form {
  void Restore(){EnsureClosed();var b=ReadState(Backup);Verify(Backup,b);Remove(Stage);CopyDir(Backup,Stage);Verify(Stage,b);SwapStage();Say("Przywrócono wersję "+b.version+".");}
  void VerifyAssets(){if(!ExistsGame())throw new IOException("Najpierw zainstaluj grę.");Verify(Game,ReadState(Game));var check=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--ot-check-assets"){WorkingDirectory=Game,UseShellExecute=false,CreateNoWindow=true};check.EnvironmentVariables.Remove("OT_FORMATIONS");using(var p=Process.Start(check)){p.WaitForExit();if(p.ExitCode!=0)throw new IOException("Kontrola zasobów nie powiodła się.");}Say("Zasoby gry sprawne.");}
  void SaveGameSettings(){Directory.CreateDirectory(UserData);var p=Path.Combine(UserData,"settings.json");var old=Path.Combine(Game,"settings.json");if(!File.Exists(p)&&File.Exists(old))File.Copy(old,p);Dictionary<string,object> d;try{d=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(p));}catch{d=new Dictionary<string,object>();}if(d==null)d=new Dictionary<string,object>();d.Remove("resolution");d["window"]=new int[]{Res[prefs.resolution,0],Res[prefs.resolution,1]};d["fullscreen"]=prefs.fullscreen;d["language"]=prefs.language;d["sound"]=prefs.volume;d["music"]=prefs.volume;d["opentzar_language_migrated"]=true;d["original_folder"]=prefs.path;AtomicWrite(p,Json.Serialize(d));}
- void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};SetGameModEnvironment(p,ReadState(Game),PfOn(),ModOn(FormationsId));Process.Start(p);Say("Uruchomiono grę.");}
+ void Play(){EnsureClosed();if(!Original(prefs.path))throw new IOException("Nie znaleziono Tzar.exe. Sprawdź ścieżkę w Ustawieniach.");VerifyAssets();SaveGameSettings();string src=prefs.path.TrimEnd('\\');var p=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),"--root \""+UserData+"\" --source \""+src+"\" --skip-intro"){WorkingDirectory=Game,UseShellExecute=false};var current=ReadState(Game);
+  SetGameModEnvironment(p,current,PfOn(),ModOn(FormationsId));SetRenderer(p,current,prefs.renderer);
+  using(var process=Process.Start(p)){
+   if(process==null)throw new IOException("Nie udało się uruchomić gry.");
+   if(process.WaitForExit(1500)){
+    if(process.ExitCode!=0)throw new IOException("Błąd startu gry ("+process.ExitCode+"). Sprawdź log i ustawienia grafiki.");
+    Say("Gra zakończyła pracę.");return;
+   }
+  }
+  Say("Uruchomiono grę.");
+ }}
  const string EditorCapability="Edytor/WMP-KOMPAT.md";
  static bool HasNativeEditor(ReleaseInfo m){return m!=null&&m.files!=null&&m.files.ContainsKey("OpenTzar.exe")&&m.files.ContainsKey(EditorCapability)&&HashOK(m.files["OpenTzar.exe"])&&HashOK(m.files[EditorCapability]);}
  bool NativeEditorAvailable(){return ExistsGame()&&HasNativeEditor(local);}
@@ -381,7 +421,10 @@ class StoneLauncher : Form {
   if(!Original(prefs.path))throw new IOException("Wskaż folder oryginalnego Tzara w ustawieniach.");
   if(!HasNativeEditor(ReadState(Game)))throw new IOException("Zaktualizuj grę do wersji z natywnym edytorem map.");
   VerifyAssets();SaveGameSettings();
-  var editor=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false};editor.EnvironmentVariables.Remove("OT_FORMATIONS");var p=Process.Start(editor);
+  var editor=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false};editor.EnvironmentVariables.Remove("OT_FORMATIONS");
+  editor.EnvironmentVariables.Remove("OT_PF_MOD");
+  SetRenderer(editor,ReadState(Game),prefs.renderer);
+  var p=Process.Start(editor);
   if(p==null)throw new IOException("Nie udało się uruchomić edytora OpenTzara.");
   using(p){if(p.WaitForExit(1500))throw new IOException("Edytor OpenTzara zakończył pracę z błędem "+p.ExitCode+". Sprawdź logi w folderze UserData.");}
   Say("Uruchomiono natywny edytor map OpenTzara.");
@@ -462,7 +505,7 @@ class StoneLauncher : Form {
    }else if(tab==2){
     foreach(var r in new[]{L(865,439,151,43),L(1044,439,170,43),L(852,485,47,38),L(1169,485,47,38),
       L(852,525,47,38),L(1169,525,47,38),L(865,602,151,43),L(1044,602,170,43),L(843,648,373,38),
-      L(1173,690,68,49),L(459,739,310,49),L(405,798,194,52),L(609,798,289,52),L(896,798,349,52)})
+      L(1173,690,68,49),L(405,798,194,52),L(609,798,289,52),L(896,798,349,52)})
      g.ExcludeClip(Rectangle.Round(r));
    }
    FillOriginalStone(g,panel);
@@ -607,8 +650,12 @@ class StoneLauncher : Form {
    B(1047,606,157,36,()=>{prefs.automatic=true;dirty=true;Invalidate();},"Automatyczne aktualizacje – włącz");
    MarkOriginalSwitch(g,850,652,175,29,prefs.channel=="TESTOWY");MarkOriginalSwitch(g,1044,652,160,29,prefs.channel=="PUBLICZNY");B(850,650,175,34,()=>{prefs.channel="TESTOWY";remote=null;dirty=true;Invalidate();},"Kanał testowy");B(1044,650,160,34,()=>{prefs.channel="PUBLICZNY";remote=null;dirty=true;Invalidate();},"Kanał publiczny");
    PaintText(g,L(797,695,366,36),prefs.path,17,false,Gold);B(790,692,380,42,EditPath,"Edytuj ścieżkę");
-   B(1180,695,52,37,ChoosePath,"Wybierz folder");P(g,826,744,380,40,Original(prefs.path)?"Znaleziono Tzar.exe":"Nie znaleziono Tzar.exe",21);
-   B(462,742,302,43,()=>{Dialog(Original(prefs.path)?"Znaleziono Tzar.exe":"Nie znaleziono Tzar.exe",false);Invalidate();},"Weryfikuj ścieżkę");
+   B(1180,695,52,37,ChoosePath,"Wybierz folder");
+   var graphics=L(784,739,453,51);
+   CleanButton(g,graphics,"Grafika: "+RendererNames[prefs.renderer]+"  ›",19,prefs.renderer==2);
+   Add(graphics,NextRenderer,"Zmień tryb grafiki");
+   CleanButton(g,L(428,739,340,51),Original(prefs.path)?"Tzar.exe wykryty":"Sprawdź folder Tzara",19,false);
+   B(428,739,340,51,()=>{Dialog(Original(prefs.path)?"Znaleziono Tzar.exe":"Nie znaleziono Tzar.exe",false);Invalidate();},"Weryfikuj ścieżkę");
    B(410,802,186,46,()=>{try{SavePrefs();}catch(Exception ex){Dialog(ex.Message,false);}},"Zapisz");
    B(614,802,275,46,()=>{if(Dialog("Przywrócić domyślne ustawienia?",true)){prefs=new Preferences();pathBox.Text=prefs.path;remote=null;dirty=true;Invalidate();}},"Przywróć domyślne");
    B(900,802,342,46,RunRestore,"Przywróć poprzednią wersję");
@@ -704,11 +751,11 @@ class StoneLauncher : Form {
   SetGameModEnvironment(p,invalid,true,true);
   if(p.EnvironmentVariables.ContainsKey("OT_PF_MOD")||p.EnvironmentVariables.ContainsKey("OT_FORMATIONS"))throw new IOException("Unsupported game must not inherit mod switches");
   string probe=Path.Combine(folder,"synthetic-launchers");
-  string newer=Path.Combine(probe,"0.19","OpenTzarLauncher.exe");
+  string newer=Path.Combine(probe,"0.20","OpenTzarLauncher.exe");
   Directory.CreateDirectory(Path.GetDirectoryName(newer));
   File.WriteAllText(newer,"test placeholder, not launched");
   if(!IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,LauncherVersion)||
-     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.19")||
+     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.20")||
      IsNewerInstalledShortcut(Path.GetFullPath(newer),folder,LauncherVersion))
    throw new IOException("Incorrect versioned shortcut protection");
   var restart=RestartInfo(Path.GetFullPath(newer));
@@ -727,6 +774,15 @@ class StoneLauncher : Form {
       form.OnPaint(new PaintEventArgs(g,new Rectangle(0,0,width,height)));
       if(form.hits.Count<(page>=3?6:9))throw new IOException("Missing launch actions on page "+page);
       if(page==4&&(form.hits.Count!=7||form.PfOn()||form.ModOn(FormationsId)||form.hits.Any(h=>h.name=="Szyki – włącz")))throw new IOException("Expected pathfinding off and formations locked by default");
+      if(page==2){
+       var toggle=form.hits.Single(h=>h.name=="Zmień tryb grafiki");
+       if(form.hits.Any(h=>h!=toggle&&h.r.IntersectsWith(toggle.r)))throw new IOException("Overlapping graphics selector");
+       foreach(int expected in new[]{1,2,0}){
+        toggle.action();
+        if(form.prefs.renderer!=expected)throw new IOException("Graphics selector cycle");
+       }
+       form.dirty=false;
+      }
       if(page==0&&!form.hits.Any(h=>h.name.StartsWith("EDYTOR MAP")))throw new IOException("Missing map editor button");
       foreach(var h in form.hits){
        if(h.r.Left<280||h.r.Right>1368||h.r.Top<0||h.r.Bottom>CanvasHeight)throw new IOException("Action outside viewport: "+h.name);
@@ -740,7 +796,7 @@ class StoneLauncher : Form {
    // original CTA pixels and retain separate click handlers and labels.
    form.tab=1;form.ClientSize=new Size(960,720);
    form.remote=new ReleaseInfo{version="WMP-99.0",full_sha256=new string('c',64),notes="Test",files=new Dictionary<string,string>()};
-   form.launcherRemote=new LauncherRelease{version="0.19"};
+   form.launcherRemote=new LauncherRelease{version="0.20"};
    using(var gameCta=new Bitmap(960,720))using(var launcherCta=new Bitmap(960,720)){
     foreach(bool lp in new[]{false,true}){
      form.launcherPage=lp;var b=lp?launcherCta:gameCta;
