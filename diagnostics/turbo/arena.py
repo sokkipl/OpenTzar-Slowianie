@@ -41,3 +41,27 @@ s=s.replace('    report.seconds = start.elapsed().as_secs_f64();','''    report.
 s=s.replace('fn main() -> Result<()> {','''fn main() -> Result<()> {
     retzar::simulation::BASELINE.store(std::env::var_os("OLD").is_some(),Ordering::Relaxed);''')
 p.write_text(s)
+# Optional test of both panel fallbacks using a disposable in-memory overlay.
+hud=src/'hud.rs'
+s=hud.read_text()
+needle='            if a.contains(&format!("IMAGES/SCREENS/S_VIEW/{name}.BMP")) {'
+assert s.count(needle)==1
+s=s.replace(needle,'''            if std::env::var_os("OT_TEST_PANEL").is_some() {
+                if name.ends_with("LEFT") {return Ok(None);}
+                return Ok(Some(right.clone()));
+            }
+'''+needle)
+hud.write_text(s)
+s=p.read_text()
+needle='    let catalog = Arc::new(ScenarioCatalog::load(&source)?);'
+assert s.count(needle)==1
+p.write_text(s.replace(needle,'''    for name in ["SCREEN 800 LEFT","SCREEN 800 RIGHT","SCREEN 1024 LEFT","SCREEN 1024 RIGHT"] {
+        let path=format!("IMAGES/SCREENS/S_VIEW/{name}.BMP");
+        if assets.contains(&path) {
+            let b=retzar::bitmap::Bitmap::decode(&assets.get(&path)?,true)?;
+            println!("{} {}x{}",name,b.width,b.height);
+        }
+    }
+    let _skin=retzar::hud::HudSkin::load(&assets)?;
+    println!("HUD loaded with fallback test={}",std::env::var_os("OT_TEST_PANEL").is_some());
+'''+needle))
