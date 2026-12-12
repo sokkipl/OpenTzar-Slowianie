@@ -77,3 +77,17 @@ Testy kompilacji Windows objęły symulację, szyki, katalog edytora, zapis i od
 | OpenTzar_WMP_1_6_1_Windows_x64.zip | `50c6a59561bc6d394e3d3eb9b8923c5913b793e3a51d76684048645fda4bfc79` |
 | OpenTzar_Launcher_0.19.zip | `3f1193da22503f60d02b665358fb7f8207244d0b217784eb6928fd25f1547ab9` |
 | Aktualizacja różnicowa z WMP-1.6 | `1bcb72fd643497b2ea26e8dd098089814bbb927e73900a8c79683e204801bbe6` |
+
+## Wynik publikacji
+
+[Wszystkie trzy etapy wydania zakończyły się powodzeniem](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/48997653922). Launchery 0.18 i 0.19 przeszły próbę aktualizacji różnicowej z WMP-1.6 i przywracania poprzedniej wersji. Plik kontrolny w katalogu zapisów przetrwał obie próby. Po zmianie kanałów komputer testowy Windows pobrał ponownie oba manifesty, pełną grę, aktualizację różnicową i launcher. Zweryfikował sumy, zainstalował publiczną grę przez launcher 0.18 i uruchomił kontrolę plików gry i autotest launchera 0.19.
+
+- [Gra WMP-1.6.1](https://github.com/sokkipl/OpenTzar-Slowianie/releases/tag/wmp-public-1-6-1)
+- [Launcher 0.19](https://github.com/sokkipl/OpenTzar-Slowianie/releases/tag/launcher-v0.19)
+
+## Dodatkowa kontrola ruchu na lokalnych danych WDT
+
+Porównano [WMP-1.6](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/48997884518) z [WMP-1.6.1](https://github.com/sokkipl/OpenTzar-Slowianie/actions/runs/48997615080) na Linuksie x64, włącznie z próbą pominiętą na Windows. [Skrypt porównania](compare_movement.py) uruchamia te same zestawy testów dla obu wersji.
+
+- Bez modów obie wersje zaliczyły 27/27 prób.
+- Z modami obie zaliczyły 26/27. Test ruchu dziewięciu piechurów zakłada zachowanie indywidualnych miejsc według reguł podstawowej gry. Ulepszone poruszanie przydziela wolne miejsca wokół celu według odległości. W obu wersjach wszystkie dziewięć jednostek zajęło komplet pól kwadratu 3×3 wokół celu. Pozycja każdego piechura była identyczna między wersjami. Zmiana samego ustawienia szyków nie wpływała na wynik tej próby w WMP-1.6.1.
