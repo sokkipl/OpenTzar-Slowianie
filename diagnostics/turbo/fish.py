@@ -27,76 +27,53 @@ edit('gameplay/ai/navy.rs',('''        let fits = |w: &World, probe: &mut MapObj
             assert_eq!(ok, site_test(w.sim, w.m, w.g, w.lib, probe));
             ok'''))
 
-anchor='fn build(sim: &Simulation, m: &MissionWorld, g: &MapGrid, lib: &ObjectLibrary) -> Cells {'
-edit('gameplay/movement.rs',(anchor,anchor+'''
-    build_map(sim, m, g, lib, true)
-}
-
-/// Fish add only STATIC. First draw everything else, so overlapping
-/// patches and underlying structures can be restored exactly on departure.
-fn build_map(sim: &Simulation, m: &MissionWorld, g: &MapGrid, lib: &ObjectLibrary, fish: bool) -> Cells {'''),
-('''        if !on_map(sim, k, o) {
-            continue;
-        }
-        if mobile(o) {''','''        if (!fish && o.class == class::FISHPATCH) || !on_map(sim, k, o) {
-            continue;
-        }
-        if mobile(o) {'''),
-('''/// What does not move: the terrain and the objects that stand still, kept''','''/// One fish turn only. Count overlapping patches plus one permanent
-/// reference where the original terrain or a structure already sets STATIC.
+edit('gameplay/movement.rs',('''/// What does not move: the terrain and the objects that stand still, kept''','''/// Scoped to one fish turn. Moving a patch only changes STATIC in its
+/// old and new footprints. Rebuild before reading any possibly stale
+/// cell, including cells shared by multiple objects. No bits are cleared
+/// manually. The cache is never used for pathfinding or movement of units.
+#[derive(Default)]
 pub(super) struct FishGrid {
-    pub(super) cells: Cells,
-    counts: BTreeMap<[i32; 2], usize>,
+    snapshot: Option<Cells>,
+    changed: Vec<[i32; 4]>,
 }
+
 impl FishGrid {
-    pub(super) fn new(sim: &Simulation, m: &MissionWorld, g: &MapGrid, lib: &ObjectLibrary) -> Self {
-        let mut grid = Self {
-            cells: build_map(sim, m, g, lib, false),
-            counts: BTreeMap::new(),
-        };
-        for (k, o) in m.objects.iter().enumerate() {
-            if o.class == class::FISHPATCH && on_map(sim, k, o) {
-                grid.mark([o.x, o.y], footprint(lib, o), true);
-            }
+    pub(super) fn read(&mut self, to: [u16; 2], size: [usize; 2],
+                       fresh: impl FnOnce() -> Cells) -> &Cells {
+        let [x, y] = at(to);
+        let area = [x, y, x + size[0] as i32 - 1, y + size[1] as i32 - 1];
+        if self.changed.iter().any(|&r| overlap(area, r)) {
+            self.snapshot = None;
+            self.changed.clear();
         }
-        grid
+        self.snapshot.get_or_insert_with(fresh)
     }
 
-    fn mark(&mut self, pos: [u16; 2], size: [usize; 2], add: bool) {
-        for p in block(pos, size) {
-            if !self.cells.inside(p) {
-                continue;
-            }
-            let base = usize::from(self.cells.at(p) & STATIC != 0);
-            let n = self.counts.entry(p).or_insert(base);
-            if add { *n += 1; } else { *n -= 1; }
-            self.cells.set(p, STATIC, *n != 0);
-        }
-    }
-
-    pub(super) fn relocate(&mut self, sim: &Simulation, k: usize, o: &MapObject,
-                           lib: &ObjectLibrary, to: [u16; 2]) {
-        if on_map(sim, k, o) {
-            let size = footprint(lib, o);
-            self.mark([o.x, o.y], size, false);
-            self.mark(to, size, true);
-        }
+    pub(super) fn moved(&mut self, old: [i32; 4], new: [i32; 4]) {
+        self.changed.extend([old, new]);
     }
 }
 
 /// What does not move: the terrain and the objects that stand still, kept'''))
-edit('gameplay.rs',('    for (place, j) in patches.into_iter().enumerate() {','''    let mut snapshot = None;
+
+edit('gameplay.rs',('    for (place, j) in patches.into_iter().enumerate() {','''    let mut grid = movement::FishGrid::default();
     for (place, j) in patches.into_iter().enumerate() {'''),
 ('''        let cells = movement::cells_now(sim, m, g, lib);
-        let free = movement::block(to, picture)''','''        let grid = snapshot.get_or_insert_with(|| movement::FishGrid::new(sim, m, g, lib));
-        let cells = &grid.cells;
+        let free = movement::block(to, picture)''','''        let size = footprint(lib, o);
+        let area = [size[0].max(picture[0]), size[1].max(picture[1])];
+        let cells = grid.read(to, area, || movement::cells_now(sim, m, g, lib));
         #[cfg(test)]
-        assert!(cells.word == movement::cells_now(sim, m, g, lib).word);
+        {
+            let full = movement::cells_now(sim, m, g, lib);
+            for p in movement::block(to, area).filter(|&p| cells.inside(p)) {
+                assert_eq!(cells.at(p), full.at(p));
+            }
+        }
         let free = movement::block(to, picture)'''),
 ('''        if free && clear {
             position(&mut m.objects[j], to);''','''        if free && clear {
-            grid.relocate(sim, j, o, lib, to);
-            position(&mut m.objects[j], to);'''))
+            position(&mut m.objects[j], to);
+            grid.moved(own, movement::footprint_rect(lib, &m.objects[j]));'''))
 
 with (src/'gameplay/formation_drill_tests.rs').open('a', encoding='utf-8') as f:
     f.write("""
@@ -111,13 +88,22 @@ fn turbo_fish_overlap_map_edge_and_held_patch_match_full_build() {
     }
     m.objects[4].flags |= FLAG_HELD;
     let sim = Simulation::new(&m, &lib, 64, "grass");
-    let mut grid = movement::FishGrid::new(&sim, &m, &g, &lib);
-    for (k, to) in [(0,[6,5]),(1,[5,6]),(4,[8,7]),(3,[62,62]),(2,[8,8]),(1,[63,63])] {
-        assert_eq!(grid.cells.word, movement::cells_now(&sim, &m, &g, &lib).word);
-        grid.relocate(&sim, k, &m.objects[k], &lib, to);
+    let mut grid = movement::FishGrid::default();
+    grid.read([5,5], [2,2], || movement::cells_now(&sim, &m, &g, &lib));
+    for (k, to, query) in [(0,[6,5],[7,4]),(1,[5,6],[4,4]),(4,[8,7],[8,7]),
+                            (3,[62,62],[63,63]),(2,[8,8],[6,6]),(1,[63,63],[62,62])] {
+        let old = movement::footprint_rect(&lib, &m.objects[k]);
         position(&mut m.objects[k], to);
+        grid.moved(old, movement::footprint_rect(&lib, &m.objects[k]));
+        grid.read([32,32], [2,2], || panic!("disjoint query must reuse snapshot"));
+        let mut rebuilt = false;
+        let cells = grid.read(query, [2,2], || {
+            rebuilt = true;
+            movement::cells_now(&sim, &m, &g, &lib)
+        });
+        assert!(rebuilt);
+        assert_eq!(cells.word, movement::cells_now(&sim, &m, &g, &lib).word);
     }
-    assert_eq!(grid.cells.word, movement::cells_now(&sim, &m, &g, &lib).word);
 }
 """)
 
