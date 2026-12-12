@@ -80,3 +80,14 @@ impl Drop for ActorProbe {
     }
 }
 '''+s[b:])
+p=src/'gameplay/ai/think.rs'
+s=p.read_text()
+for ix,needle in enumerate(['p.search_on(&mut w);','p.forest_on(&mut w);','p.look(&mut w, k, &others);']):
+    assert s.count(needle)==1
+    s=s.replace(needle,'''let profile_time=std::time::Instant::now();
+        let phase=p.phase;
+        '''+needle+'''
+        if profile_time.elapsed().as_millis()>2 {
+            println!("AI tick={} kingdom={} event='''+['site','forest','look'][ix]+''' phase={} us={}",w.sim.ticks,k,phase,profile_time.elapsed().as_micros());
+        }''')
+p.write_text(s)
