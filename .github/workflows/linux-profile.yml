@@ -1,15 +1,15 @@
-name: OpenTzar - Late game simulation profile
+name: OpenTzar - Late game compiler comparison
 on:
   push:
-    branches: [diag/late-turbo-161]
+    branches: [diag/late-opt3-161]
 permissions:
   contents: read
 concurrency:
-  group: turbo-profile-161
+  group: turbo-profile-opt3-161
   cancel-in-progress: true
 jobs:
   game:
-    if: github.ref == 'refs/heads/diag/late-turbo-161'
+    if: github.ref == 'refs/heads/diag/late-opt3-161'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -109,6 +109,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev
           cd build-editor/src
+          printf "\n[profile.release.package.retzar]\nopt-level = 3\n" >> Cargo.toml
           cargo +1.99.0 build --release --no-default-features --features arena --bin retzar-arena
           sha256sum target/release/retzar-arena
       - uses: actions/upload-artifact@v4
