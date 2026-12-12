@@ -120,3 +120,59 @@ fn turbo_fish_overlap_map_edge_and_held_patch_match_full_build() {
     assert_eq!(grid.cells.word, movement::cells_now(&sim, &m, &g, &lib).word);
 }
 """)
+
+# A flood reads the world, but cannot place anything until it returns.
+# Reuse a fresh cells_now, not the older movement snapshot used for spacing.
+edit('gameplay.rs',('''    let cells = movement::cells_now(sim, m, g, lib);
+    if matches!(o.class, class::GATE_WOOD | class::GATE_STONE) {
+        return gate_site(&cells, m, lib, o);''','''    let cells = movement::cells_now(sim, m, g, lib);
+    land_site_on(sim, m, lib, o, &cells)
+}
+
+fn land_site_on(sim: &Simulation, m: &MissionWorld, lib: &ObjectLibrary,
+                o: &MapObject, cells: &pathing::Cells) -> bool {
+    if matches!(o.class, class::GATE_WOOD | class::GATE_STONE) {
+        return gate_site(cells, m, lib, o);'''),
+('site_cell(&cells, lib, o, [x, y], &land_unit)','site_cell(cells, lib, o, [x, y], &land_unit)'))
+
+edit('gameplay/ai/build.rs',(
+'        let out = flood.run(budget, |p, stop| self.test(w, s, start, p, stop));',
+'''        let mut current = None;
+        let out = flood.run(budget, |p, stop| self.test(w, s, start, p, stop, &mut current));'''),
+('''        stop: &mut bool,
+    ) -> bool {
+        let rect''','''        stop: &mut bool,
+        current: &mut Option<Cells>,
+    ) -> bool {
+        let rect'''),
+('''            *stop = site_test(w.sim, w.m, w.g, w.lib, &probe);''','''            *stop = if probe.class == class::HARBOR {
+                site_test(w.sim, w.m, w.g, w.lib, &probe)
+            } else {
+                let grid = current.get_or_insert_with(|| movement::cells_now(w.sim, w.m, w.g, w.lib));
+                land_site_on(w.sim, w.m, w.lib, &probe, grid)
+            };
+            #[cfg(test)]
+            assert_eq!(*stop, site_test(w.sim, w.m, w.g, w.lib, &probe));'''),
+('    let apart: Vec<usize> = apart.map_or(Vec::new(), |l| l.to_vec());','    let apart = apart.unwrap_or_default();'),
+('    for j in apart {','    for &j in apart {'),
+('''    for sy in (sector[1] - 2).max(0)..n.min(sector[1] + 3) {
+        for sx in (sector[0] - 2).max(0)..n.min(sector[0] + 3) {
+            if !sector_safe(w, p, [sx, sy], rect) {
+                return false;
+            }
+        }
+    }
+    true
+}
+/// 0x411dd0: no fighter, nor finished tower, of a kingdom not allied in
+/// the sector has the rect within its sight (+0x6a).
+fn sector_safe(w: &World, p: &Player, s: [i32; 2], rect: [i32; 4]) -> bool {
+    for (j, o) in w.m.objects.iter().enumerate() {
+        if !alive(o) || w.sim.gameplay.actors[j].sector != Some([s[0] as u16, s[1] as u16]) {''',
+'''    // This is a pure existence check. Scan once for the exact union
+    // of the same (up to 25) sectors, using the actor's recorded sector.
+    let xs = (sector[0] - 2).max(0)..n.min(sector[0] + 3);
+    let ys = (sector[1] - 2).max(0)..n.min(sector[1] + 3);
+    for (j, o) in w.m.objects.iter().enumerate() {
+        if !alive(o) || !w.sim.gameplay.actors[j].sector.is_some_and(|[x, y]|
+            xs.contains(&(x as i32)) && ys.contains(&(y as i32))) {'''))
