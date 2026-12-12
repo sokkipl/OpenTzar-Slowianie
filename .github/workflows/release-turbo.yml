@@ -55,7 +55,7 @@ jobs:
           Expand-Archive old.zip old
           Expand-Archive app/OpenTzar_Launcher_0.19.zip current
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll diagnostics/turbo/UpgradeCheck.cs
+          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll (Resolve-Path diagnostics/turbo/UpgradeCheck.cs).Path
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           foreach ($dir in @('old','current')) {
             Copy-Item UpgradeCheck.exe $dir
@@ -115,7 +115,7 @@ jobs:
           Expand-Archive launcher.zip current
           Expand-Archive game.zip public-game
           $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll diagnostics/turbo/UpgradeCheck.cs
+          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll (Resolve-Path diagnostics/turbo/UpgradeCheck.cs).Path
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Copy-Item UpgradeCheck.exe old
           ./old/UpgradeCheck.exe old/OpenTzarLauncher.exe live
