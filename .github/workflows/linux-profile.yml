@@ -104,6 +104,8 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           python diagnostics/turbo/late.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python diagnostics/turbo/fish.py build-editor/src
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
           python diagnostics/turbo/arena.py
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - name: Build headless test runner without any game assets
