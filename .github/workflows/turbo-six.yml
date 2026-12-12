@@ -1,4 +1,4 @@
-name: OpenTzar - synthetic six-kingdom simulation timings
+name: OpenTzar - loader checks and extended six-kingdom timings
 on:
   push:
     branches: [diag/turbo-six-realms-20261212]
@@ -134,8 +134,19 @@ jobs:
         run: |
           python diagnostics/turbo/apply.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Push-Location build-editor/src
+          foreach ($case in @('original::tests::','an_installation_s_language_is_told_by_its_texts','ground_move::','turbo_')) {
+            cargo +1.99.0-x86_64-pc-windows-msvc test --no-default-features --release --lib $case -- --test-threads=1 --nocapture
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }
+          Pop-Location
           python diagnostics/turbo/bench.py
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           cd build-editor/src
-          cargo +1.99.0-x86_64-pc-windows-msvc test --no-default-features --release --lib six_realms_benchmark -- --nocapture --test-threads=1
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          foreach ($flag in @('0','1')) {
+            $env:OT_PF_MOD=$flag
+            $env:OT_FORMATIONS=$flag
+            Write-Host "PF+FORMATIONS $flag"
+            cargo +1.99.0-x86_64-pc-windows-msvc test --no-default-features --release --lib six_realms_benchmark -- --nocapture --test-threads=1
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }

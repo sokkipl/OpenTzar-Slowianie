@@ -16,9 +16,16 @@ s=move.read_text()
 a=s.index('pub(super) fn refresh(')
 b=s.index('pub(super) fn ensure(',a)
 frag=s[a:b].replace('#[cfg(test)]','#[cfg(any())]')
-frag=frag.replace('let recycled = std::mem::take(&mut sim.gameplay.pathing.cells);','''let recycled = if crate::simulation::BASELINE.load(std::sync::atomic::Ordering::Relaxed) {
+frag=frag.replace('let recycled = std::mem::take(&mut sim.gameplay.pathing.cells);',"""let recycled = if crate::simulation::BASELINE.load(std::sync::atomic::Ordering::Relaxed) {
         Cells::default()
-    } else { std::mem::take(&mut sim.gameplay.pathing.cells) };''')
-move.write_text(s[:a]+frag+s[b:])
+    } else { std::mem::take(&mut sim.gameplay.pathing.cells) };""")
+s=s[:a]+frag+s[b:]
+a=s.index('    cells.side = fixed.cells.side;')
+b=s.index('    let mut marked =',a)
+s=s[:a]+"""    if crate::simulation::BASELINE.load(std::sync::atomic::Ordering::Relaxed) {
+        cells=fixed.cells.clone();
+    } else {
+"""+s[a:b]+"    }\n"+s[b:]
+move.write_text(s)
 with (src/'gameplay/formation_drill_tests.rs').open('a') as f:
     f.write(Path('diagnostics/turbo/bench.rs').read_text())
