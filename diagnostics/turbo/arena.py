@@ -55,3 +55,28 @@ s=s.replace(needle,'''            let batch=Instant::now();
             second(&mut w, c);
             println!("BATCH {} {}",w.sim.ticks,batch.elapsed().as_micros());''')
 p.write_text(s)
+# Trace isolated long stalls without changing unit behaviour or adding
+# per-actor timers outside the section under examination.
+p=src/'gameplay.rs'
+s=p.read_text()
+a=s.index('fn step(\n',s.index('pub fn advance_with_diplomacy('))
+b=s.index('/// 0x504e30: a unit casting heal',a)
+body=s[a:b]
+needle='    for i in 0..count {'
+assert body.count(needle)==1
+body=body.replace(needle,'''    for i in 0..count {
+        let _actor_probe = (17681..=17700).contains(&sim.ticks).then(|| ActorProbe(
+            std::time::Instant::now(), sim.ticks, i, m.objects[i].class, m.objects[i].owner));
+''').replace('    T.with(|t| {','''    if profile[..10].iter().sum::<u64>()>14_000_000 {
+        println!("SLOW {} {:?}",sim.ticks, profile);
+    }
+    T.with(|t| {''')
+p.write_text(s[:a]+body+'''
+struct ActorProbe(std::time::Instant,u64,usize,usize,u8);
+impl Drop for ActorProbe {
+    fn drop(&mut self){
+        let t=self.0.elapsed().as_micros();
+        if t>1000 {println!("ACTOR tick={} index={} class={} owner={} us={}",self.1,self.2,self.3,self.4,t);}
+    }
+}
+'''+s[b:])
