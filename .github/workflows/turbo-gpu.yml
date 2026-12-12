@@ -1,4 +1,4 @@
-name: OpenTzar - Turbo TEST02 Windows x64, no channel changes
+name: OpenTzar - Turbo TEST03 Windows x64, no channel changes
 on:
   push:
     branches: [fix/turbo-gpu-20261212]
@@ -172,6 +172,8 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           python diagnostics/turbo/late.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python diagnostics/turbo/fish.py build-editor/src
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
           cd build-editor/src
           cargo +1.99.0-x86_64-pc-windows-msvc test --release --lib turbo_ -- --nocapture --test-threads=1
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
@@ -202,7 +204,7 @@ jobs:
           if($LASTEXITCODE -or $priorDigest -ne ("sha256:"+$prior.full_sha256)){throw 'Public game payload digest mismatch'}
           python diagnostics/turbo/pack_late.py
           if($LASTEXITCODE){throw 'Baseline or payload mismatch'}
-          Expand-Archive -LiteralPath OpenTzar_Turbo_TEST02_Windows_x64.zip -DestinationPath exact-game
+          Expand-Archive -LiteralPath OpenTzar_Turbo_TEST03_Windows_x64.zip -DestinationPath exact-game
           $exe=(Resolve-Path exact-game/OpenTzar.exe).Path
           $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
           if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
@@ -212,7 +214,7 @@ jobs:
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
-          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_Turbo_TEST02_Windows_x64.zip).Path)){
+          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_Turbo_TEST03_Windows_x64.zip).Path)){
             $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
@@ -229,15 +231,15 @@ jobs:
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
           $m=Get-Content test-hashes.json -Raw | ConvertFrom-Json
-          if((Get-FileHash OpenTzar_Turbo_TEST02_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
+          if((Get-FileHash OpenTzar_Turbo_TEST03_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
           Copy-Item build-editor/src/Cargo.lock Cargo.lock
           Write-Host "Approved ZIP SHA256 $($m.full_sha256)"
           $m.full_sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-GAME.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: opentzar-turbo-test02
+          name: opentzar-turbo-test03
           path: |
-            OpenTzar_Turbo_TEST02_Windows_x64.zip
+            OpenTzar_Turbo_TEST03_Windows_x64.zip
             test-hashes.json
             Cargo.lock
             DEFENDER-APPROVED-GAME.txt
