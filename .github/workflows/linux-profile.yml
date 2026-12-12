@@ -1,15 +1,15 @@
-name: OpenTzar - Late game economy and AI
+name: OpenTzar - TEST03 offline integration tests
 on:
   push:
-    branches: [fix/turbo-fish]
+    branches: [diag/turbo03-tests]
 permissions:
   contents: read
 concurrency:
-  group: turbo-fish-161
+  group: turbo03-fixtures
   cancel-in-progress: true
 jobs:
   game:
-    if: github.ref == 'refs/heads/fix/turbo-fish'
+    if: github.ref == 'refs/heads/diag/turbo03-tests'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -106,17 +106,20 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           python diagnostics/turbo/fish.py build-editor/src
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          python diagnostics/turbo/arena.py
+          python diagnostics/turbo/local-tests.py
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - name: Build headless test runner without any game assets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev
           cd build-editor/src
-          cargo +1.99.0 build --release --no-default-features --features arena --bin retzar-arena
-          sha256sum target/release/retzar-arena
+          cargo +1.99.0 test --lib --release --no-default-features --no-run --message-format=json > compile.jsonl || { jq -r '.message.rendered // empty' compile.jsonl; exit 1; }
+          file=$(jq -r 'select(.reason=="compiler-artifact" and .profile.test==true and .executable!=null) | .executable' compile.jsonl)
+          cp "$file" target/release/ot-tests
+          target/release/ot-tests turbo_fish_overlap --test-threads=1
+          sha256sum target/release/ot-tests
       - uses: actions/upload-artifact@v4
         with:
-          name: arena-local
-          path: build-editor/src/target/release/retzar-arena
+          name: test-runner
+          path: build-editor/src/target/release/ot-tests
           retention-days: 1
