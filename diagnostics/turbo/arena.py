@@ -109,3 +109,20 @@ impl Drop for RegionTrace {
     }
 }
 ''')
+
+# Compare every candidate list to the pre-optimization implementation, and
+# the selected target of each AI place to a separate, unbatched scan.
+p=src/'gameplay/combat.rs'
+s=p.read_text()
+a=s.index('#[cfg(test)]\nfn reference_candidates(')
+b=s.index('#[cfg(test)]\nmod tests',a)
+body=s[a:b]
+assert body.count('#[cfg(test)]')==3
+body=body.replace('#[cfg(test)]','').replace('assert_eq!(order, reference_candidates','''if COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10000 == 0 {
+        println!("AUDIT lists={} places={}", COUNT.load(std::sync::atomic::Ordering::Relaxed), PLACES.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    assert_eq!(order, reference_candidates''').replace('assert_eq!(found, best_in','''PLACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                assert_eq!(found, best_in''')
+p.write_text(s[:a]+'''static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PLACES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+'''+body+s[b:])
