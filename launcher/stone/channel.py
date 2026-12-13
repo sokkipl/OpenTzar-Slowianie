@@ -17,6 +17,7 @@ with zipfile.ZipFile(a.zip) as z:
  if a.version.startswith('TEST20.3'):notes='Przywrócona oryginalna grafika wyczerpanych złóż złota i kamienia. Poprawione kolory gracza na kasztelu Słowian. Zachowane poprawki TEST20.2. Launcher 0.2 dostępny osobno: skrót na pulpicie i samoaktualizacja.'
  elif a.version.startswith('TEST20.2'):notes='Rybołówstwo, dojenie krów i wyczerpywanie złóż.'
  if a.version=='WMP-1.6.2':notes='Słowianie mają nowy wygląd! Odświeżyliśmy 14 jednostek, od woja plemiennego po Leszego, wilka i dzika. Zobaczcie animacje w ośmiu kierunkach, barwy gracza na tarczach i strojach oraz Oko zwiadowcy i Korzenie Leszego. W launcherze wybierzcie kanał publiczny i sprawdźcie aktualizacje. Potrzebna jest oryginalna instalacja Tzara.'
+ if a.version=='WMP-1.6.3':notes='Płynniejsze Turbo na dużych mapach. Szybszy wybór celów, wyszukiwanie miejsc pod budowę, obsługa ławic i ruchu. Zachowano 14 odświeżonych jednostek Słowian, edytor, mody i obsługę starszych kart graficznych. W bardzo dużych bitwach mogą nadal wystąpić spowolnienia. Wymaga oryginalnej instalacji Tzara.'
  m=dict(version=a.version,channel=a.channel,mod_switches='opentzar-mod-switches.json' in names,full_url=base+a.tag+'/'+pathlib.Path(a.zip).name,full_sha256=digest(pathlib.Path(a.zip).read_bytes()),files=files,notes=notes)
  if a.previous and pathlib.Path(a.previous).is_file():
   old=json.loads(pathlib.Path(a.previous).read_text(encoding='utf-8-sig'))
