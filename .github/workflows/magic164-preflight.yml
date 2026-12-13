@@ -1,0 +1,22 @@
+name: Check WMP public baseline for Slavic magic
+on:
+  push:
+    branches: [release/slavic-magic-164]
+    paths: ['.github/workflows/magic164-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify published launcher manifest and archive digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download launcher-public-channel -p update.json
+          jq '{channel,version,full_sha256,full_url}' update.json
+          jq -e '.version=="WMP-1.6.3" and .channel=="PUBLICZNY" and .full_sha256=="a94c1c63f5249d8c4190e742c3f35c90a6a3cf24756ae0bd3b6253e463683f85"' update.json
+          gh release download wmp-public-1-6-3 -p OpenTzar_WMP_1_6_3_Windows_x64.zip -O previous.zip
+          echo "$(jq -r .full_sha256 update.json)  previous.zip" | sha256sum -c -
