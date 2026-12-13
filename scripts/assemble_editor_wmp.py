@@ -74,12 +74,14 @@ with zipfile.ZipFile(assets14) as z:
     # Apply only the scout change to world.rs so RC1 inventory survives.
     world = engine / "src/world.rs"
     rc1 = "ab74fc18ef5ce508ad6bfd158c628a1e7836b3b92fdc82b2ecd024d99d5726c6"
-    if hashlib.sha256(world.read_bytes()).hexdigest() == rc1:
+    raw_world = world.read_bytes()
+    if hashlib.sha256(raw_world.replace(b"\r\n", b"\n")).hexdigest() == rc1:
+        world.write_bytes(raw_world.replace(b"\r\n", b"\n"))
         expected14["src/world.rs"] = rc1
     for rel, digest in expected14.items():
         path = engine / rel
         if not path.resolve().is_relative_to(engine) or (hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None) != digest:
-            raise ValueError("Incompatible source or asset: " + rel)
+            raise ValueError(f"Incompatible source or asset: {rel}, digest {hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None}")
     for rel in expected14:
         if rel == "src/world.rs":
             code = world.read_text(encoding="utf-8")
