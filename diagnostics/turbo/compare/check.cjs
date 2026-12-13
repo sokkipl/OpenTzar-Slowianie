@@ -14,8 +14,13 @@ const assert=require('node:assert/strict');
  };
  await load(0,512,90); await load(1,512,120);
  await p.waitForFunction(()=>document.querySelector('output').textContent.includes('33,33%'));
+ assert.equal(await p.locator('button').isVisible(),true);
+ assert.match(await p.locator('output').textContent(),/25% krócej/);
+ await p.locator('button').click();
+ await p.waitForFunction(()=>document.querySelector('[role=status]').textContent.length>0);
  await load(1,192,60);
  await p.waitForFunction(()=>document.querySelector('output').textContent.includes('różne rozmiary'));
+ assert.equal(await p.locator('button').isVisible(),false);
  await load(1,512,90);
  await p.waitForFunction(()=>document.querySelector('output').textContent.includes('Taki sam'));
  for (let width of [360,1080]) {

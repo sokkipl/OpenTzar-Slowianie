@@ -1,10 +1,19 @@
-OpenTzar • Porównanie WMP-1.6.1 i Turbo TEST02 • Windows x64
+OpenTzar • Porównanie WMP-1.6.1 i Turbo TEST03 • Windows x64
 
 1. Rozpakuj cały ZIP w nowym folderze. Zamknij grę przed każdą próbą. Nie podmieniaj plików launchera ani oryginalnego Tzara.
 2. Uruchom 1_PUBLICZNA.cmd. Przy pierwszym starcie potwierdź lub wybierz instalację Tzara. Oba warianty mają wspólne ustawienia i zapisy w osobnym folderze Dane_testu. Uruchamiają grafikę Auto, ulepszone poruszanie, szyki i pomiar FPS.
 3. Na mapie „O jeden most za blisko” ustaw 6 królestw, wyłącz mgłę, włącz odkrycie mapy i Turbo. Zapisz grę, gdy pojawi się spowolnienie. Zamknij grę. Jeśli masz już taki zapis, możesz skopiować go do Dane_testu\saves po pierwszym uruchomieniu.
-4. Uruchom ponownie 1_PUBLICZNA.cmd i wczytaj zapis. Obserwuj tę samą scenę przez 60 sekund bez przewijania i wydawania rozkazów. Zamknij grę. Powtórz przez 2_TEST02.cmd, wczytując ten sam zapis i zachowując prędkość, kamerę oraz rozdzielczość.
-5. Otwórz 3_WYNIKI.html. Wskaż oba pliki FPS_TEST3_RENDER.log z podfolderów PUBLICZNA i TEST02. Podsumowanie działa lokalnie. Pomiary w menu są pomijane. Każdy kolejny start przenosi poprzedni log do pliku archiwum w tym samym folderze.
+4. Uruchom ponownie 1_PUBLICZNA.cmd i wczytaj zapis. Obserwuj tę samą scenę przez 60 sekund bez przewijania i wydawania rozkazów. Zamknij grę. Powtórz przez 2_TEST03.cmd, wczytując ten sam zapis i zachowując prędkość, kamerę oraz rozdzielczość.
+5. Otwórz 3_WYNIKI.html. Wskaż oba pliki FPS_TEST3_RENDER.log z podfolderów PUBLICZNA i TEST03. Kliknij „Kopiuj wyniki”, żeby wkleić podsumowanie na Discordzie. Obliczenia działają lokalnie. Pomiary w menu są pomijane. Każdy kolejny start przenosi poprzedni log do pliku archiwum w tym samym folderze.
 
 Oba foldery zawierają oryginalny plik CZYTAJ.txt poprzednich wydań. W tym zestawie korzystaj z powyższych skrótów. Osobny START_SLOWIANIE.cmd omija ustawienia testu.
 Do pracy potrzebna jest legalna instalacja Tzara. Zestaw nie zawiera jej danych. Sposób powrotu do zwykłej gry pozostaje bez zmian. Zamknij wersję testową i użyj normalnego launchera.
+
+Co zmieniliśmy w TEST03 względem TEST02
+
+• SI wielokrotnie przeliczała mapę, szukając miejsca na obronę i porty. Teraz wykorzystuje te same informacje podczas jednego wyszukiwania.
+• Przy ruchu ławic gra odświeża mapę zajętych pól, gdy kolejna ławica sprawdza miejsce zmienione przez poprzednie.
+
+Na mapie 512×512 z 8 królestwami, bez mgły i z odkrytą mapą, fragment przy 14:45 skrócił się z 344 do 46 ms. Obliczenia pierwszych 15 minut gry zajęły 14,79 zamiast 21,24 s. To mediany z trzech prób dla każdej wersji.
+W dłuższej próbie tej samej mapy przy 23:52 czas jednego odcinka spadł z 2641 do 127 ms. W końcówce gra nadal może zwalniać.
+Powyższe liczby dotyczą obliczeń symulacji bez obrazu. Skróty w tej paczce pozwalają porównać FPS publicznego wydania WMP-1.6.1 i TEST03 na Twoim sprzęcie.

@@ -15,12 +15,16 @@ strong{font-size:2rem;color:#fcf4da;display:block}b{color:#fff}em{color:#92e2bb;
 meter{width:100%;height:19px;accent-color:#79d3ab}output{display:block;font-weight:600;margin:22px 0;border-left:3px solid #dfb879;padding:8px 18px;background:#23382f}
 dl{margin:14px 0}dl div{display:flex;justify-content:space-between;border-top:1px solid #3a4e45;padding:7px 0;font-size:14px}
 dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}footer{font-size:14px}
+output{white-space:pre-line;overflow-wrap:anywhere;margin-bottom:12px}
+button{color:#191911;background:#e5c183;border:0;border-radius:6px;padding:12px 18px;font:inherit;font-weight:650;cursor:pointer}
+button:hover{background:#ffdfaa}footer{margin-top:20px}
 </style>
 <main><header>OPENTZAR &nbsp; / &nbsp; POMIAR WYDAJNOŚCI</header><h1>Jak płynnie działa Turbo?</h1>
 <p>W każdym oknie wybierz <b>FPS_TEST3_RENDER.log</b> z odpowiedniego folderu. Pliki są analizowane na tym komputerze. Strona działa bez internetu.</p>
 <section><article><small>01 &nbsp; PUBLICZNA · WMP-1.6.1</small><input type="file" accept=".log,.txt" aria-label="Log wersji publicznej"><div class="info">Wybierz log z folderu PUBLICZNA.</div></article>
-<article><small>02 &nbsp; TEST02 · TURBO</small><input type="file" accept=".log,.txt" aria-label="Log TEST02"><div class="info">Wybierz log z folderu TEST02.</div></article></section>
+<article><small>02 &nbsp; TEST03 · TURBO</small><input type="file" accept=".log,.txt" aria-label="Log TEST03"><div class="info">Wybierz log z folderu TEST03.</div></article></section>
 <output aria-live="polite">Po wczytaniu obu plików zobaczysz zmianę średniej liczby klatek na sekundę.</output>
+<button type="button" hidden>Kopiuj wyniki</button> <span role="status"></span>
 <footer>Więcej FPS oznacza płynniejszą grę. Im krótsza najdłuższa klatka, tym mniej dotkliwe było największe zacięcie. Czas obsługi renderowania uwzględnia też czekanie na sprzęt. Wartości mogą się nakładać. Porównuj ten sam zapis, widok, prędkość i rozdzielczość.</footer></main>
 <script>
 function parse(text){
@@ -38,22 +42,42 @@ function parse(text){
  const data=rows.slice(start),sum=k=>data.reduce((v,r)=>v+r[k],0),frames=sum('frames'),ms=sum('frame_total_ms');
  return {side:last.side,duration:ms/1000,n:data.length,fps:frames*1000/ms,max:data.reduce((v,r)=>Math.max(v,r.frame_max_ms),0),simulation:sum('simulation_total_ms')/frames,render:sum('render_schedule_total_ms')/frames}
 }
+const copy=document.querySelector('button'),out=document.querySelector('output'),feedback=document.querySelector('[role=status]');
+copy.onclick=async()=>{
+ try {
+   await navigator.clipboard.writeText(out.textContent);
+   feedback.textContent='Skopiowano.';
+ } catch {
+   const range=document.createRange(),selection=getSelection();
+   range.selectNodeContents(out);selection.removeAllRanges();selection.addRange(range);
+   feedback.textContent='Tekst zaznaczony. Wybierz Kopiuj lub naciśnij Ctrl+C.';
+ }
+};
 const results=[null,null],format=x=>x.toLocaleString('pl-PL',{maximumFractionDigits:2});
 function summary(a,b){
  if(!a||!b)return 'Do porównania potrzebne są oba logi.';
  if(a.side!==b.side)return 'Mapy mają różne rozmiary. Powtórz próbę na tym samym zapisie.';
  const delta=(b.fps/a.fps-1)*100;
- let diff=Math.abs(delta)<0.005?'Taki sam średni FPS w obu próbach.':'TEST02 ma o '+format(Math.abs(delta))+'% '+(delta>0?'więcej':'mniej')+' FPS.';
+ let diff=Math.abs(delta)<0.005?'Taki sam średni FPS w obu próbach.':'TEST03 ma o '+format(Math.abs(delta))+'% '+(delta>0?'więcej':'mniej')+' FPS.';
  if(Math.min(a.duration,b.duration)<45||Math.abs(a.duration-b.duration)>10) diff+=' Próby krótkie lub różnej długości. Dla pewności porównaj po 60 sekund.';
- return diff
+ const change=(x,y)=>x===0||Math.abs(x-y)<0.005?'':' ('+format(Math.abs(100*(y-x)/x))+'% '+(y<x?'krócej':'dłużej')+')';
+ return [
+  'OpenTzar • WMP-1.6.1 → TEST03 • '+a.side+' × '+a.side,
+  'Czas próby '+format(a.duration)+' s → '+format(b.duration)+' s',
+  'Średni FPS '+format(a.fps)+' → '+format(b.fps)+'. '+diff,
+  'Najdłuższa klatka '+format(a.max)+' → '+format(b.max)+' ms'+change(a.max,b.max),
+  'Symulacja na klatkę '+format(a.simulation)+' → '+format(b.simulation)+' ms'+change(a.simulation,b.simulation),
+  'Obsługa renderowania na klatkę '+format(a.render)+' → '+format(b.render)+' ms'+change(a.render,b.render)
+ ].join('\n')
 }
 document.querySelectorAll('input').forEach((input,i)=>input.onchange=async()=>{
- const file=input.files[0],div=document.querySelectorAll('.info')[i];results[i]=null;
+ const file=input.files[0],div=document.querySelectorAll('.info')[i];results[i]=null;copy.hidden=true;feedback.textContent='';out.textContent='Odczyt logu…';
  try{
   if(!file||file.size>32000000)throw Error('Wybierz log do 32 MB.');
   const r=parse(await file.text());results[i]=r;
   div.innerHTML='<strong>'+format(r.fps)+' FPS</strong><meter min="0" max="120" value="'+Math.min(r.fps,120)+'"></meter><em>Ostatnia mapa '+r.side+' × '+r.side+' · '+format(r.duration)+' s</em><dl>'+[['Najdłuższa klatka',r.max],['Symulacja na klatkę',r.simulation],['Renderowanie na klatkę',r.render]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+format(v)+' ms</dd></div>').join('')+'</dl>'
  }catch(e){div.textContent=e.message}
- document.querySelector('output').textContent=summary(...results)
+ out.textContent=summary(...results);
+ copy.hidden=!(results[0]&&results[1]&&results[0].side===results[1].side);
 })
 </script></html>

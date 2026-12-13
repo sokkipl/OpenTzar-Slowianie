@@ -3,7 +3,7 @@ import json, hashlib, zipfile
 base=Path(__file__).parent
 def sha(data): return hashlib.sha256(data).hexdigest()
 old=Path('base.zip')
-new=Path('test/OpenTzar_Turbo_TEST02_Windows_x64.zip')
+new=Path('test/OpenTzar_Turbo_TEST03_Windows_x64.zip')
 assert sha(old.read_bytes())=='50c6a59561bc6d394e3d3eb9b8923c5913b793e3a51d76684048645fda4bfc79'
 record=json.loads(Path('test/test-hashes.json').read_text())
 assert sha(new.read_bytes())==record['full_sha256']==Path("test/DEFENDER-APPROVED-GAME.txt").read_text().strip()
@@ -16,8 +16,8 @@ with zipfile.ZipFile(old) as a, zipfile.ZipFile(new) as b:
     assert before.keys()==after.keys()
     assert {k for k in before if before[k]!=after[k]}=={'OpenTzar.exe'}
     assert after['OpenTzar.exe']==record['exe']
-    with zipfile.ZipFile('OpenTzar_Turbo_TEST02_AB_Windows_x64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=5) as z:
-        for i,stem,source in [(1,'PUBLICZNA',a),(2,'TEST02',b)]:
+    with zipfile.ZipFile('OpenTzar_Turbo_TEST03_AB_Windows_x64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=5) as z:
+        for i,stem,source in [(1,'PUBLICZNA',a),(2,'TEST03',b)]:
             for n in before:
                 z.writestr(stem+'/'+n,source.read(n))
             cmd=(base/'start.cmd').read_text().replace('__DIR__',stem).replace('\n','\r\n')

@@ -12,8 +12,8 @@ jobs:
     timeout-minutes: 45
     env:
       GH_REPO: ${{ github.repository }}
-      SOURCE_ID: '49023722098'
-      SOURCE_SHA: '8c23374cbcc0544a31ccbaadc18b963cd6d968df'
+      SOURCE_ID: '49035645648'
+      SOURCE_SHA: 'bf57fb8821614b7d70a0b81c63500477ffb75986'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +26,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $job=gh api "repos/$env:GH_REPO/actions/runs/$env:SOURCE_ID" | ConvertFrom-Json
           if ($LASTEXITCODE -or $job.head_sha -ne $env:SOURCE_SHA -or $job.conclusion -ne 'success'){throw 'Unverified game build'}
-          gh run download $env:SOURCE_ID -n opentzar-turbo-test02 -D test
+          gh run download $env:SOURCE_ID -n opentzar-turbo-test03 -D test
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           gh release download wmp-public-1-6-1 -p OpenTzar_WMP_1_6_1_Windows_x64.zip -O base.zip
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
@@ -36,8 +36,8 @@ jobs:
           $ErrorActionPreference='Stop'
           python diagnostics/turbo/compare/pack.py
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          Expand-Archive OpenTzar_Turbo_TEST02_AB_Windows_x64.zip 'trial case'
-          foreach($type in @('1_PUBLICZNA','2_TEST02')){
+          Expand-Archive OpenTzar_Turbo_TEST03_AB_Windows_x64.zip 'trial case'
+          foreach($type in @('1_PUBLICZNA','2_TEST03')){
             $leaf=$type.Substring(2)
             & "./trial case/$type.cmd" --check
             if ($LASTEXITCODE -or !(Test-Path "trial case/$leaf/runtime-art-v1.ok")) {throw "Shortcut failed $type"}
@@ -60,7 +60,7 @@ jobs:
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
-          foreach($item in @((Resolve-Path 'trial case').Path,(Resolve-Path OpenTzar_Turbo_TEST02_AB_Windows_x64.zip).Path)){
+          foreach($item in @((Resolve-Path 'trial case').Path,(Resolve-Path OpenTzar_Turbo_TEST03_AB_Windows_x64.zip).Path)){
             $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
@@ -76,10 +76,10 @@ jobs:
             if(!$complete){throw 'Defender scan completion not found'}
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
-          $hash=(Get-FileHash OpenTzar_Turbo_TEST02_AB_Windows_x64.zip).Hash.ToLowerInvariant()
+          $hash=(Get-FileHash OpenTzar_Turbo_TEST03_AB_Windows_x64.zip).Hash.ToLowerInvariant()
           Write-Host "Approved AB SHA256 $hash"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenTzar-Turbo-TEST02-AB
-          path: OpenTzar_Turbo_TEST02_AB_Windows_x64.zip
+          name: OpenTzar-Turbo-TEST03-AB
+          path: OpenTzar_Turbo_TEST03_AB_Windows_x64.zip
           if-no-files-found: error
