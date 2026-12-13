@@ -1,0 +1,124 @@
+name: OpenTzar WMP-1.6.3 verified update and launcher install
+on:
+  push:
+    branches: [release/turbo-163]
+    paths: ['.github/workflows/publish163.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: public-game-b3-release
+  cancel-in-progress: false
+env:
+  APP_SHA: 3f1193da22503f60d02b665358fb7f8207244d0b217784eb6928fd25f1547ab9
+  GAME_SHA: a94c1c63f5249d8c4190e742c3f35c90a6a3cf24756ae0bd3b6253e463683f85
+  GAME_SOURCE: 75bbd1354134e52d73692dae994baec89c289278
+  GAME_RUN: '49131434321'
+  GH_REPO: ${{ github.repository }}
+jobs:
+  upgrade:
+    if: github.ref == 'refs/heads/release/turbo-163'
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable reviewed build and both released launchers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $job=gh api "repos/$env:GH_REPO/actions/runs/$env:GAME_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $job.head_sha -ne $env:GAME_SOURCE -or $job.conclusion -ne 'success'){throw 'Unverified game build'}
+          gh run download $env:GAME_RUN -n opentzar-wmp-163-reviewed -D game
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python diagnostics/turbo/release163/verify.py
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          gh release download wmp-public-1-6-2 -p OpenTzar_WMP_1_6_2_Windows_x64.zip -O baseline.zip
+          if ($LASTEXITCODE -or (Get-FileHash baseline.zip).Hash -ne (Get-Content game/previous.json -Raw|ConvertFrom-Json).full_sha256){throw 'Baseline mismatch'}
+          gh release download launcher-v0.18 -p OpenTzar_Launcher_0.18.zip -O old.zip
+          if ($LASTEXITCODE -or (Get-FileHash old.zip).Hash -ne 'c2ddb0ab25812e1e0a58db7cd7e527d57cda638afc7bab25a72dff9c57a2fa87'){throw 'Previous launcher mismatch'}
+          mkdir app
+          gh release download launcher-self-channel -p launcher.json -O app/launcher.json
+          if($LASTEXITCODE -or (Get-FileHash app/launcher.json).Hash -ne (Get-FileHash game/previous-launcher.json).Hash){throw 'Launcher changed'}
+          gh release download launcher-v0.19 -p OpenTzar_Launcher_0.19.zip -O app/OpenTzar_Launcher_0.19.zip
+          if($LASTEXITCODE -or (Get-FileHash app/OpenTzar_Launcher_0.19.zip).Hash -ne $env:APP_SHA){throw 'Launcher archive changed'}
+      - name: Exercise Windows delta, full manifests, mods, backup and restore on both launchers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive old.zip old
+          Expand-Archive app/OpenTzar_Launcher_0.19.zip current
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll (Resolve-Path diagnostics/turbo/release163/UpgradeCheck.cs).Path
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          foreach ($dir in @('old','current')) {
+            Copy-Item UpgradeCheck.exe $dir
+            $mode=if($dir -eq 'old'){'old'}else{'new'}
+            & "./$dir/UpgradeCheck.exe" "$dir/OpenTzarLauncher.exe" $mode
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }
+          $check=Start-Process (Resolve-Path current/OpenTzarLauncher.exe).Path -WorkingDirectory (Resolve-Path current).Path -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if($check.ExitCode){throw 'Launcher self-test failed'}
+  publish:
+    needs: upgrade
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish only the validated game after comparing current channel contents
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GAME_RUN" -n opentzar-wmp-163-reviewed -D game
+          python diagnostics/turbo/release163/verify.py
+          cd game
+          bash ../diagnostics/turbo/release163/publish.sh
+  live:
+    needs: publish
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Re-download from the actual launcher URLs and verify both public payloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download'
+          mkdir app
+          Invoke-WebRequest "$url/launcher-self-channel/launcher.json?run=$env:GITHUB_RUN_ID" -OutFile app/launcher.json
+          Invoke-WebRequest "$url/launcher-public-channel/update.json?run=$env:GITHUB_RUN_ID" -OutFile update.json
+          $app=Get-Content app/launcher.json -Raw|ConvertFrom-Json
+          $game=Get-Content update.json -Raw|ConvertFrom-Json
+          if($game.version -ne 'WMP-1.6.3' -or $app.version -ne '0.19' -or $app.sha256 -ne $env:APP_SHA -or $game.full_sha256 -ne $env:GAME_SHA){throw 'Wrong public channel'}
+          Invoke-WebRequest "$url/launcher-v0.18/OpenTzar_Launcher_0.18.zip" -OutFile old.zip
+          if((Get-FileHash old.zip).Hash -ne 'c2ddb0ab25812e1e0a58db7cd7e527d57cda638afc7bab25a72dff9c57a2fa87'){throw 'Previous launcher mismatch'}
+          Invoke-WebRequest $app.url -OutFile launcher.zip
+          Invoke-WebRequest $game.full_url -OutFile game.zip
+          Invoke-WebRequest $game.delta_url -OutFile delta.zip
+          if((Get-FileHash game.zip).Hash -ne $env:GAME_SHA -or (Get-FileHash launcher.zip).Hash -ne $env:APP_SHA -or (Get-FileHash delta.zip).Hash -ne $game.delta_sha256){throw 'Download mismatch'}
+          Expand-Archive old.zip old
+          Expand-Archive launcher.zip current
+          Expand-Archive game.zip public-game
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:exe /platform:x64 /out:UpgradeCheck.exe /reference:System.Windows.Forms.dll (Resolve-Path diagnostics/turbo/release163/UpgradeCheck.cs).Path
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Copy-Item UpgradeCheck.exe current
+          ./current/UpgradeCheck.exe current/OpenTzarLauncher.exe live
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $check=Start-Process (Resolve-Path public-game/OpenTzar.exe).Path -WorkingDirectory (Resolve-Path public-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if($check.ExitCode -or !(Test-Path public-game/runtime-art-v1.ok)){throw 'Public asset check failed'}
+          $check=Start-Process (Resolve-Path current/OpenTzarLauncher.exe).Path -WorkingDirectory (Resolve-Path current).Path -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if($check.ExitCode){throw 'Public launcher self-test failed'}
+          Write-Host "Verified public $($game.version) and launcher $($app.version)"
