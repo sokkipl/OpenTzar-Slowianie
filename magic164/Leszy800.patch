@@ -1,0 +1,96 @@
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 0b950a3..d8a8829 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -4517,7 +4517,8 @@ fn issue_as(
+                         return Err("Wskaż widoczną jednostkę wroga".into());
+                     }
+                     let (_, cost) = spell_parameters(c, m, &o, key);
+-                    if sim.objects[i].mana < cost {
++                    // Accept the order now. Only an in-range caster can begin charging.
++                    if sim.objects[i].mana < cost && !charges_summon(key) {
+                         return Err(c.notmanna.clone());
+                     }
+                     let p = req
+@@ -9891,9 +9892,12 @@ fn work(
+                 // 0x4e1c30: short of mana the caster stands idle and looks
+                 // again in 2000 ms, its maximum raised to the cost if lower.
+                 if sim.objects[i].mana < cost {
+-                    if sim.objects[i].max_mana < cost {
++                    let raise_limit = sim.objects[i].max_mana < cost;
++                    if raise_limit {
+                         sim.objects[i].max_mana = cost;
+-                        // 0x4e1d0a: the `pump` picture plays over the caster.
++                    }
++                    // Replay PUMP on each two-second retry, including subsequent summons.
++                    if raise_limit || charges_summon(&key) {
+                         overlay(sim, m, lib, i, "pump");
+                     }
+                     sim.objects[i].order = OrderState::Idle;
+@@ -11431,10 +11435,16 @@ fn work(
+         }
+     }
+ }
++pub const LESZY_MANA: u16 = 800;
++
++fn charges_summon(key: &str) -> bool {
++    matches!(key, "sl_leszy" | "spell_spawndragon")
++}
++
+ /// Native 0x4721e0 range dispatch and 0x4723e0 mana dispatch. Summoning
+ /// costs are supplied by the civilization's creature row, not a flat spell price.
+ fn spell_parameters(c: &Catalog, m: &MissionWorld, o: &MapObject, key: &str) -> (u32, u16) {
+-    match key {"sl_reaction"=>return (4,100),"sl_leszy"=>return (4,80),"sl_perun"=>return (10,50),"sl_mist"=>return (8,40),"sl_roots"=>return (8,0),_=>{}}
++    match key {"sl_reaction"=>return (4,100),"sl_leszy"=>return (4,LESZY_MANA),"sl_perun"=>return (10,50),"sl_mist"=>return (8,40),"sl_roots"=>return (8,0),_=>{}}
+     let range = match key {
+         "spell_firerain" => 14,
+         "spell_lightning" | "spell_freeze" | "spell_berserk" => 12,
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index e787bcd..b0d4f51 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -1393,9 +1393,31 @@ fn slavic_grove_rites_and_recruitment() {
+     issue(&mut sim,&mut m,&g,&lib,&c,&request("sl_leszy",vec![mage],[26,24],None)).unwrap();
+     ticks(&mut sim,&mut m,&mut g,&lib,&c,4);
+     assert!(!m.objects.iter().any(|o|o.class==class::LESZY));
++    assert_eq!(spell_parameters(&c, &m, &m.objects[mage], "sl_leszy"), (4, 800));
++    assert_eq!(spell_parameters(&c, &m, &m.objects[mage], "spell_spawndragon").1, 800);
++    assert_eq!(sim.objects[mage].max_mana, 800);
++    assert!(sim.objects[mage].mana < 800);
++    assert!(sim.flashes.iter().any(|f| f.image == "pump"));
++    sim.flashes.clear();
++    let partial = sim.objects[mage].mana;
++    ticks(&mut sim, &mut m, &mut g, &lib, &c, 2000 / TICK_MS);
++    assert!(sim.objects[mage].mana > partial);
++    assert!(sim.flashes.iter().any(|f| f.image == "pump"));
++    assert_eq!(sim.gameplay.actors[mage].cast_due_ms, 0);
++    // Skip the long middle of charging. Regeneration must supply the last point.
++    sim.objects[mage].mana = 799;
++    for _ in 0..=4000 / TICK_MS {
++        ticks(&mut sim, &mut m, &mut g, &lib, &c, 1);
++        if sim.gameplay.actors[mage].cast_due_ms != 0 { break; }
++    }
++    assert_eq!(sim.objects[mage].mana, 800);
++    assert!(!m.objects.iter().any(|o| o.class == class::LESZY));
+     let due = sim.gameplay.actors[mage].cast_due_ms.div_ceil(TICK_MS);
++    assert!(due > sim.ticks);
+     let remaining = due.saturating_sub(sim.ticks);
+     ticks(&mut sim,&mut m,&mut g,&lib,&c,remaining as _);
++    assert!(sim.objects[mage].mana < 10);
++    assert_eq!(m.objects.iter().filter(|o| o.class == class::LESZY).count(), 1);
+     let summoned=m.objects.iter().position(|o|o.class==class::LESZY).unwrap();
+     assert_eq!(sim.objects[summoned].order, OrderState::Appearing);
+     ticks(&mut sim,&mut m,&mut g,&lib,&c,34);
+diff --git a/src/hud.rs b/src/hud.rs
+index 25d6b00..5ad78f2 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -2128,7 +2128,7 @@ pub fn commands(
+                     "sl_reaction"=>Some("100 many • 3 s".into()),
+                     "sl_perun"=>Some("50 many".into()),
+                     "sl_mist"=>Some("40 many".into()),
+-                    "sl_leszy"=>Some("80 many".into()),
++                    "sl_leszy"=>Some(format!("{} many", crate::gameplay::LESZY_MANA)),
+                     "sl_roots"=>Some("Odnowienie 45 s".into()),
+                     _=>None
+                 }.or_else(|| skin
