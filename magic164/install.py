@@ -8,7 +8,8 @@ with tempfile.TemporaryDirectory() as temp:
     for name in ['src/gameplay.rs','src/gameplay/production_tests.rs','src/hud.rs']:
         (tmp/name).parent.mkdir(exist_ok=True,parents=True)
         (tmp/name).write_bytes((engine/name).read_bytes().replace(b'\r\n',b'\n'))
-    subprocess.run(['git','apply','--verbose',str(here/'Leszy800.patch')],cwd=tmp,check=True)
+    patch=(here/'Leszy800.patch').read_bytes().replace(b'\r\n',b'\n')
+    subprocess.run(['git','-c','core.autocrlf=false','apply','--verbose','-'],cwd=tmp,check=True,input=patch)
     assert 'pub const LESZY_MANA' in (tmp/'src/gameplay.rs').read_text(encoding='utf8')
     shutil.copytree(tmp/'src',src,dirs_exist_ok=True)
 with zipfile.ZipFile(here/'effects.zip') as z:
