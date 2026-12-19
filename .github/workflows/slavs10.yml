@@ -218,7 +218,28 @@ jobs:
           if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
           $status=Get-MpComputerStatus
           if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal'){throw 'Defender unavailable'}
-          Update-MpSignature -ErrorAction Stop
+          # A platform update may restart WinDefend and disconnect the PowerShell RPC client.
+          $ready=$false
+          for($attempt=0;$attempt -lt 6;$attempt++){
+            try {
+              if($attempt -eq 0){
+                Update-MpSignature -ErrorAction Stop
+              } else {
+                $updater=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+                & $updater -SignatureUpdate -MMPC
+                if($LASTEXITCODE){throw "Signature update returned $LASTEXITCODE"}
+              }
+              $status=Get-MpComputerStatus -ErrorAction Stop
+              if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or $status.DefenderSignaturesOutOfDate -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender is restarting or definitions are stale'}
+              Write-Host "Defender ready $($status.AntivirusSignatureVersion) $($status.AntivirusSignatureLastUpdated)"
+              $ready=$true
+              break
+            } catch {
+              Write-Warning $_.Exception.Message
+              Start-Sleep -Seconds 20
+            }
+          }
+          if(!$ready){throw 'No successful update with fresh active definitions'}
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
