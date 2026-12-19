@@ -47,7 +47,8 @@ with tempfile.TemporaryDirectory() as work:
   (dest/name).parent.mkdir(exist_ok=True,parents=True)
   if (root/name).is_file():
    (dest/name).write_bytes((root/name).read_bytes().replace(b'\r\n',b'\n'))
- subprocess.run(['git','apply','--whitespace=nowarn',str((here/'game172.patch').resolve())],cwd=dest,check=True)
+ patch=(here/'game172.patch').read_bytes().replace(b'\r\n',b'\n')
+ subprocess.run(['git','-c','core.autocrlf=false','apply','--whitespace=nowarn','-'],cwd=dest,input=patch,check=True)
  for name,digest in expected.items():
   data=(dest/name).read_bytes()
   assert hashlib.sha256(data).hexdigest()==digest,name
