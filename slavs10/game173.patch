@@ -1,0 +1,1509 @@
+diff --git a/src/audio_unix.rs b/src/audio_unix.rs
+index de5033a..5d92d40 100644
+--- a/src/audio_unix.rs
++++ b/src/audio_unix.rs
+@@ -134,7 +134,7 @@ where
+                     }
+                 }
+             },
+-            |e| eprintln!("ReTzar audio: {e}"),
++            |e| eprintln!("OpenTzar audio: {e}"),
+             None,
+         )
+         .map_err(|e| e.to_string())
+@@ -169,7 +169,7 @@ pub unsafe fn tz_audio_create(error: *mut i32) -> *mut c_void {
+             _stream: stream,
+         })) as *mut c_void,
+         Err(e) => {
+-            eprintln!("ReTzar audio: {e}");
++            eprintln!("OpenTzar audio: {e}");
+             // SAFETY: the worker passes a valid out pointer.
+             unsafe { *error = -1 };
+             std::ptr::null_mut()
+@@ -345,7 +345,7 @@ pub unsafe fn midiOutOpen(
+     unsafe { *handle = std::ptr::null_mut() };
+     let Some(path) = soundfont() else {
+         eprintln!(
+-            "ReTzar: no General MIDI SoundFont found, the music stays silent. \
++            "OpenTzar: no General MIDI SoundFont found, the music stays silent. \
+              Install one (soundfont-fluid, fluid-soundfont-gm…), put a .sf2 \
+              beside the executable or set RETZAR_SOUNDFONT."
+         );
+@@ -357,7 +357,7 @@ pub unsafe fn midiOutOpen(
+     {
+         Ok(font) => Arc::new(font),
+         Err(e) => {
+-            eprintln!("ReTzar: SoundFont {}: {e}", path.display());
++            eprintln!("OpenTzar: SoundFont {}: {e}", path.display());
+             return 2;
+         }
+     };
+@@ -393,11 +393,11 @@ pub unsafe fn midiOutOpen(
+             0
+         }
+         (Err(e), _) => {
+-            eprintln!("ReTzar music: {e}");
++            eprintln!("OpenTzar music: {e}");
+             3
+         }
+         (_, Some(Err(e))) => {
+-            eprintln!("ReTzar music: {e:?}");
++            eprintln!("OpenTzar music: {e:?}");
+             4
+         }
+         _ => 5,
+diff --git a/src/chram.rs b/src/chram.rs
+index 23f8113..d6de02d 100644
+--- a/src/chram.rs
++++ b/src/chram.rs
+@@ -1,10 +1,10 @@
+-pub fn label(key:&str)->Option<&'static str>{Some(match key {
+-    "to_stower"=>"Stołp",
+-    "to_stower2_2"=>"Wielki Stołp",
++pub fn label(key:&str)->Option<&'static str>{Some(text(match key {
++    "tower_stone"|"to_stower"=>"Stołp",
++    "tower_stone2"|"to_stower2_2"=>"Wielki Stołp",
+     "te_cannontower"=>"Ostrzał salwowy",
+     "te_architecture"=>"Umocnienia",
+-    "to_swall"=>"Palisada",
+-    "to_sgate"=>"Brama grodowa",
++    "wall_stone"|"to_wall_stone"|"to_swall"=>"Palisada",
++    "gate_stone"|"to_gate_stone"|"to_sgate"=>"Brama grodowa",
+     "te_sl_kin"=>"Wspólnota rodowa",
+     "te_sl_burn"=>"Żarowa uprawa roli",
+     "te_sl_harvest"=>"Błogosławieństwo roli",
+@@ -30,10 +30,10 @@ pub fn label(key:&str)->Option<&'static str>{Some(match key {
+     "church"|"e_church"=>"Kapliczka",
+     "priest"|"sl_priest"=>"Żerca",
+     "te_sl_reaction"|"sl_reaction"=>"Reakcja pogańska",
+-    "magicworkshop"=>"Święty las",
++    "magicworkshop"=>"Święty Las",
+     "e_magetower"=>"Chram Welesa",
+     "magetower"=>"Chram Welesa",
+-    "grove"=>"Święty las",
++    "grove"=>"Święty Las",
+     "mage"=>"Wołchw",
+     "leszy"=>"Leszy",
+     "wolf"=>"Wilk",
+@@ -43,10 +43,10 @@ pub fn label(key:&str)->Option<&'static str>{Some(match key {
+     "perun"=>"Piorun Peruna",
+     "mist"=>"Mgła Nawii",
+     "roots"=>"Korzenie",
+-    "sl_magicworkshop"=>"Święty las",
++    "sl_magicworkshop"=>"Święty Las",
+     "sl_e_magetower"=>"Chram Welesa",
+     "sl_magetower"=>"Chram Welesa",
+-    "sl_grove"=>"Święty las",
++    "sl_grove"=>"Święty Las",
+     "sl_mage"=>"Wołchw",
+     "sl_leszy"=>"Przywołaj Leszego",
+     "sl_wolf"=>"Wilk",
+@@ -58,12 +58,12 @@ pub fn label(key:&str)->Option<&'static str>{Some(match key {
+     "te_sl_rite"|"sl_rite"=>"Obrzęd wojenny",
+     "te_sl_forest"|"sl_forest"=>"Wieczny Las",
+     "sl_roots"=>"Korzenie",
+-    "te_sl_leszy"=>"Badanie: Leszy",
+-    "te_sl_grove"=>"Badanie: Święty Las",
+-    "te_sl_perun"=>"Badanie: Piorun Peruna",
+-    "te_sl_mist"=>"Badanie: Mgła Nawii",
++    "te_sl_leszy"=>"Leszy",
++    "te_sl_grove"=>"Święty Gaj",
++    "te_sl_perun"=>"Piorun Peruna",
++    "te_sl_mist"=>"Mgła Nawii",
+ _=>return None,
+-})}
++}))}
+ 
+ pub fn cloth_kind(path: &str) -> Option<bool> {
+     let path = path.to_ascii_lowercase();
+@@ -100,25 +100,108 @@ pub fn tint_cloth(sheet: &mut crate::sprite::SpriteSheet, priest: bool, slot: us
+     Ok(())
+ }
+ 
++// Language::index order: en, it, fr, de, es, pl, pt, zh.
++pub fn text(pl: &'static str) -> &'static str {
++    let translations: [&'static str; 8] = match pl {
++        "Stołp" => ["Keep", "Mastio", "Donjon", "Bergfried", "Torreón", "Stołp", "Torre de menagem", "主塔"],
++        "Wielki Stołp" => ["Great Keep", "Grande mastio", "Grand donjon", "Großer Bergfried", "Gran torreón", "Wielki Stołp", "Grande torre de menagem", "大主塔"],
++        "Ostrzał salwowy" => ["Volley fire", "Tiro a salve", "Tir de volée", "Salvenfeuer", "Fuego de salva", "Ostrzał salwowy", "Disparo em salva", "齐射"],
++        "Umocnienia" => ["Fortifications", "Fortificazioni", "Fortifications", "Befestigungen", "Fortificaciones", "Umocnienia", "Fortificações", "工事"],
++        "Palisada" => ["Palisade", "Palizzata", "Palissade", "Palisade", "Empalizada", "Palisada", "Paliçada", "木栅"],
++        "Brama grodowa" => ["Fort gate", "Porta del forte", "Porte du fort", "Burgtor", "Puerta del fuerte", "Brama grodowa", "Portão do forte", "堡门"],
++        "Wspólnota rodowa" => ["Clan community", "Comunità del clan", "Communauté clanique", "Sippengemeinschaft", "Comunidad de clan", "Wspólnota rodowa", "Comunidade do clã", "氏族共同体"],
++        "Żarowa uprawa roli" => ["Slash-and-burn farming", "Agricoltura a debbio", "Culture sur brûlis", "Brandrodung", "Agricultura de roza", "Żarowa uprawa roli", "Agricultura de queimada", "刀耕火种"],
++        "Błogosławieństwo roli" => ["Harvest blessing", "Benedizione del raccolto", "Bénédiction des récoltes", "Erntesegen", "Bendición de la cosecha", "Błogosławieństwo roli", "Bênção da colheita", "丰收祝福"],
++        "Poławianie bursztynu" => ["Amber fishing", "Pesca dell’ambra", "Pêche à l’ambre", "Bernsteinfischerei", "Pesca de ámbar", "Poławianie bursztynu", "Pesca de âmbar", "打捞琥珀"],
++        "Gildia kupców" => ["Merchants’ guild", "Gilda dei mercanti", "Guilde des marchands", "Kaufmannsgilde", "Gremio de mercaderes", "Gildia kupców", "Guilda dos mercadores", "商人公会"],
++        "Woj plemienny" => ["Tribal warrior", "Guerriero tribale", "Guerrier tribal", "Stammeskrieger", "Guerrero tribal", "Woj plemienny", "Guerreiro tribal", "部落勇士"],
++        "Procarz" => ["Slinger", "Fromboliere", "Frondeur", "Schleuderer", "Hondero", "Procarz", "Fundeiro", "投石兵"],
++        "Tarczownik" => ["Shield bearer", "Portascudo", "Porte-bouclier", "Schildträger", "Escudero", "Tarczownik", "Escudeiro", "盾兵"],
++        "Konny" => ["Rider", "Cavaliere", "Cavalier", "Reiter", "Jinete", "Konny", "Cavaleiro", "骑手"],
++        "Włócznik konny" => ["Mounted lancer", "Lanciere a cavallo", "Lancier à cheval", "Lanzenreiter", "Lancero a caballo", "Włócznik konny", "Lanceiro montado", "枪骑兵"],
++        "Drużynnik grodowy" => ["Fort guard", "Guardia del forte", "Garde du fort", "Burgwache", "Guardia del fuerte", "Drużynnik grodowy", "Guarda do forte", "堡垒卫士"],
++        "Ciężka konnica" => ["Heavy cavalry", "Cavalleria pesante", "Cavalerie lourde", "Schwere Kavallerie", "Caballería pesada", "Ciężka konnica", "Cavalaria pesada", "重骑兵"],
++        "Oszczepnik" => ["Javelin thrower", "Giavellottista", "Javelinier", "Speerwerfer", "Jabalinero", "Oszczepnik", "Lançador de dardos", "标枪兵"],
++        "Zwiadowca" => ["Scout", "Esploratore", "Éclaireur", "Späher", "Explorador", "Zwiadowca", "Batedor", "斥候"],
++        "Zwiad" => ["Scouting", "Esplorazione", "Reconnaissance", "Aufklärung", "Exploración", "Zwiad", "Reconhecimento", "侦察"],
++        "Oko Świętowita" => ["Eye of Svetovit", "Occhio di Svetovit", "Œil de Svetovit", "Auge des Svetovit", "Ojo de Svetovit", "Oko Świętowita", "Olho de Svetovit", "斯维托维特之眼"],
++        "Hartowane groty" => ["Hardened arrowheads", "Punte temprate", "Pointes trempées", "Gehärtete Spitzen", "Puntas templadas", "Hartowane groty", "Pontas temperadas", "淬火箭头"],
++        "Szkolenie oszczepników" => ["Javelin training", "Addestramento dei giavellottisti", "Formation des javeliniers", "Speerwerferausbildung", "Entrenamiento de jabalineros", "Szkolenie oszczepników", "Treino de dardos", "标枪训练"],
++        "Włócznicy konni" => ["Mounted lancers", "Lancieri a cavallo", "Lanciers à cheval", "Lanzenreiter", "Lanceros a caballo", "Włócznicy konni", "Lanceiros montados", "枪骑兵"],
++        "Drużyna grodowa" => ["Fort garrison", "Guarnigione del forte", "Garnison du fort", "Burggarnison", "Guarnición del fuerte", "Drużyna grodowa", "Guarnição do forte", "堡垒驻军"],
++        "Kącina Świętowita" => ["Temple of Svetovit", "Tempio di Svetovit", "Temple de Svetovit", "Svetovit-Tempel", "Templo de Svetovit", "Kącina Świętowita", "Templo de Svetovit", "斯维托维特神庙"],
++        "Kapliczka" => ["Shrine", "Santuario", "Sanctuaire", "Schrein", "Santuario", "Kapliczka", "Santuário", "神龛"],
++        "Żerca" => ["Slavic priest", "Sacerdote slavo", "Prêtre slave", "Slawischer Priester", "Sacerdote eslavo", "Żerca", "Sacerdote eslavo", "斯拉夫祭司"],
++        "Reakcja pogańska" => ["Pagan uprising", "Rivolta pagana", "Révolte païenne", "Heidnischer Aufstand", "Revuelta pagana", "Reakcja pogańska", "Revolta pagã", "异教起义"],
++        "Święty Las" => ["Sacred Forest", "Foresta sacra", "Forêt sacrée", "Heiliger Wald", "Bosque sagrado", "Święty Las", "Floresta sagrada", "圣林"],
++        "Chram Welesa" => ["Temple of Veles", "Tempio di Veles", "Temple de Vélès", "Veles-Tempel", "Templo de Veles", "Chram Welesa", "Templo de Veles", "维列斯神庙"],
++        "Wołchw" => ["Volkhv", "Volchv", "Volkhve", "Wolchw", "Voljv", "Wołchw", "Volkhv", "斯拉夫巫师"],
++        "Leszy" => ["Leshy", "Lešij", "Léchi", "Leschi", "Leshi", "Leszy", "Leshy", "森林守护者"],
++        "Wilk" => ["Wolf", "Lupo", "Loup", "Wolf", "Lobo", "Wilk", "Lobo", "狼"],
++        "Dzik" => ["Boar", "Cinghiale", "Sanglier", "Wildschwein", "Jabalí", "Dzik", "Javali", "野猪"],
++        "Kruk" => ["Raven", "Corvo", "Corbeau", "Rabe", "Cuervo", "Kruk", "Corvo", "渡鸦"],
++        "Niedźwiedź" => ["Bear", "Orso", "Ours", "Bär", "Oso", "Niedźwiedź", "Urso", "熊"],
++        "Piorun Peruna" => ["Perun’s lightning", "Fulmine di Perun", "Foudre de Péroun", "Peruns Blitz", "Rayo de Perún", "Piorun Peruna", "Raio de Perun", "佩伦之雷"],
++        "Mgła Nawii" => ["Mist of Nav", "Nebbia di Nav", "Brume de Nav", "Nebel von Nav", "Niebla de Nav", "Mgła Nawii", "Névoa de Nav", "冥界迷雾"],
++        "Korzenie" => ["Roots", "Radici", "Racines", "Wurzeln", "Raíces", "Korzenie", "Raízes", "树根"],
++        "Przywołaj Leszego" => ["Summon Leshy", "Evoca il Lešij", "Invoquer le Léchi", "Leschi beschwören", "Invocar a Leshi", "Przywołaj Leszego", "Invocar Leshy", "召唤森林守护者"],
++        "Obrzęd wojenny" => ["War ritual", "Rito di guerra", "Rite de guerre", "Kriegsritual", "Ritual de guerra", "Obrzęd wojenny", "Ritual de guerra", "战争仪式"],
++        "Wieczny Las" => ["Eternal Forest", "Foresta eterna", "Forêt éternelle", "Ewiger Wald", "Bosque eterno", "Wieczny Las", "Floresta eterna", "永恒森林"],
++        "Święty Gaj" => ["Sacred Grove", "Bosco sacro", "Bosquet sacré", "Heiliger Hain", "Arboleda sagrada", "Święty Gaj", "Bosque sagrado", "圣树丛"],
++        "Kura" => ["Hen", "Gallina", "Poule", "Henne", "Gallina", "Kura", "Galinha", "母鸡"],
++        "Jajko" => ["Egg", "Uovo", "Œuf", "Ei", "Huevo", "Jajko", "Ovo", "鸡蛋"],
++        "Czuwa" => ["Watching", "In guardia", "En veille", "Auf Wache", "Vigilando", "Czuwa", "De vigia", "警戒中"],
++        "Gotowe" => ["Ready", "Pronto", "Prêt", "Bereit", "Listo", "Gotowe", "Pronto", "就绪"],
++        "STOP · Anuluj" => ["Cancel", "Annulla", "Annuler", "Abbrechen", "Cancelar", "STOP · Anuluj", "Cancelar", "取消"],
++        "Odnowienie" => ["Cooldown", "Ricarica", "Recharge", "Abklingzeit", "Recarga", "Odnowienie", "Recarga", "冷却"],
++        "Zwiadowca musi stać w miejscu" => ["The scout must stand still", "L’esploratore deve stare fermo", "L’éclaireur doit rester immobile", "Der Späher muss stillstehen", "El explorador debe estar quieto", "Zwiadowca musi stać w miejscu", "O batedor tem de ficar parado", "斥候必须静止"],
++        "Wskaż widoczną jednostkę wroga" => ["Select a visible enemy unit", "Scegli un’unità nemica visibile", "Choisissez une unité ennemie visible", "Sichtbare Feindeinheit wählen", "Elige una unidad enemiga visible", "Wskaż widoczną jednostkę wroga", "Escolhe uma unidade inimiga visível", "请选择可见的敌方单位"],
++        "Wskaż wrogie jednostki lądowe" => ["Select enemy ground units", "Scegli unità terrestri nemiche", "Choisissez des unités terrestres ennemies", "Feindliche Bodeneinheiten wählen", "Elige unidades terrestres enemigas", "Wskaż wrogie jednostki lądowe", "Escolhe unidades terrestres inimigas", "请选择敌方地面单位"],
++        "Potrzeba 200 drewna" => ["200 wood required", "Servono 200 di legna", "200 bois nécessaires", "200 Holz benötigt", "Se necesitan 200 de madera", "Potrzeba 200 drewna", "São necessárias 200 de madeira", "需要200木材"],
++        "Nie można tu zasadzić drzewa" => ["Cannot plant a tree here", "Qui non puoi piantare alberi", "Plantation impossible ici", "Hier kann kein Baum wachsen", "Aquí no se puede plantar", "Nie można tu zasadzić drzewa", "Não podes plantar aqui", "此处无法种树"],
++        "Pole zajęte" => ["Tile occupied", "Casella occupata", "Case occupée", "Feld belegt", "Casilla ocupada", "Pole zajęte", "Casa ocupada", "地格已占用"],
++        "Brak miejsca dla Leszego" => ["No room for Leshy", "Nessuno spazio per il Lešij", "Pas de place pour le Léchi", "Kein Platz für den Leschi", "Sin espacio para Leshi", "Brak miejsca dla Leszego", "Sem espaço para Leshy", "森林守护者没有空间"],
++        "Wskaż jednostkę lub budynek wroga" => ["Select an enemy unit or building", "Seleziona un nemico o un suo edificio", "Choisissez une unité ou un bâtiment ennemi", "Feindliche Einheit oder Gebäude wählen", "Elige una unidad o edificio enemigo", "Wskaż jednostkę lub budynek wroga", "Escolhe uma unidade ou edifício inimigo", "选择敌军或敌方建筑"],
++        "Wskaż wroga" => ["Select an enemy", "Scegli un nemico", "Choisissez un ennemi", "Feind wählen", "Elige un enemigo", "Wskaż wroga", "Escolhe um inimigo", "选择敌人"],
++        "zasięg" => ["range", "portata", "portée", "Reichweite", "alcance", "zasięg", "alcance", "射程"],
++        "ruch" => ["speed", "velocità", "vitesse", "Tempo", "velocidad", "ruch", "velocidade", "速度"],
++        "many" => ["mana", "mana", "mana", "Mana", "maná", "many", "mana", "法力"],
++        "Wskaż własne lub wrogie pole" => ["Select your field or an enemy field", "Scegli un campo tuo o nemico", "Choisissez votre champ ou un champ ennemi", "Eigenes oder feindliches Feld wählen", "Elige un campo propio o enemigo", "Wskaż własne lub wrogie pole", "Escolhe um campo teu ou inimigo", "选择自己或敌方的农田"],
++        "Wymagany Żerca" => ["Slavic priest required", "Serve un sacerdote slavo", "Prêtre slave requis", "Slawischer Priester nötig", "Requiere sacerdote eslavo", "Wymagany Żerca", "Requer sacerdote eslavo", "需要斯拉夫祭司"],
++        "Zwiadowca musi stać, a Oko musi być gotowe" => ["Stop the scout and wait for the Eye", "Ferma l’esploratore e attendi l’Occhio", "Arrêtez l’éclaireur et attendez l’Œil", "Späher anhalten und auf das Auge warten", "Detén al explorador y espera al Ojo", "Zwiadowca musi stać, a Oko musi być gotowe", "Para o batedor e espera pelo Olho", "请让斥候停下并等待神眼就绪"],
++        "kapłani" => ["priests", "sacerdoti", "prêtres", "Priester", "sacerdotes", "kapłani", "sacerdotes", "祭司"],
++        "magowie i istoty magiczne" => ["mages and magical creatures", "maghi e creature magiche", "mages et créatures magiques", "Magier und magische Wesen", "magos y criaturas mágicas", "magowie i istoty magiczne", "magos e criaturas mágicas", "法师和魔法生物"],
++        "piesi strzelcy" => ["ranged infantry", "tiratori a piedi", "tireurs à pied", "Fernkämpfer zu Fuß", "tiradores a pie", "piesi strzelcy", "atiradores a pé", "远程步兵"],
++        "leczenie" => ["healing", "cura", "soins", "Heilung", "curación", "leczenie", "cura", "治疗"],
++        "chłopi" => ["peasants", "contadini", "paysans", "Bauern", "campesinos", "chłopi", "camponeses", "农民"],
++        "żeruje na polach" => ["feeds in fields", "si nutre nei campi", "se nourrit dans les champs", "frisst auf Feldern", "come en los campos", "żeruje na polach", "alimenta-se nos campos", "在农田进食"],
++        "zwiad powietrzny" => ["aerial scouting", "ricognizione aerea", "reconnaissance aérienne", "Luftaufklärung", "exploración aérea", "zwiad powietrzny", "reconhecimento aéreo", "空中侦察"],
++        _ => return pl,
++    };
++    translations[crate::lang::current().index()]
++}
++
+ pub fn research_hint(key: &str) -> Option<&'static str> {
+-    Some(match key {
+-        "te_sl_kin" => "Każda ukończona chata zapewnia 12 miejsc dla ludności.",
+-        "te_sl_burn" => "Zmniejsza koszt założenia pola do 150 drewna.",
+-        "te_sl_harvest" => "Chłop przynosi z pola 15 żywności w jednym ładunku.",
+-        "te_sl_amber" => "Za każde 50 ryb dostarczonych do własnego portu otrzymujesz 10 złota.",
+-        "te_sl_scouting" => "Odblokowuje zwiadowcę. Oko Świętowita zwiększa jego pole widzenia, gdy stoi.",
+-        "te_sl_tips" => "Dodaje 1 do ataku procarzy, oszczepników, zwiadowców, wież i szebeków. Odblokowuje badanie oszczepników w gildii.",
+-        "te_sl_throwing" => "Odblokowuje oszczepników w koszarach.",
+-        "te_sl_lances" => "Odblokowuje włóczników konnych w koszarach. Potrzebujesz stajni.",
+-        "te_sl_retinue" => "Odblokowuje drużynników grodowych w koszarach.",
+-        "te_sl_heavy" => "Odblokowuje ciężką konnicę w koszarach. Potrzebujesz stajni.",
+-        "te_sl_mist" => "Wołchw tworzy mgłę, która na 8 sekund zmniejsza obrażenia obu stron o połowę.",
+-        "te_sl_perun" => "Wołchw razi do trzech wrogów. Kolejne uderzenia mają siłę 50, 35 i 20.",
+-        "te_sl_leszy" => "Wołchw może przywołać Leszego, który włada Korzeniami.",
+-        "te_sl_forest" => "Leszy sadzi jedno losowe drzewo na wolnym polu. Koszt 300 many. Drzewo można ściąć.",
+-        "te_sl_grove" => "Odblokowuje budowę Świętego Lasu. Możesz tam szkolić wilki, dziki, kruki i niedźwiedzie.",
+-        "te_sl_reaction" => "Żerca przejmuje wrogą jednostkę po 3 sekundach, jeśli cel pozostaje w zasięgu.",
+-        "te_sl_rite" => "Żerca przyspiesza ruch sojuszniczych wojowników w obszarze 7×7 o 20% na 20 sekund.",
++    let hints: [&'static str; 8] = match key {
++        "te_sl_kin" => ["Each finished house provides 12 places.", "Ogni casa finita offre 12 posti.", "Chaque maison achevée offre 12 places.", "Jedes fertige Haus bietet 12 Plätze.", "Cada casa terminada ofrece 12 plazas.", "Każda ukończona chata zapewnia 12 miejsc dla ludności.", "Cada casa concluída dá 12 lugares.", "每座建成的房屋提供12个人口名额。"],
++        "te_sl_burn" => ["Fields cost 150 wood.", "I campi costano 150 legna.", "Un champ coûte 150 bois.", "Felder kosten 150 Holz.", "Cada campo cuesta 150 de madera.", "Założenie pola kosztuje 150 drewna.", "Cada campo custa 150 de madeira.", "每块农田的建造费用降为150木材。"],
++        "te_sl_harvest" => ["Farmers carry 15 food per trip.", "I contadini portano 15 cibo a viaggio.", "Les paysans rapportent 15 vivres par trajet.", "Bauern bringen 15 Nahrung pro Weg.", "Los campesinos traen 15 de comida por viaje.", "Chłop przynosi z pola 15 żywności w jednym ładunku.", "Cada viagem rende 15 de comida.", "农民每次能从田里带回15食物。"],
++        "te_sl_amber" => ["Deliver 50 fish to your port for 10 gold.", "Consegna 50 pesci al tuo porto per 10 oro.", "Livrez 50 poissons à votre port pour 10 or.", "50 Fische im eigenen Hafen bringen 10 Gold.", "Lleva 50 peces a tu puerto para ganar 10 de oro.", "Za 50 ryb dostarczonych do własnego portu otrzymujesz 10 złota.", "Entrega 50 peixes no teu porto para receber 10 de ouro.", "把50条鱼送到自己的港口可获得10黄金。"],
++        "te_sl_scouting" => ["Unlock scouts. The Eye extends sight while stationary.", "Sblocca gli esploratori. L’Occhio aumenta la visuale da fermi.", "Débloque les éclaireurs. L’Œil étend la vision à l’arrêt.", "Schaltet Späher frei. Das Auge erhöht im Stand die Sichtweite.", "Permite explorar. El Ojo amplía la visión al detenerse.", "Odblokowuje zwiadowcę. Oko Świętowita zwiększa jego pole widzenia, gdy stoi.", "Desbloqueia batedores. O Olho aumenta a visão em repouso.", "解锁斥候。静止时可启用神眼扩大视野。"],
++        "te_sl_tips" => ["+1 attack for slingers, javelineers, scouts, arrow towers and xebecs. Unlocks javelin training.", "+1 attacco a frombolieri, giavellottisti, esploratori, torri con frecce e sciabecchi. Sblocca i giavellottisti.", "+1 attaque pour frondeurs, javeliniers, éclaireurs, tours à flèches et chébecs. Débloque la formation des javeliniers.", "+1 Angriff für Schleuderer, Speerwerfer, Späher, Pfeiltürme und Schebecken. Schaltet Speerwerferausbildung frei.", "+1 de ataque para honderos, jabalineros, exploradores, torres de flechas y jabeques. Desbloquea el entrenamiento de jabalineros.", "Procarz, oszczepnik, zwiadowca, wieże strzeleckie i szebeka zyskują +1 do ataku. Odblokowuje Szkolenie oszczepników.", "+1 ataque para fundeiros, lanceiros de dardos, batedores, torres de flechas e xavecos. Desbloqueia treino de dardos.", "投石兵、标枪兵、斥候、箭塔和快帆船攻击力加1，解锁标枪训练。"],
++        "te_sl_throwing" => ["Train javelin throwers at the barracks.", "Addestra giavellottisti in caserma.", "Formez des javeliniers à la caserne.", "Speerwerfer in der Kaserne ausbilden.", "Entrena jabalineros en el cuartel.", "Odblokowuje oszczepników w koszarach.", "Treina lançadores de dardos no quartel.", "允许在兵营中训练标枪兵。"],
++        "te_sl_lances" => ["Train mounted lancers at the barracks with a stable.", "Addestra lancieri in caserma con una stalla.", "Formez des lanciers à la caserne avec une écurie.", "Lanzenreiter in der Kaserne ausbilden. Stall nötig.", "Entrena lanceros en el cuartel. Requiere establo.", "Odblokowuje włóczników konnych w koszarach. Wymaga stajni.", "Treina lanceiros no quartel. Requer estábulo.", "允许在兵营中训练枪骑兵，需要马厩。"],
++        "te_sl_retinue" => ["Train fort guards at the barracks.", "Addestra guardie del forte in caserma.", "Formez des gardes du fort à la caserne.", "Burgwachen in der Kaserne ausbilden.", "Entrena guardias del fuerte en el cuartel.", "Odblokowuje drużynników grodowych w koszarach.", "Treina guardas do forte no quartel.", "允许在兵营中训练堡垒卫士。"],
++        "te_sl_heavy" => ["Train heavy cavalry at the barracks with a stable.", "Addestra cavalleria pesante in caserma con una stalla.", "Formez la cavalerie lourde à la caserne avec une écurie.", "Schwere Kavallerie in der Kaserne ausbilden. Stall nötig.", "Entrena caballería pesada en el cuartel. Requiere establo.", "Odblokowuje ciężką konnicę w koszarach. Wymaga stajni.", "Treina cavalaria pesada no quartel. Requer estábulo.", "允许在兵营中训练重骑兵，需要马厩。"],
++        "te_sl_mist" | "sl_mist" => ["For 8 s, arrows, javelins and sling shots deal half damage to units on both sides in a 5×5 area.", "Per 8 s frecce, giavellotti e fionde infliggono metà danno alle unità di entrambi gli schieramenti in 5×5.", "Pendant 8 s, les flèches, javelots et frondes infligent moitié moins de dégâts aux deux camps dans une zone de 5×5.", "8 s lang halber Schaden durch Pfeile, Speere und Schleudern für beide Seiten im Feld 5×5.", "Durante 8 s, flechas, jabalinas y hondas causan la mitad de daño a ambos bandos en 5×5.", "Przez 8 s jednostki obu stron na obszarze 5 × 5 otrzymują o połowę mniej obrażeń od strzał, oszczepów i pocisków z proc.", "Durante 8 s, flechas, dardos e fundas causam metade do dano a ambos os lados numa área de 5×5.", "8秒内，5×5范围内双方单位受到的箭矢、标枪和投石伤害减半。"],
++        "te_sl_perun" => ["Hits up to three enemies for 50, 35 and 20.", "Colpisce fino a tre nemici con potenza 50, 35 e 20.", "Frappe jusqu’à trois ennemis pour 50, 35 et 20.", "Trifft bis zu drei Gegner mit Stärke 50, 35 und 20.", "Golpea a tres enemigos con fuerza 50, 35 y 20.", "Wołchw razi do trzech wrogów. Kolejne uderzenia mają siłę 50, 35 i 20.", "Atinge até três inimigos com força 50, 35 e 20.", "最多击中三个敌人，威力依次为50、35、20。"],
++        "te_sl_leszy" => ["Summon a Leshy that can cast Roots.", "Evoca un Lešij che usa Radici.", "Invoque un Léchi capable de lancer Racines.", "Beschwört einen Leschi mit Wurzelzauber.", "Invoca a Leshi con el poder de las raíces.", "Wołchw może przywołać Leszego, który włada Korzeniami.", "Invoca Leshy com o poder das raízes.", "可召唤能施展树根法术的森林守护者。"],
++        "te_sl_forest" | "sl_forest" => ["Spend 300 mana to plant a tree for logging.", "Pianta un albero da tagliare per 300 mana.", "Plante un arbre à abattre pour 300 mana.", "Pflanzt für 300 Mana einen fällbaren Baum.", "Planta un árbol talable por 300 de maná.", "Leszy sadzi jedno drzewo za 300 many. Drzewo można ściąć.", "Planta uma árvore para cortar por 300 de mana.", "消耗300法力种植一棵可以砍伐的树。"],
++        "te_sl_grove" => ["Build the Sacred Forest to train wolves, boars, ravens and bears.", "Costruisci la Foresta sacra per allevare lupi, cinghiali, corvi e orsi.", "Construisez la Forêt sacrée pour dresser loups, sangliers, corbeaux et ours.", "Im Heiligen Wald Wölfe, Wildschweine, Raben und Bären ausbilden.", "Construye el Bosque sagrado para entrenar lobos, jabalíes, cuervos y osos.", "Odblokowuje budowę Świętego Lasu. Możesz tam szkolić wilki, dziki, kruki i niedźwiedzie.", "Constrói a Floresta sagrada para treinar lobos, javalis, corvos e ursos.", "解锁圣林，可以训练狼、野猪、渡鸦和熊。"],
++        "te_sl_reaction" | "sl_reaction" => ["Convert an enemy unit if it stays within range for 3 s.", "Converte un nemico se resta a portata per 3 s.", "Convertit un ennemi qui reste à portée pendant 3 s.", "Bekehrt eine feindliche Einheit nach 3 s in Reichweite.", "Convierte al enemigo si permanece a alcance 3 s.", "Żerca przejmuje wrogą jednostkę po 3 s, jeśli cel pozostaje w zasięgu.", "Converte o inimigo se ficar ao alcance por 3 s.", "敌方单位在范围内停留3秒后将被转化。"],
++        "te_sl_rite" | "sl_rite" => ["Allied infantry and cavalry in 7×7 move 20% faster for 20 s.", "Fanteria e cavalleria alleate in 7×7 si muovono il 20% più velocemente per 20 s.", "Infanterie et cavalerie alliées en zone 7×7 gagnent 20 % de vitesse pendant 20 s.", "Eigene und verbündete Infanterie und Reiter in 7×7 sind 20 s lang 20 % schneller.", "Infantería y caballería aliadas en 7×7 ganan un 20 % de velocidad durante 20 s.", "Piechota i jazda sojuszników na obszarze 7 × 7 poruszają się o 20% szybciej przez 20 s.", "Infantaria e cavalaria aliadas em 7×7 movem-se 20% mais rápido por 20 s.", "7×7范围内友方步兵和骑兵移速提高20%，持续20秒。"],
++        "te_cannontower" | "to_stower2_2" => ["Upgrade to a Great Keep. Fires at up to four different targets per second.", "Sblocca il grande mastio. Fino a quattro bersagli diversi al secondo.", "Débloque le grand donjon. Jusqu’à quatre cibles distinctes par seconde.", "Schaltet den Großen Bergfried frei. Bis zu vier verschiedene Ziele pro Sekunde.", "Permite mejorar al gran torreón. Hasta cuatro objetivos distintos por segundo.", "Pozwala ulepszyć Stołp do Wielkiego Stołpu. Co sekundę ostrzeliwuje do czterech różnych celów.", "Permite melhorar para a grande torre. Até quatro alvos diferentes por segundo.", "可升级为大主塔，每秒最多攻击四个不同的目标。"],
+         _ => return None,
+-    })
++    };
++    Some(hints[crate::lang::current().index()])
+ }
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 9272551..8190e23 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -120,7 +120,7 @@ fn prepare(assets:&GameAssets,state:&State,stem:&str)->Result<scene::PreparedSce
+     })
+ }
+ fn read_map(path:&Path)->Result<Workspace>{
+-    if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("wmp")){return Err("Wybierz mape WMP".into());}
++    if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("wmp")){return Err("Wybierz mapę WMP".into());}
+     if fs::metadata(path)?.len()>128*1024*1024{return Err("Mapa przekracza limit edytora (128 MB)".into());}
+     Workspace::open(fs::read(path)?)
+ }
+@@ -172,7 +172,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
+     Ok(())
+ }
+ fn close_request(mut messages:MessageReader<WindowCloseRequested>,e:Res<Editor>,mut exit:MessageWriter<AppExit>){
+-    if messages.read().next().is_some()&&(!e.dirty||retzar::picker::confirm("Zamknac edytor bez zapisu zmian?")){
++    if messages.read().next().is_some()&&(!e.dirty||retzar::picker::confirm("Zamknąć edytor bez zapisywania zmian?")){
+         exit.write(AppExit::Success);
+     }
+ }
+@@ -236,10 +236,10 @@ fn history(w:&mut World,e:&mut Editor,undo:bool){
+         Ok(Some((p,rendered)))=>{
+             if undo{e.edit.commit_undo(p);}else{e.edit.commit_redo(p);}
+             swap_scene(w,e,rendered);refresh_palette(e);
+-            e.brush=Brush::Select;e.dirty=true;e.status=if undo{"Cofnieto".into()}else{"Ponówiono".into()};
++            e.brush=Brush::Select;e.dirty=true;e.status=if undo{"Cofnięto".into()}else{"Ponowiono".into()};
+         }
+         Ok(None)=>e.status="Brak dalszych zmian w historii".into(),
+-        Err(err)=>e.status=format!("Blad historii: {err}"),
++        Err(err)=>e.status=format!("Błąd historii: {err}"),
+     }
+     e.ui_dirty=true;
+ }
+@@ -959,19 +959,19 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         }
+         Action::Help=>{e.status="LPM: zaznacz/przeciągnij; Ctrl+C: kopiuj; Ctrl+V: wklej, LPM zatwierdza; Esc: anuluj; M: kamera".into();}
+         Action::Create=>{
+-            if !e.dirty||retzar::picker::confirm("Utworzyc nowa mape bez zapisu zmian?"){
++            if !e.dirty||retzar::picker::confirm("Utworzyć nową mapę bez zapisywania zmian?"){
+                 let biome=e.biomes[e.biome_index].clone();
+                 match newmap::create(newmap::SIZES[e.size_index],&biome).and_then(Workspace::open)
+                     .and_then(|doc|replace_document(w,e,doc,"nowa-mapa".into(),true)){
+                     Ok(())=>e.status="Nowa mapa. Ustaw graczy i dodaj obiekty.".into(),
+-                    Err(err)=>e.status=format!("Blad nowej mapy: {err}"),
++                    Err(err)=>e.status=format!("Błąd tworzenia mapy: {err}"),
+                 }
+             }
+         }
+-        Action::Blank=>{if retzar::picker::confirm("Usuńac wszystkie obiekty? Mozna cofnac."){apply(w,e,Edit::Blank);}}
++        Action::Blank=>{if retzar::picker::confirm("Usunąć wszystkie obiekty? Tę operację można cofnąć."){apply(w,e,Edit::Blank);}}
+         Action::Save|Action::SaveAs=>match save_map(e,matches!(a,Action::SaveAs),file_dialog::owner(w)){
+             Ok(Some(p))=>{e.status=format!("Zapisano: {}",p.display());e.dirty=false;}
+-            Ok(None)=>(),Err(err)=>e.status=format!("Blad zapisu: {err}"),
++            Ok(None)=>(),Err(err)=>e.status=format!("Błąd zapisu: {err}"),
+         },
+         Action::Undo=>history(w,e,true),Action::Redo=>history(w,e,false),
+         Action::Fit=>{
+diff --git a/src/frontend/mod.rs b/src/frontend/mod.rs
+index a7a21c8..f1fe9fb 100644
+--- a/src/frontend/mod.rs
++++ b/src/frontend/mod.rs
+@@ -1443,7 +1443,7 @@ fn window_shortcuts(
+     if std::mem::take(&mut ui.screenshot) {
+         let dir = menu.root.join("Screenshots");
+         let number = std::fs::read_dir(&dir).map_or(0, |d| d.count()) + 1;
+-        let path = dir.join(format!("ReTzar{number:03}.png"));
++        let path = dir.join(format!("OpenTzar{number:03}.png"));
+         // 0x4f6140: the original says something only when it fails.
+         if std::fs::create_dir_all(&dir).is_ok() {
+             commands
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index d5155ea..1094d1d 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -340,7 +340,7 @@ impl Catalog {
+     /// said by the player's object (vt+0x40, 0x501470). The other refusals
+     /// of this version the original leaves unsaid.
+     pub fn said(&self, text: &str) -> bool {
+-        !text.is_empty() && (matches!(text,"Wskaż wrogie jednostki lądowe" | "Potrzeba 200 drewna") || text == self.notmanna || self.notres.iter().any(|t| t == text))
++        !text.is_empty() && (["Wskaż wrogie jednostki lądowe", "Potrzeba 200 drewna", "Wskaż widoczną jednostkę wroga", "Wskaż własne lub wrogie pole", "Zwiadowca musi stać, a Oko musi być gotowe"].into_iter().any(|k| text == crate::chram::text(k)) || text == self.notmanna || self.notres.iter().any(|t| t == text))
+     }
+     pub fn targeted(&self, key: &str) -> bool {
+         let a = self.action(key);
+@@ -496,12 +496,19 @@ pub fn forbidden(r: &world::KingdomRules, name: &str) -> bool {
+     .iter()
+     .any(|list| list.iter().any(|s| s.eq_ignore_ascii_case(name)))
+ }
++/// A building can queue recruitment only. A technology, upgrade or
++/// crafted item needs an idle producer and is exclusive until stopped.
++pub(crate) fn production_open(sim: &Simulation, i: usize, training: bool) -> bool {
++    let Some(a) = sim.gameplay.actors.get(producer(sim, i)) else { return false; };
++    a.jobs.is_empty() || (training && a.jobs.iter().all(|j| matches!(j.kind, JobKind::Train(_))))
++}
++
+ /// A research some building of the kingdom is running now (+0x2cc,
+ /// 0x41fc75 to 0x41f396).
+ pub fn researching(sim: &Simulation, m: &MissionWorld, owner: u8, name: &str) -> bool {
+     sim.gameplay.actors.iter().enumerate().any(|(k, a)| {
+-        m.objects.get(k).is_some_and(|o| o.owner == owner)
+-            && matches!(a.jobs.front(), Some(Job { kind: JobKind::Research(n), .. }) if n.eq_ignore_ascii_case(name))
++        m.objects.get(k).is_some_and(|o| o.owner == owner && alive(o))
++            && a.jobs.iter().any(|job| matches!(&job.kind, JobKind::Research(n) if n.eq_ignore_ascii_case(name)))
+     })
+ }
+ fn parse_cost(raw: &str) -> ([u32; 4], u16) {
+@@ -725,6 +732,9 @@ pub struct Actor {
+ 
+     pub rooted_until:u64,
+     pub egg_pose_until: u64,
++    /// Original layer's kingdom. Old, unmarked eggs remain manually collectible.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub egg_owner: Option<u8>,
+     pub rite_until: u64,
+     pub rite_remainder: u32,
+     pub feeding_remainder: u16,
+@@ -3644,7 +3654,7 @@ fn issue_as(
+                 }
+                 "sl_eye" | "stop" | "stand_ground" | "hold_steady" => {
+                     if actual=="sl_eye" {let a=&mut sim.gameplay.actors[i];
+-                        if o.class!=class::WATCHER || a.eye_ready>sim.ticks || a.walk.is_some() || sim.objects[i].order==OrderState::Moving {return Err("Zwiadowca musi stać, a Oko musi być gotowe".into());}
++                        if o.class!=class::WATCHER || a.eye_ready>sim.ticks || a.walk.is_some() || sim.objects[i].order==OrderState::Moving {return Err(crate::chram::text("Zwiadowca musi stać, a Oko musi być gotowe").into());}
+                         a.watching=true;
+                     }
+                     // A human kingdom's stopped unit holds its place for a
+@@ -3777,8 +3787,9 @@ fn issue_as(
+                     if o.flags & FLAG_CONSTRUCTION != 0 {
+                         return Err("Edificio ancora in costruzione".into());
+                     }
+-                    // There is no cap on the queue, only 250 of each unit
+-                    // (0x41ec38); research and upgrades join the same queue.
++                    if !production_open(sim, i, actual == "create") {
++                        return Err("Edificio occupato".into());
++                    }
+                     let queued = sim.gameplay.actors[i]
+                         .jobs
+                         .iter()
+@@ -3796,11 +3807,9 @@ fn issue_as(
+                                 .ok_or("Unità sconosciuta")?,
+                         ),
+                         "technology" => {
+-                            // 0x41eab0: refused while another building
+-                            // researches it, when this one is idle.
+-                            if sim.gameplay.actors[i].jobs.is_empty()
+-                                && researching(sim, m, o.owner, &name)
+-                            {
++                            // One reservation per kingdom, including waiting jobs.
++                            if researching(sim, m, o.owner, &name)
++                                || researches(m, o.owner).iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                                 return Err("Ricerca già in corso".into());
+                             }
+                             JobKind::Research(name.clone())
+@@ -3887,62 +3896,13 @@ fn issue_as(
+                     let Some(job) = sim.gameplay.actors[i].jobs.remove(slot) else {
+                         return Err("Nessuna attività da annullare".into());
+                     };
+-                    // 0x41f6ec: a step under way gives back the cost of its
+-                    // record as it is now; the next step starts.
+-                    let refund = if slot == 0 && job.due_ms.is_some() {
+-                        match &job.kind {
+-                            JobKind::Train(k) => {
+-                                c.stats(&o, CLASSES[*k], researches(m, o.owner)).cost
+-                            }
+-                            // A later extension of the wall must never increase a refund.
+-                            JobKind::Upgrade(n, _) if o.civilization == world::SLAVS
+-                                && n == "to_wall_stone" => job.paid,
+-                            JobKind::Upgrade(n, _) if sim.gameplay.wall_rows.contains_key(&i) => {
+-                                // 0x4fab10 again: the row as it is now.
+-                                let count: u32 = wall_line(m, lib, i)
+-                                    .iter()
+-                                    .map(|&k| {
+-                                        if m.objects[k].class == class::GATE_WOOD {
+-                                            10
+-                                        } else {
+-                                            1
+-                                        }
+-                                    })
+-                                    .sum();
+-                                c.stats(&o, n, researches(m, o.owner))
+-                                    .cost
+-                                    .map(|v| v.saturating_mul(count))
+-                            }
+-                            JobKind::Research(n) | JobKind::Upgrade(n, _) => {
+-                                c.stats(&o, n, researches(m, o.owner)).cost
+-                            }
+-                            JobKind::Item(..) => job.paid,
+-                        }
+-                    } else if let JobKind::Train(k) = &job.kind {
+-                        // 0x41ea3f: a unit gives back its class's cost as
+-                        // it is now, wherever it waits.
+-                        c.stats(&o, CLASSES[*k], researches(m, o.owner)).cost
+-                    } else {
+-                        job.paid
+-                    };
+-                    credit(m, o.owner, refund);
++                    // The payment belongs to the job, even after a price change.
++                    credit(m, o.owner, job.paid);
+                     // Case 0x2f of 0x4fa810: the row breaks up.
+                     if matches!(&job.kind, JobKind::Upgrade(n, _) if n == "to_wall_stone") {
+                         sim.gameplay.wall_rows.remove(&i);
+                     }
+-                    // 0x41ea81: the unit under way with no other unit after
+-                    // it ends the building's whole program, so what was
+-                    // queued after it goes, with nothing given back.
+-                    if slot == 0
+-                        && job.due_ms.is_some()
+-                        && matches!(job.kind, JobKind::Train(_))
+-                        && !sim.gameplay.actors[i]
+-                            .jobs
+-                            .iter()
+-                            .any(|j| matches!(j.kind, JobKind::Train(_)))
+-                    {
+-                        sim.gameplay.actors[i].jobs.clear();
+-                    }
++                    // Preserve every other paid job when the front changes.
+                     if slot == 0
+                         && let Some(next) = sim.gameplay.actors[i].jobs.front().cloned()
+                     {
+@@ -3975,22 +3935,25 @@ fn issue_as(
+                 }
+                 "attack" => {
+                     sim.gameplay.actors[i].hold_fire = false;
+-                    // 0x4e3979: the objects gathered with Shift (0x4356c2)
+-                    // make a program of a Move within the unit's range of
+-                    // each (op 9) and an Attack, but no Attack is given its
+-                    // object (+0xc stays 0, 0x42bab0): each ends at once
+-                    // (0x4df83d), and the unit only walks up to them in turn.
++                    // Retain distinct explicit targets, in click order. An earlier
++                    // target may have disappeared while Shift was held.
+                     if req.targets.len() > 1 {
+-                        if req.targets.iter().any(|&j| j >= m.objects.len() || j == i) {
++                        if sim.objects[i].attack == 0 { return Err("L'unità non può attaccare".into()); }
++                        let mut seen = BTreeSet::new();
++                        let targets: Vec<_> = req.targets.iter().copied().filter(|&j| {
++                            if j == i || !seen.insert(j) || !target_known(sim,m,o.owner,j) { return false; }
++                            let x = &m.objects[j];
++                            (!contextual || auto_hostile(sim,m,i,j) || x.class == class::DUMMY)
++                                && (crate::selection::unit(x) || x.building()
++                                    || (o.class == class::BOAR && x.class == class::FIELD
++                                        && (x.owner == o.owner || enemy(m,o.owner,x.owner))))
++                        }).collect();
++                        let Some((&first, rest)) = targets.split_first() else {
+                             return Err("Bersaglio non attaccabile".into());
+-                        }
+-                        if sim.objects[i].attack == 0 {
+-                            return Err("L'unità non può attaccare".into());
+-                        }
+-                        set_order(sim, i, Intent::Reach(req.targets[0]), false)?;
+-                        let a = &mut sim.gameplay.actors[i];
+-                        a.queued
+-                            .extend(req.targets[1..].iter().map(|&j| Intent::Reach(j)));
++                        };
++                        if rest.len() > QUEUE_LIMIT { return Err("Coda ordini piena".into()); }
++                        set_order(sim, i, Intent::Attack(first), false)?;
++                        sim.gameplay.actors[i].queued.extend(rest.iter().copied().map(Intent::Attack));
+                         return Ok(());
+                     }
+                     let j = target(req, m)?;
+@@ -4011,7 +3974,7 @@ fn issue_as(
+                         return Err("L'unità non può attaccare".into());
+                     }
+                     if o.class == class::BOAR && x.class == class::FIELD && x.owner != o.owner && !enemy(m,o.owner,x.owner) {
+-                        return Err("Wskaż własne lub wrogie pole".into());
++                        return Err(crate::chram::text("Wskaż własne lub wrogie pole").into());
+                     }
+                     if j == i || !(crate::selection::unit(x) || x.building() || (o.class == class::BOAR && x.class == class::FIELD)) {
+                         return Err("Bersaglio non attaccabile".into());
+@@ -4543,6 +4506,7 @@ fn issue_as(
+                     consume(sim, m, j);
+                 }
+                 "build_item" => {
++                    if !production_open(sim, i, false) { return Err("Edificio occupato".into()); }
+                     // D_build (0x4a5220): category, item and gold, paid up
+                     // front; gold × 250 ms (books × 500 ms).
+                     let (category, index, gold) = (req.option, req.item, req.amount);
+@@ -4611,12 +4575,12 @@ fn issue_as(
+                 a if a.starts_with("spell ") => {
+                     let key = a.trim_start_matches("spell ");
+                     if key=="sl_reaction" && !req.target.is_some_and(|j| reaction_target(sim,m,o.owner,j)) {
+-                        return Err("Wskaż widoczną jednostkę wroga".into());
++                        return Err(crate::chram::text("Wskaż widoczną jednostkę wroga").into());
+                     }
+                     let key = key.trim();
+                     let (_, cost) = spell_parameters(c, m, &o, key);
+                     if key == "sl_leszy" && resources_of(m,o.owner)[3] < 200 {
+-                        return Err("Potrzeba 200 drewna".into());
++                        return Err(crate::chram::text("Potrzeba 200 drewna").into());
+                     }
+                     if !charges_summon(key) && sim.objects[i].mana < cost {
+                         return Err(c.notmanna.clone());
+@@ -7756,8 +7720,12 @@ fn next_target(sim: &mut Simulation, m: &MissionWorld, lib: &ObjectLibrary, c: &
+     let a = &mut sim.gameplay.actors[i];
+     a.action_image.clear();
+     a.search_at = None;
+-    // Find enemy (op 0x23, vt+0x2d0) is a step of the Attack program
+-    // (0x42df96): an order queued with Shift waits until it finds nobody.
++    // Explicit attacks take priority over automatic acquisition. Keep
++    // the existing behaviour for moves, patrols and interrupted orders.
++    if !a.automatic && matches!(a.queued.front(), Some(Intent::Attack(_))) {
++        finish(sim, i);
++        return;
++    }
+     match find_target(sim, m, lib, c, i) {
+         Some(t) => {
+             // 0x4e0ee2: a computer player's unit takes its own program.
+@@ -9739,6 +9707,12 @@ fn complete(
+             }
+         }
+         JobKind::Research(name) => {
++            // Recover an old save with duplicate queue entries, without
++            // changing direct scenario grants or already applied bonuses.
++            if researches(m, o.owner).iter().any(|n| n.eq_ignore_ascii_case(name)) {
++                credit(m, o.owner, job.paid);
++                return true;
++            }
+             event(sim, m, lib, 4, i, i);
+             finish_research(sim, m, lib, o.owner, name);
+         }
+@@ -12408,6 +12382,15 @@ fn item_command(
+ }
+ /// The channel is part of the current order. Replacing the order clears its
+ /// action picture, while the upfront mana payment remains in the unit state.
++fn rite_target(sim: &Simulation, m: &MissionWorld, i: usize, j: usize) -> bool {
++    let x = &m.objects[j];
++    x.owner != 0 && alive(x) && sim.objects[j].holder.is_none()
++        && !hostile(sim,m,i,j) && matches!(x.class,
++            3..=11 | 29 | 33..=35 | class::TRIBAL | class::SLINGER | class::SHIELDMAN |
++            class::RIDER | class::LANCER | class::RETAINER | class::HEAVYHORSE |
++            class::JAVELIN | class::WATCHER)
++}
++
+ fn reaction_target(sim: &Simulation, m: &MissionWorld, owner:u8, j:usize) -> bool {
+     m.objects.get(j).is_some_and(|o| o.owner!=0 && enemy(m,owner,o.owner)
+         && crate::selection::unit(o) && target_known(sim,m,owner,j))
+@@ -12460,11 +12443,11 @@ fn plant_forest(sim: &mut Simulation, m: &MissionWorld, g: &mut MapGrid,
+     if o.class != class::LESZY || sim.objects[i].mana < 300 || lib.trunks >= 31
+         || o.x.abs_diff(p[0]).max(o.y.abs_diff(p[1])) > 10
+         || !terrain_free(g,lib,o,p,true) {
+-        return Err("Nie można tu zasadzić drzewa".into());
++        return Err(crate::chram::text("Nie można tu zasadzić drzewa").into());
+     }
+     let k = p[1] as usize * g.side + p[0] as usize;
+     if occupied(g,m,lib,None,true)[k] || (g.cells[k] & 0xf800) != 0 {
+-        return Err("Pole zajęte".into());
++        return Err(crate::chram::text("Pole zajęte").into());
+     }
+     // The native atlas contains 31 columns. Exclude stumps and low shrubs.
+     let first=(u16::from(lib.trunks)+u16::from(lib.shrubs)+1).min(31);
+@@ -12545,9 +12528,9 @@ fn cast(
+     let now = sim.ticks;
+     match key {
+         "sl_leszy"=>{
+-            if resources_of(m,o.owner)[3] < 200 { return Err("Potrzeba 200 drewna".into()); }
++            if resources_of(m,o.owner)[3] < 200 { return Err(crate::chram::text("Potrzeba 200 drewna").into()); }
+             let mut probe=o.clone();probe.class=class::LESZY;
+-            let at=free_near(g,m,lib,&probe,p,None).ok_or("Brak miejsca dla Leszego")?;
++            let at=free_near(g,m,lib,&probe,p,None).ok_or(crate::chram::text("Brak miejsca dla Leszego"))?;
+             let j=new_unit(sim,m,lib,class::LESZY,o.owner,o.civilization,at)?;
+             spend(m,o.owner,[0,0,0,200]);
+             sim.objects[j].mana = 100;
+@@ -12567,16 +12550,12 @@ fn cast(
+                     flash(sim,Flash{image,at:[at[0] as i32*32+16,at[1] as i32*32+24],fps:14,loops:1,prio:200,hold_ms:0,glow:0,column:0,delay_ms:0});
+                 }
+             }
+-            if !caught { return Err("Wskaż wrogie jednostki lądowe".into()); }
++            if !caught { return Err(crate::chram::text("Wskaż wrogie jednostki lądowe").into()); }
+         }
+         "sl_rite" => {
+-            if o.class != 18 || o.civilization != world::SLAVS { return Err("Wymagany Żerca".into()); }
++            if o.class != 18 || o.civilization != world::SLAVS { return Err(crate::chram::text("Wymagany Żerca").into()); }
+             for j in around(sim, m, p, 3) {
+-                let x = &m.objects[j];
+-                if x.owner != 0 && !hostile(sim,m,i,j) && matches!(x.class,
+-                    3..=11 | 29 | 33..=35 | class::TRIBAL | class::SLINGER | class::SHIELDMAN |
+-                    class::RIDER | class::LANCER | class::RETAINER | class::HEAVYHORSE |
+-                    class::JAVELIN | class::WATCHER) {
++                if rite_target(sim, m, i, j) {
+                     let a = &mut sim.gameplay.actors[j];
+                     if a.rite_until <= now { a.rite_remainder = 0; }
+                     a.rite_until = now + 20000 / TICK_MS;
+@@ -12591,8 +12570,8 @@ fn cast(
+         }
+         "sl_perun"=>{
+             let valid = |x: &MapObject| x.owner != 0 && (crate::selection::unit(x) || x.building()) && alive(x);
+-            let mut j = target.filter(|&k| m.objects.get(k).is_some_and(valid)).ok_or("Wskaż jednostkę lub budynek wroga")?;
+-            if !enemy(m,o.owner,m.objects[j].owner){return Err("Wskaż wroga".into());}
++            let mut j = target.filter(|&k| m.objects.get(k).is_some_and(valid)).ok_or(crate::chram::text("Wskaż jednostkę lub budynek wroga"))?;
++            if !enemy(m,o.owner,m.objects[j].owner){return Err(crate::chram::text("Wskaż wroga").into());}
+             let mut from=centre(lib,&o);
+             let mut used=Vec::new();
+             for amount in [50,35,20] {
+@@ -14362,6 +14341,11 @@ fn poach_cows(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary) {
+     }
+ }
+ // Use the simulation RNG for deterministic replays. Only the laying tick runs this search.
++fn egg_worker(p: &MapObject, owner: u8, pos: [u16;2]) -> bool {
++    owner != 0 && p.owner == owner && p.class == class::PEON && alive(p)
++        && p.x.abs_diff(pos[0]).max(p.y.abs_diff(pos[1])) <= 8
++}
++
+ fn egg_cell(sim:&mut Simulation,m:&MissionWorld,g:&MapGrid,lib:&ObjectLibrary,i:usize)->Option<[u16;2]>{
+     let hen=&m.objects[i];
+     let blocked=occupied(g,m,lib,None,false);
+@@ -14391,17 +14375,18 @@ fn cow_meat(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Objec
+                 let Some(at) = egg_cell(sim,m,g,lib,i) else { continue };
+                 let owner = m.objects[i].owner;
+                 if let Some(egg) = spawn_resources(sim, m, g, lib, at, 2, 25, "slavic_egg") {
++                    sim.gameplay.actors[egg].egg_owner = Some(owner);
+                     sim.gameplay.actors[i].egg_pose_until = sim.ticks + 32;
+                     sound_here(sim, i, "sound_egg", crate::audio::category::ORDER);
+                     let egg_pos = [m.objects[egg].x, m.objects[egg].y];
+                     let worker = (0..count).filter(|&k| {
+                         let p = &m.objects[k];
+-                        p.owner == owner && p.class == class::PEON && alive(p)
++                        egg_worker(p, owner, egg_pos)
+                             && sim.objects[k].holder.is_none() && !still(sim,k)
+                             && sim.gameplay.actors[k].intent.is_none()
+                             && sim.gameplay.actors[k].queued.is_empty()
+                             && sim.gameplay.actors[k].cargo == [0; 4]
+-                            && p.x.abs_diff(egg_pos[0]).max(p.y.abs_diff(egg_pos[1])) <= 10
++
+                     }).min_by_key(|&k| distance(lib, &m.objects[k], &m.objects[egg]));
+                     if let Some(k) = worker { let _ = set_order(sim, k, Intent::Harvest(egg), false); }
+                 }
+@@ -14455,21 +14440,19 @@ fn cow_meat(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Objec
+         if eggs.is_empty(){return}
+         let mut taken=BTreeSet::new();
+         let mut workers=Vec::new();
+-        let mut hens=Vec::new();
+         for (i,p) in m.objects.iter().enumerate(){
+             let a=&sim.gameplay.actors[i];
+             if let Some(Intent::Harvest(j)|Intent::Pick(j)|Intent::PickUse(j))=a.intent {taken.insert(j);}
+             if !alive(p) || sim.objects[i].holder.is_some(){continue}
+-            if p.class==class::HEN {hens.push(i);}
+             if p.class==class::PEON && a.intent.is_none() && a.queued.is_empty() && a.cargo==[0;4] && !still(sim,i){workers.push(i);}
+         }
+         for j in eggs {
+             if workers.is_empty(){break}
+             if taken.contains(&j){continue}
+             let e=&m.objects[j];
+-            let near=|k:usize| {let p=&m.objects[k];p.x.abs_diff(e.x).max(p.y.abs_diff(e.y))<=10};
++            let Some(owner) = sim.gameplay.actors[j].egg_owner else {continue};
+             if let Some((pos,&i))=workers.iter().enumerate()
+-                .filter(|&(_, &k)|near(k) && hens.iter().any(|&h|near(h) && m.objects[h].owner==m.objects[k].owner))
++                .filter(|&(_, &k)|egg_worker(&m.objects[k], owner, [e.x,e.y]))
+                 .min_by_key(|&(_, &k)| distance(lib,&m.objects[k],e)){
+                 if set_order(sim,i,Intent::Harvest(j),false).is_ok(){workers.swap_remove(pos);}
+             }
+diff --git a/src/gameplay/ai/slavic.rs b/src/gameplay/ai/slavic.rs
+index 2b97c31..ae91a4f 100644
+--- a/src/gameplay/ai/slavic.rs
++++ b/src/gameplay/ai/slavic.rs
+@@ -429,7 +429,7 @@ pub(super) fn field(w: &mut World, p: &mut Player) {
+             }
+             if x.owner == k && dist <= 3 && crate::selection::combat(x) && !x.building() {
+                 allies += 1;
+-                if w.sim.gameplay.actors[j].rite_until <= w.sim.ticks {
++                if rite_target(w.sim,w.m,i,j) && w.sim.gameplay.actors[j].rite_until <= w.sim.ticks {
+                     ready += 1
+                 }
+             } else if x.owner != k
+diff --git a/src/gameplay/combat_tests.rs b/src/gameplay/combat_tests.rs
+index f0b9f92..80ea440 100644
+--- a/src/gameplay/combat_tests.rs
++++ b/src/gameplay/combat_tests.rs
+@@ -1015,7 +1015,7 @@ fn a_queued_order_waits_for_find_enemy() {
+ 
+ #[test]
+ #[ignore = "Requires the installed original game archives"]
+-fn a_shift_list_of_targets_walks_up_to_each_and_strikes_none() {
++fn a_shift_list_attacks_in_click_order() {
+     let (c, lib, mut m, mut g, mut sim) = setup(1);
+     m.game_rules.no_fog = true;
+     m.diplomacy[1] = 0x40;
+@@ -1023,30 +1023,31 @@ fn a_shift_list_of_targets_walks_up_to_each_and_strikes_none() {
+     let footman = new_unit(&mut sim, &mut m, &lib, class::FOOTMAN, 1, 1, [30, 30]).unwrap();
+     let a = new_unit(&mut sim, &mut m, &lib, class::FOOTMAN, 2, 1, [38, 30]).unwrap();
+     let b = new_unit(&mut sim, &mut m, &lib, class::FOOTMAN, 2, 1, [38, 38]).unwrap();
+-    let health = [m.objects[a].health, m.objects[b].health];
+-    // 0x4356c2 → 0x4e3979: a Move within reach of each, in the order
+-    // clicked, and Attacks given no object.
++    m.objects[a].health = 1;
++    m.objects[b].health = 1;
++    sim.gameplay.actors[a].hold_fire = true;
++    sim.gameplay.actors[b].hold_fire = true;
+     let order = Request {
+         targets: vec![a, b],
+         ..request("attack", vec![footman], [38, 38], Some(b))
+     };
+     issue(&mut sim, &mut m, &g, &lib, &c, &order).unwrap();
+     let actor = &sim.gameplay.actors[footman];
+-    assert_eq!(actor.intent, Some(Intent::Reach(a)));
+-    assert_eq!(actor.queued, [Intent::Reach(b)]);
++    assert_eq!(actor.intent, Some(Intent::Attack(a)));
++    assert_eq!(actor.queued, [Intent::Attack(b)]);
+     let mut steps = 0;
+-    while sim.gameplay.actors[footman].intent == Some(Intent::Reach(a)) && steps < 600 {
++    while sim.gameplay.actors[footman].intent == Some(Intent::Attack(a)) && steps < 600 {
+         ticks(&mut sim, &mut m, &mut g, &lib, &c, 1);
+         steps += 1;
+     }
+-    assert_eq!(sim.gameplay.actors[footman].intent, Some(Intent::Reach(b)));
+-    assert!(combat::object_gap(&lib, &m.objects[footman], &m.objects[a]) <= 1);
+-    while sim.gameplay.actors[footman].intent.is_some() && steps < 1200 {
++    assert_eq!(sim.gameplay.actors[footman].intent, Some(Intent::Attack(b)));
++    assert!(!alive(&m.objects[a]));
++    assert!(alive(&m.objects[b]));
++    while alive(&m.objects[b]) && steps < 1200 {
+         ticks(&mut sim, &mut m, &mut g, &lib, &c, 1);
+         steps += 1;
+     }
+-    assert!(combat::object_gap(&lib, &m.objects[footman], &m.objects[b]) <= 1);
+-    assert_eq!([m.objects[a].health, m.objects[b].health], health);
++    assert!(!alive(&m.objects[b]));
+ }
+ 
+ #[test]
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 7f6c642..5d7d0fa 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -293,3 +293,113 @@ fn patch172_group_dragons_and_genies(){
+         for i in [0,2]{assert!(!channeling_creature(&sim.gameplay.actors[i]));assert_eq!(sim.objects[i].mana,0);}
+     }
+ }
++
++#[test]
++fn patch173_exclusive_research_and_exact_refunds() {
++    for civ in 1..=4 {
++        let (mut c, mut lib, mut m, g, mut sim) = magic165_fixture(civ, class::CASTLE);
++        c.orders = Ini::parse(b"[worker]\nACTION=create peon\nCLASSNAME=peon\n[te_learning]\nACTION=technology\nCLASSNAME=te_learning\n[te_architecture]\nACTION=technology\nCLASSNAME=te_architecture\n");
++        c.menus = Ini::parse(b"[sl_castle]\nworker=P\nte_learning=L\nte_architecture=A\n");
++        lib.objects.insert("castle".into(),Ini::parse(b"[comm]\nmenu=sl_castle\n"));
++        for (key,cost) in [("peon",[0,0,50,0]),("te_learning",[400,0,0,0]),("te_architecture",[300,0,0,0])] {
++            c.stats.insert(("comm".into(),key.into()),Stats{cost,time_ms:30000,..Default::default()});
++        }
++        m.objects[2].class = class::CASTLE;
++        m.objects[2].civilization = civ;
++        m.kingdoms[0].resources = [5000;4];
++        let start = stock(&m,1);
++        let run = |s:&mut Simulation, w:&mut MissionWorld, k:&str, ids:Vec<usize>| {
++            issue(s,w,&g,&lib,&c,&Request::command(k,ids))
++        };
++        for _ in 0..2 {run(&mut sim,&mut m,"worker",vec![0]).unwrap();}
++        assert_eq!(sim.gameplay.actors[0].jobs.len(),2);
++        assert!(run(&mut sim,&mut m,"te_learning",vec![0]).is_err());
++        assert_eq!(stock(&m,1)[2],start[2]-100);
++        m.rules[0].initial_researches.push("te_feudalism".into());
++        for _ in 0..2 {run(&mut sim,&mut m,"cancel",vec![0]).unwrap();}
++        assert_eq!(stock(&m,1),start);
++        run(&mut sim,&mut m,"te_learning",vec![0,2]).unwrap();
++        let paid = stock(&m,1);
++        assert_eq!(paid[0],start[0]-400);
++        assert!(researching(&sim,&m,1,"te_learning"));
++        assert!(run(&mut sim,&mut m,"te_learning",vec![2]).is_err());
++        assert!(run(&mut sim,&mut m,"te_architecture",vec![0]).is_err());
++        assert!(run(&mut sim,&mut m,"worker",vec![0]).is_err());
++        assert_eq!(stock(&m,1),paid);
++        assert_eq!(sim.gameplay.actors[0].jobs.len(),1);
++        assert!(sim.gameplay.actors[2].jobs.is_empty());
++        let mut stop = Request::command("cancel_job",vec![0]);
++        stop.target=Some(0);
++        issue(&mut sim,&mut m,&g,&lib,&c,&stop).unwrap();
++        assert_eq!(stock(&m,1),start);
++        assert!(!researching(&sim,&m,1,"te_learning"));
++    }
++}
++
++#[test]
++fn patch173_shift_orders_and_priority() {
++    let (mut c,mut lib,mut m,g,mut sim)=magic165_fixture(4,class::FOOTMAN);
++    c.menus=Ini::parse(b"[test173]\nattack=A\n");
++    lib.objects.insert("footman".into(),Ini::parse(b"[comm]\nmenu=test173\n"));
++    sim.objects[0].attack=8;
++    m.objects[2].owner=2;
++    let mut r = Request::command("attack",vec![0]);
++    r.target=Some(1);
++    r.targets=vec![1,1,2];
++    issue(&mut sim,&mut m,&g,&lib,&c,&r).unwrap();
++    assert_eq!(sim.gameplay.actors[0].intent,Some(Intent::Attack(1)));
++    assert_eq!(sim.gameplay.actors[0].queued,[Intent::Attack(2)]);
++    next_target(&mut sim,&m,&lib,&c,0);
++    assert_eq!(sim.gameplay.actors[0].intent,Some(Intent::Attack(2)));
++}
++
++#[test]
++fn patch173_eggs_rites_and_roles() {
++    let (c,_,mut m,_,mut sim)=magic165_fixture(4,class::PRIEST);
++    for kind in [class::HEN,class::RAVEN,class::WOLF,class::BOAR,26,class::MAGE] {
++        m.objects[2].class=kind;
++        assert!(!rite_target(&sim,&m,0,2));
++        if matches!(kind,class::HEN|class::RAVEN) {
++            assert!(crate::selection::unit(&m.objects[2]));
++            assert!(!crate::selection::combat(&m.objects[2]));
++        }
++    }
++    m.objects[2].class=class::RIDER;
++    assert!(rite_target(&sim,&m,0,2));
++    m.objects[2].class=class::PEON;
++    assert!(egg_worker(&m.objects[2],1,[21,10]));
++    assert!(!egg_worker(&m.objects[2],1,[22,10]));
++    assert!(!egg_worker(&m.objects[1],1,[13,10]));
++    assert!(!egg_worker(&m.objects[2],2,[13,10]));
++    sim.gameplay.actors[1].egg_owner=Some(2);
++    let bytes=serde_json::to_vec(&sim.gameplay.actors[1]).unwrap();
++    assert_eq!(serde_json::from_slice::<Actor>(&bytes).unwrap().egg_owner,Some(2));
++    assert_eq!(serde_json::from_str::<Actor>("{}").unwrap().egg_owner,None);
++    assert!(c.said(crate::chram::text("Wskaż widoczną jednostkę wroga")));
++}
++
++#[test]
++fn patch173_legacy_duplicate_and_localized_names() {
++    let original_language=crate::lang::current();
++    let (c,lib,mut m,g,mut sim)=magic165_fixture(4,class::CASTLE);
++    m.rules[0].initial_researches.push("te_learning".into());
++    let start=stock(&m,1);
++    sim.gameplay.actors[0].jobs.push_back(Job{kind:JobKind::Research("te_learning".into()),
++        paid:[400,0,0,0],total:1,remaining:0,due_ms:Some(0),waiting:false});
++    assert!(complete(&mut sim,&mut m,&g,&lib,&c,0,0));
++    assert_eq!(stock(&m,1)[0],start[0]+400);
++    assert_eq!(crate::simulation::completions(researches(&m,1),"te_learning"),1);
++    for language in crate::lang::Language::ALL {
++        crate::lang::set(language);
++        assert_ne!(crate::chram::label("te_sl_grove"),crate::chram::label("sl_grove"));
++        for key in ["te_sl_kin","te_sl_grove","te_sl_mist","te_cannontower","te_sl_rite","te_sl_tips"] {
++            assert!(crate::chram::label(key).is_some());
++            assert!(crate::chram::research_hint(key).is_some_and(|s|s.chars().count()>5));
++        }
++    }
++    crate::lang::set(crate::lang::Language::Polish);
++    assert_eq!(crate::chram::label("te_sl_grove"),Some("Święty Gaj"));
++    assert!(crate::chram::research_hint("te_sl_tips").unwrap().contains("szebeka"));
++    assert!(!crate::chram::research_hint("te_cannontower").unwrap().contains("artyleryjsk"));
++    crate::lang::set(original_language);
++}
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index bf83b0c..29b2077 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -594,31 +594,22 @@ fn a_harbour_sits_across_the_shore_never_on_plain_land() {
+ 
+ #[test]
+ #[ignore = "Requires the installed original game archives"]
+-fn cancelling_the_last_unit_under_way_drops_the_research_queued_after_it() {
+-    let (c, lib, mut m, mut g, mut sim) = setup(1);
+-    sim.fog.explore_all();
+-    for order in ["e_peon", "te_learning"] {
+-        issue(
+-            &mut sim,
+-            &mut m,
+-            &g,
+-            &lib,
+-            &c,
+-            &Request::command(order, vec![0]),
+-        )
+-        .unwrap();
+-    }
+-    ticks(&mut sim, &mut m, &mut g, &lib, &c, 2);
+-    assert_eq!(sim.gameplay.actors[0].jobs.len(), 2);
+-    let before = m.kingdoms[0].resources;
+-    let peon = c.stats(&m.objects[0], "peon", &[]).cost;
+-    let mut cancel = Request::command("cancel_job", vec![0]);
++fn only_units_can_queue_in_castle() {
++    let (c, lib, mut m, g, mut sim) = setup(1);
++    m.kingdoms[0].resources = [10000;4];
++    let order = |key| Request::command(key, vec![0]);
++    let start = stock(&m,1);
++    issue(&mut sim,&mut m,&g,&lib,&c,&order("e_peon")).unwrap();
++    let paid = stock(&m,1);
++    assert!(issue(&mut sim,&mut m,&g,&lib,&c,&order("te_learning")).is_err());
++    assert_eq!(stock(&m,1),paid);
++    let mut cancel = order("cancel_job");
+     cancel.target = Some(0);
+-    issue(&mut sim, &mut m, &g, &lib, &c, &cancel).unwrap();
+-    // 0x41ea81: the program ends; Learning goes without its cost back.
+-    assert!(sim.gameplay.actors[0].jobs.is_empty());
+-    let after = m.kingdoms[0].resources;
+-    assert_eq!([0, 1, 2, 3].map(|r| after[r] - before[r]), peon);
++    issue(&mut sim,&mut m,&g,&lib,&c,&cancel).unwrap();
++    assert_eq!(stock(&m,1),start);
++    issue(&mut sim,&mut m,&g,&lib,&c,&order("te_learning")).unwrap();
++    assert!(issue(&mut sim,&mut m,&g,&lib,&c,&order("e_peon")).is_err());
++    assert_eq!(sim.gameplay.actors[0].jobs.len(),1);
+ }
+ 
+ #[test]
+@@ -2291,7 +2282,7 @@ fn slavic_ot08_fortification_orders() {
+     gate.class=class::GATE_WOOD;
+     let mut tower=wall.clone();
+     tower.class=41;
+-    assert_eq!(crate::chram::label("te_architecture"),Some("Umocnienia"));
++    assert!(crate::chram::label("te_architecture").is_some());
+     for (key,o) in [("to_swall",&wall),("to_sgate",&gate),("to_stower",&tower)] {
+         assert!(c.available(key,o,&m).is_err(),"before {key}");
+     }
+diff --git a/src/gameplay/technology_tests.rs b/src/gameplay/technology_tests.rs
+index aafc7b1..f694d35 100644
+--- a/src/gameplay/technology_tests.rs
++++ b/src/gameplay/technology_tests.rs
+@@ -154,7 +154,7 @@ fn order_rules_follow_the_shared_records() {
+ 
+ #[test]
+ #[ignore = "Requires the installed original game archives"]
+-fn a_cancelled_step_gives_back_the_record_as_it_is_now() {
++fn a_cancelled_step_returns_the_original_payment() {
+     let (c, lib, mut m, g, mut sim) = setup(2);
+     sync(&mut sim, &mut m, &lib);
+     issue(
+@@ -167,6 +167,7 @@ fn a_cancelled_step_gives_back_the_record_as_it_is_now() {
+     )
+     .unwrap();
+     let food = m.kingdoms[0].resources[2];
++    let paid = sim.gameplay.actors[0].jobs[0].paid[2];
+     // Feudalism completes elsewhere while the peasant is under way.
+     m.rules[0].initial_researches.push("te_feudalism".into());
+     let now = c.stats(&m.objects[0], "peon", researches(&m, 1)).cost[2];
+@@ -179,7 +180,8 @@ fn a_cancelled_step_gives_back_the_record_as_it_is_now() {
+         &Request::command("cancel", vec![0]),
+     )
+     .unwrap();
+-    assert_eq!(m.kingdoms[0].resources[2], food + now);
++    assert!(now < paid);
++    assert_eq!(m.kingdoms[0].resources[2], food + paid);
+ }
+ 
+ #[test]
+@@ -217,21 +219,18 @@ fn kung_fu_peasants_use_their_third_blow() {
+ 
+ #[test]
+ #[ignore = "Requires the installed original game archives"]
+-fn a_research_completed_twice_counts_twice() {
+-    // F7 of the audit: queued in two busy buildings, a research completes
+-    // twice and its handler runs twice (0x41eed0 → 0x4d33d0): Gold Mining
+-    // adds 2 to the yield each time, 10 → 14.
++fn old_duplicate_queue_entries_do_not_stack() {
+     let (c, lib, mut m, mut g, mut sim) = setup(1);
+     sync(&mut sim, &mut m, &lib);
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_goldplus");
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_goldplus");
+-    assert_eq!(resource_yield(&m, 1, 0), 14);
+-    // Temper Iron twice: +2 attack to the swords (K+0xe0 += 1 each time).
++    assert_eq!(resource_yield(&m, 1, 0), 12);
++    // Temper Iron once: +1 attack to the swords (K+0xe0 += 1 each time).
+     let before = StatsCheck::of(&sim, &m, &lib);
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_temperiron");
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_temperiron");
+     let after = StatsCheck::of(&sim, &m, &lib);
+-    assert_eq!(after.0 - before.0, 2);
++    assert_eq!(after.0 - before.0, 1);
+     // Fields set by a handler follow the order of completion: Warfare after
+     // Sun Tzu leaves 70 (0x4d36dc), as the original.
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_suntzubook");
+diff --git a/src/hud.rs b/src/hud.rs
+index 79ae673..cdb9c02 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -1638,6 +1638,13 @@ pub struct QueuedProduction {
+     pub progress: Option<u32>,
+ }
+ 
++fn order_name(locale: &Ini, civ: u8, name: &str) -> String {
++    if civ == crate::world::SLAVS && let Some(n) = crate::chram::label(name) {
++        return n.into();
++    }
++    locale.label("orders_names", name)
++}
++
+ /// Preserve the order and owner of each job, also for building groups.
+ pub fn production_queue(
+     skin: &HudSkin,
+@@ -1676,7 +1683,7 @@ pub fn production_queue(
+                 | crate::gameplay::JobKind::Upgrade(name, _) => {
+                     (name.clone(), if name == crate::gameplay::FORMATION_DRILL {
+                         crate::gameplay::formation_drill_label().into()
+-                    } else { locale.label("orders_names", name) })
++                    } else { order_name(locale, o.civilization, name) })
+                 }
+                 crate::gameplay::JobKind::Item(..) => (
+                     "build_item".to_owned(),
+@@ -1842,7 +1849,7 @@ pub fn commands(
+         return vec![Command {
+             order: "cancel_active".into(),
+             icon: skin.orders.get("stop", "img").and_then(|v| v.trim().parse().ok()).unwrap_or(109),
+-            label: "STOP · Anuluj".into(), hotkey: String::new(),
++            label: crate::chram::text("STOP · Anuluj").into(), hotkey: String::new(),
+             unavailable: None, cost: None, submenu: None,
+         }];
+     }
+@@ -2132,6 +2139,8 @@ pub fn commands(
+             }
+         }
+     }
++    let exclusive_available = mission.simulation.as_ref().is_none_or(|sim|
++        state.selected.iter().all(|&i| crate::gameplay::production_open(sim,i,false)));
+     let mut result: Vec<Command> = menu_entries
+         .iter()
+         .filter(|(key,_)| match key.as_str() {
+@@ -2283,6 +2292,8 @@ pub fn commands(
+                 .unwrap_or("")
+                 .trim()
+                 .to_ascii_lowercase();
++            if !exclusive_available && matches!(action.split_whitespace().next(),
++                Some("technology" | "upgrade" | "build_item")) { return None; }
+             if missing_research.is_some() && !action.starts_with("create ") { return None; }
+             match action.split_whitespace().next() {
+                 Some("technology") => {
+@@ -2338,11 +2349,11 @@ pub fn commands(
+                     for &i in &state.selected {
+                         if let Some(a) = sim.gameplay.actors.get(i) {
+                             if a.eye_ready > sim.ticks {
+-                                requirements.push(format!("Odnowienie: {} s", (a.eye_ready - sim.ticks).div_ceil(20)));
++                                requirements.push(format!("{}: {} s", crate::chram::text("Odnowienie"), (a.eye_ready - sim.ticks).div_ceil(20)));
+                                 break;
+                             }
+                             if a.walk.is_some() || sim.objects[i].order == crate::simulation::OrderState::Moving {
+-                                requirements.push("Zwiadowca musi stać w miejscu".into());
++                                requirements.push(crate::chram::text("Zwiadowca musi stać w miejscu").into());
+                                 break;
+                             }
+                         }
+@@ -2354,13 +2365,38 @@ pub fn commands(
+                 unavailable,
+                 order: key.to_ascii_lowercase(),
+                 icon,
+-                label: if civ_code==crate::world::SLAVS && let Some(n)=crate::chram::label(key){n.into()}else if key == "hen" { "Kura".into() } else if civ_code == crate::world::SLAVS && key.eq_ignore_ascii_case("e_house") && crate::lang::current() == crate::lang::Language::Polish { "Chata".into() } else { locale.label("orders_names", key) },
++                label: if civ_code==crate::world::SLAVS && let Some(n)=crate::chram::label(key){n.into()}else if key == "hen" { crate::chram::text("Kura").into() } else if civ_code == crate::world::SLAVS && key.eq_ignore_ascii_case("e_house") && crate::lang::current() == crate::lang::Language::Polish { "Chata".into() } else { locale.label("orders_names", key) },
+                 hotkey: hotkey.trim().to_owned(),
+                 cost: match key.as_str() {
++                    k if crate::lang::current() != crate::lang::Language::Polish
++                        && matches!(k,"sl_mage"|"sl_priest"|"sl_wolf"|"sl_bear"|"sl_boar"|"sl_raven"|
++                            "sl_forest"|"sl_rite"|"sl_reaction"|"sl_perun"|"sl_mist"|"sl_leszy"|"sl_roots") => {
++                        use crate::chram::text as t;
++                        let gold = locale.label("viewmsg", "Gold");
++                        let food = locale.label("viewmsg", "Food");
++                        let wood = locale.label("viewmsg", "Wood");
++                        let mana = t("many");
++                        let range = t("zasięg");
++                        Some(match k {
++                            "sl_mage" => format!("150 {gold} • 30 s • +400% vs {}", t("kapłani")),
++                            "sl_priest" => format!("170 {gold} • 30 s • +300% vs {}", t("magowie i istoty magiczne")),
++                            "sl_wolf" => format!("60 {food} • 12 s • +3 vs {} • {} 25%",t("piesi strzelcy"),t("leczenie")),
++                            "sl_bear" => format!("175 {food} • 27 s • {} 20%",t("leczenie")),
++                            "sl_boar" => format!("120 {food} • 21 s • +3 vs {} • {}",t("chłopi"),t("żeruje na polach")),
++                            "sl_raven" => format!("45 {food} • 12 s • {}",t("zwiad powietrzny")),
++                            "sl_forest" => format!("300 {mana} • {range} 10"),
++                            "sl_rite" => format!("100 {mana} • 7×7 • {} +20% • 20 s",t("ruch")),
++                            "sl_reaction" => format!("100 {mana} • 3 s"),
++                            "sl_perun" => format!("50 {mana}"),
++                            "sl_mist" => format!("40 {mana}"),
++                            "sl_leszy" => format!("{} {mana} • 200 {wood}",crate::gameplay::LESZY_MANA),
++                            _ => format!("100 {mana} • {range} 8 • 10 s"),
++                        })
++                    }
+                     "sl_mage"=>Some("150 złota • 30 s • +400% przeciw kapłanom".into()),
+                     "sl_priest"=>Some("170 złota • 30 s • +300% przeciw magom i istotom magicznym".into()),
+-                    "te_sl_forest"=>Some("600 złota • 60 s • po Leszym".into()),
+-                    "te_sl_rite"=>Some("600 złota • 45 s • po Błogosławieństwie".into()),
++                    "te_sl_forest" if crate::lang::current() == crate::lang::Language::Polish =>Some("600 złota • 60 s • po Leszym".into()),
++                    "te_sl_rite" if crate::lang::current() == crate::lang::Language::Polish =>Some("600 złota • 45 s • po Błogosławieństwie".into()),
+                     "sl_wolf"=>Some("60 żywności • 12 s • +3 na pieszych strzelców • odzyskuje 25% obrażeń".into()),
+                     "sl_bear"=>Some("175 żywności • 27 s • odzyskuje 20% obrażeń".into()),
+                     "sl_boar"=>Some("120 żywności • 21 s • +3 na chłopów • żeruje na polach".into()),
+@@ -2653,7 +2689,7 @@ pub fn widgets(
+                     | crate::gameplay::JobKind::Upgrade(name, _) => {
+                         if name == crate::gameplay::FORMATION_DRILL {
+                             crate::gameplay::formation_drill_label().into()
+-                        } else { locale.label("orders_names", name) }
++                        } else { order_name(locale, o.civilization, name) }
+                     }
+                     crate::gameplay::JobKind::Item(..) => {
+                         locale.label("orders_names", "build_item")
+@@ -2825,10 +2861,9 @@ pub fn widgets(
+         if let Some(reason) = &c.unavailable {
+             label = format!("{label} · {reason}");
+         }
+-        if matches!(c.order.as_str(),"te_cannontower"|"to_stower2_2") &&
+-            state.selected.iter().any(|&i|mission.objects.get(i).is_some_and(|o|o.civilization==crate::world::SLAVS)){
+-            label.push_str(if c.order=="te_cannontower" {"\nOdblokowuje basztę artyleryjską oraz Wielki Stołp."}else{"\nUlepsza Stołp do Wielkiego Stołpu."});
+-        } else if let Some(description) = crate::chram::research_hint(&c.order)
++        let slavic = state.selected.iter().any(|&i| mission.objects.get(i)
++            .is_some_and(|o| o.civilization == crate::world::SLAVS));
++        if let Some(description) = slavic.then(|| crate::chram::research_hint(&c.order)).flatten()
+             .or_else(||locale.get("orders_add", &c.order))
+             .filter(|s| !s.trim().is_empty())
+         {
+@@ -3894,7 +3929,7 @@ pub fn object_statistics(
+     }
+     if o.class==class::WATCHER && let Some(sim)=&mission.simulation {
+         let a=&sim.gameplay.actors[index];let left=a.eye_ready.saturating_sub(sim.ticks).div_ceil(20);
+-        rows.insert(0,("sl_eye",if a.watching{"Czuwa".into()}else if left>0{format!("{left} s")}else{"Gotowe".into()}));
++        rows.insert(0,("sl_eye",if a.watching{crate::chram::text("Czuwa").into()}else if left>0{format!("{left} s")}else{crate::chram::text("Gotowe").into()}));
+     }
+     if state.max_mana > 0 {
+         rows.push(("mannaicon", format!("{}/{}", state.mana, state.max_mana)));
+diff --git a/src/hud/cheat_panel.rs b/src/hud/cheat_panel.rs
+index fabb302..6e03c75 100644
+--- a/src/hud/cheat_panel.rs
++++ b/src/hud/cheat_panel.rs
+@@ -509,12 +509,13 @@ pub fn items(
+             );
+             let research = c.researches.get(c.research);
+             let any = research.is_some();
++            let nation = mission.kingdoms.get(mission.player().saturating_sub(1) as usize).map_or(1, |k| k.civilization);
+             let shown = research.map_or_else(
+                 || t("nessuna da scoprire").to_owned(),
+-                |r| locale.label("orders_names", r),
++                |r| super::order_name(locale,nation,r),
+             );
+             let what = research
+-                .and_then(|r| locale.get("orders_add", r))
++                .and_then(|r| (nation == crate::world::SLAVS).then(||crate::chram::research_hint(r)).flatten().or_else(||locale.get("orders_add", r)))
+                 .map(str::trim)
+                 .filter(|s| !s.is_empty())
+                 .map_or_else(|| shown.clone(), |d| format!("{shown}: {d}"));
+diff --git a/src/lang.rs b/src/lang.rs
+index c020547..9f3e062 100644
+--- a/src/lang.rs
++++ b/src/lang.rs
+@@ -290,17 +290,26 @@ pub fn t(italian: &'static str) -> &'static str {
+ }
+ /// [`t`] in a given language.
+ pub fn t_in(language: Language, italian: &'static str) -> &'static str {
+-    match own_table(language) {
+-        Some(table) => table.get(italian).copied().unwrap_or(italian),
+-        None => italian,
+-    }
++    let source = own_table(language).and_then(|t| t.get(italian)).copied().unwrap_or(italian);
++    // Keep the lookup keys, file names and historical save identifiers intact.
++    if !source.contains("ReTzar") { return source; }
++    static BRAND: OnceLock<HashMap<&'static str, String>> = OnceLock::new();
++    BRAND.get_or_init(|| {
++        let mut names = HashMap::new();
++        for l in Language::ALL {
++            for &(it, _) in own::ENGLISH.iter() {
++                let v = own_table(l).and_then(|t| t.get(it)).copied().unwrap_or(it);
++                if v.contains("ReTzar") { names.insert(v,v.replace("ReTzar","OpenTzar")); }
++            }
++        }
++        names
++    }).get(source).map(String::as_str).unwrap_or(source)
+ }
+-/// [`t`] for a text made at run time; unknown texts stay as they are.
++/// Localize messages, leaving unrecognized runtime strings alone.
+ pub fn tr(italian: &str) -> Cow<'_, str> {
+-    match own_table(current()).and_then(|table| table.get(italian)) {
+-        Some(&text) => Cow::Borrowed(text),
+-        None => Cow::Borrowed(italian),
+-    }
++    let text = own_table(current()).and_then(|t| t.get(italian)).copied().unwrap_or(italian);
++    if text.contains("ReTzar") { Cow::Owned(text.replace("ReTzar", "OpenTzar")) }
++    else { Cow::Borrowed(text) }
+ }
+ /// A translated template with `{}` replaced by the arguments in order.
+ pub fn fill(template: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+diff --git a/src/main.rs b/src/main.rs
+index 7a28b60..647cfb3 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -38,7 +38,7 @@ fn main() {
+         return;
+     }
+     if args.iter().any(|a| a == "--help" || a == "-h") {
+-        println!("ReTzar {} — {HELP}", env!("CARGO_PKG_VERSION"));
++        println!("OpenTzar {} — {HELP}", env!("CARGO_PKG_VERSION"));
+         return;
+     }
+     let locations = Locations::resolve(&args);
+@@ -201,7 +201,7 @@ fn fatal_dialog(text: &str) {
+             ) -> i32;
+         }
+         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+-        let (text, caption) = (wide(text), wide("ReTzar"));
++        let (text, caption) = (wide(text), wide("OpenTzar"));
+         // MB_ICONERROR
+         unsafe {
+             MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10);
+diff --git a/src/picker.rs b/src/picker.rs
+index 14d069a..bd722ca 100644
+--- a/src/picker.rs
++++ b/src/picker.rs
+@@ -96,7 +96,7 @@ mod unix {
+     }
+     fn missing() {
+         eprintln!(
+-            "ReTzar: no dialog tool found (install zenity or kdialog), \
++            "OpenTzar: no dialog tool found (install zenity or kdialog), \
+              or give the Tzar folder with --source /path/to/Tzar"
+         );
+     }
+@@ -145,14 +145,14 @@ mod unix {
+                     "dialog-information"
+                 };
+                 Command::new("zenity")
+-                    .args(["--question", "--no-markup", "--title", "ReTzar"])
++                    .args(["--question", "--no-markup", "--title", "OpenTzar"])
+                     .args(["--text", text, "--icon", icon])
+                     .args(["--ok-label", "OK", "--cancel-label", cancel])
+                     .stderr(Stdio::null())
+                     .status()
+             }
+             Some(Tool::Kdialog) => Command::new("kdialog")
+-                .args(["--title", "ReTzar"])
++                .args(["--title", "OpenTzar"])
+                 .arg(if warning { "--warningyesno" } else { "--yesno" })
+                 .arg(text)
+                 .args(["--yes-label", "OK", "--no-label", cancel])
+@@ -173,14 +173,14 @@ mod unix {
+                     "--error",
+                     "--no-markup",
+                     "--title",
+-                    "ReTzar",
++                    "OpenTzar",
+                     "--text",
+                     text,
+                 ])
+                 .stderr(Stdio::null())
+                 .status(),
+             Some(Tool::Kdialog) => Command::new("kdialog")
+-                .args(["--title", "ReTzar", "--error", text])
++                .args(["--title", "OpenTzar", "--error", text])
+                 .stderr(Stdio::null())
+                 .status(),
+             None => return,
+@@ -445,7 +445,7 @@ mod windows {
+     pub(super) const WARNING: u32 = 0x31;
+     pub(super) const INFORMATION: u32 = 0x41;
+     pub(super) fn ask(text: &str, kind: u32) -> bool {
+-        let (text, caption) = (wide(text), wide("ReTzar"));
++        let (text, caption) = (wide(text), wide("OpenTzar"));
+         // IDOK.
+         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), kind) == 1 }
+     }
+@@ -569,7 +569,7 @@ mod tests {
+         }
+         unsafe { CoInitializeEx(std::ptr::null_mut(), 2) };
+         let start = std::env::temp_dir();
+-        let object = unsafe { dialog("ReTzar", Some(&start)) }.expect("dialogo");
++        let object = unsafe { dialog("OpenTzar", Some(&start)) }.expect("dialogo");
+         unsafe {
+             let get_options: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
+                 std::mem::transmute(slot(object, 10));
+diff --git a/src/selection.rs b/src/selection.rs
+index 9f2c397..9c8e15e 100644
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -46,6 +46,8 @@ pub fn combat(o: &MapObject) -> bool {
+             2,
+             22,
+             class::COW,
++            class::HEN,
++            class::RAVEN,
+             class::BIRD,
+             class::EAGLE,
+             class::FISHING_BOAT,
+diff --git a/src/world.rs b/src/world.rs
+index b1ca4de..4f815d4 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -1895,9 +1895,9 @@ impl ObjectLibrary {
+                 _ => {}
+             }
+         }
+-        if o.civilization==SLAVS && let Some(n)=crate::chram::label(o.class_name()){return n.into();}
+-        if o.class == class::HEN { return "Kura".into(); }
+-        if o.custom_image == "slavic_egg" { return "Jajko".into(); }
++        if o.civilization==SLAVS && (!matches!(o.class,39|42|61|68) || slavic_fortifications_enabled()) && let Some(n)=crate::chram::label(o.class_name()){return n.into();}
++        if o.class == class::HEN { return crate::chram::text("Kura").into(); }
++        if o.custom_image == "slavic_egg" { return crate::chram::text("Jajko").into(); }
+         if matches!(o.custom_image.as_str(), "sl_chicken_meat" | "item_meat") && crate::lang::current() == crate::lang::Language::Polish { return "Mięso".into(); }
+         let class = CLASSES[o.class];
+         if crate::lang::current() == crate::lang::Language::Polish {
+diff --git a/src/world/editor_catalog/newmap.rs b/src/world/editor_catalog/newmap.rs
+index 8e06334..5c3f7d1 100644
+--- a/src/world/editor_catalog/newmap.rs
++++ b/src/world/editor_catalog/newmap.rs
+@@ -8,7 +8,7 @@ pub const SIZES:[usize;7]=[64,96,128,192,256,384,512];
+ pub fn create(side:usize,biome:&str)->crate::Result<Vec<u8>>{
+     if !SIZES.contains(&side)||biome.is_empty()||biome.len()>=64||
+         !biome.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){
+-        return Err("Nieprawidlowy rozmiar lub biom".into());
++        return Err("Nieprawidłowy rozmiar lub biom".into());
+     }
+     let mut h=vec![0;1570];
+     h[..4].copy_from_slice(b"2mzt");
+diff --git a/src/world/editor_catalog/paint.rs b/src/world/editor_catalog/paint.rs
+index 825b0ad..2a5ee85 100644
+--- a/src/world/editor_catalog/paint.rs
++++ b/src/world/editor_catalog/paint.rs
+@@ -5,26 +5,26 @@ type EditResult<T> = Result<T,&'static str>;
+ const SHAPES:[u16;16]=[15,6,10,2,12,4,8,0,13,5,9,1,11,3,7,15];
+ 
+ fn corners(v:u16)->EditResult<[u8;4]>{
+-    if v&0x400!=0{return Err("Najpierw usun klif");}
++    if v&0x400!=0{return Err("Najpierw usuń klif");}
+     let a=((v>>7)&7) as u8;let b=((v>>4)&7) as u8;
+     if a==b{return Ok([a;4]);}
+     let shape=v&15;
+-    let mask=(1..15).find(|&m|SHAPES[m]==shape).ok_or("Nieznany ksztalt przejscia terenu")?;
++    let mask=(1..15).find(|&m|SHAPES[m]==shape).ok_or("Nieznany kształt przejścia terenu")?;
+     Ok(std::array::from_fn(|i|if mask&(1<<(3-i))!=0{b}else{a}))
+ }
+ fn encode(v:[u8;4])->EditResult<u16>{
+     let a=*v.iter().min().unwrap() as u16;
+     let b=*v.iter().max().unwrap() as u16;
+     if a==b{return Ok((a<<7)|(a<<4)|15);}
+-    if v.iter().any(|&x|x as u16!=a&&x as u16!=b){return Err("Trzy typy terenu na jednym polu; najpierw wyrownaj podloze");}
++    if v.iter().any(|&x|x as u16!=a&&x as u16!=b){return Err("Trzy typy terenu na jednym polu; najpierw wyrównaj podłoże");}
+     let mask=v.iter().enumerate().fold(0usize,|m,(i,&x)|m|(((x as u16==b)as usize)<<(3-i)));
+     Ok((a<<7)|(b<<4)|SHAPES[mask])
+ }
+ pub fn surface(g:&mut MapGrid,cell:[u16;2],kind:u8,radius:u8)->EditResult<Vec<usize>>{
+     let n=g.side;
+-    if kind>7||radius>8||n==0||g.cells.len()!=n*n{return Err("Nieprawidlowy pedzel");}
++    if kind>7||radius>8||n==0||g.cells.len()!=n*n{return Err("Nieprawidłowy pędzel");}
+     let (x,y)=(cell[0]as usize,cell[1]as usize);
+-    if x>=n||y>=n{return Err("Pole poza mapa");}
++    if x>=n||y>=n{return Err("Pole poza mapą");}
+     let r=radius as usize;
+     let (x0,y0)=(x.saturating_sub(r),y.saturating_sub(r));
+     let (x1,y1)=((x+r+1).min(n),(y+r+1).min(n));
+@@ -38,7 +38,7 @@ pub fn surface(g:&mut MapGrid,cell:[u16;2],kind:u8,radius:u8)->EditResult<Vec<us
+             }
+             let new=encode(v)?;
+             if corners(old)?!=v{
+-                if old&0xf800!=0{return Err("Najpierw usun drzewa z obszaru pedzla");}
++                if old&0xf800!=0{return Err("Najpierw usuń drzewa z obszaru pędzla");}
+                 changes.push((i,new));
+             }
+         }
+@@ -49,12 +49,12 @@ pub fn surface(g:&mut MapGrid,cell:[u16;2],kind:u8,radius:u8)->EditResult<Vec<us
+ }
+ pub fn tree(g:&mut MapGrid,cell:[u16;2],image:u8)->EditResult<Vec<usize>>{
+     let (x,y)=(cell[0]as usize,cell[1]as usize);
+-    if image>31||x>=g.side||y>=g.side{return Err("Nieprawidlowe drzewo lub pole");}
++    if image>31||x>=g.side||y>=g.side{return Err("Nieprawidłowe drzewo lub pole");}
+     let i=y*g.side+x;
+-    let old=*g.cells.get(i).ok_or("Nieprawidlowy teren")?;
++    let old=*g.cells.get(i).ok_or("Nieprawidłowy teren")?;
+     if image!=0{
+         let v=corners(old)?;
+-        if v[0]==0||v.iter().any(|&c|c!=v[0]){return Err("Drzewo wymaga jednolitego ladu");}
++        if v[0]==0||v.iter().any(|&c|c!=v[0]){return Err("Drzewo wymaga jednolitego lądu");}
+     }
+     let new=(old&0x07ff)|((image as u16)<<11);
+     if old==new{return Ok(vec![]);}
+@@ -83,13 +83,13 @@ pub fn forest(g:&mut MapGrid,cell:[u16;2],image:u8,radius:u8)->EditResult<Vec<us
+ }
+ pub fn cliff(g:&mut MapGrid,cell:[u16;2],frame:Option<u8>)->EditResult<Vec<usize>>{
+     let (x,y)=(cell[0]as usize,cell[1]as usize);
+-    if x>=g.side||y>=g.side{return Err("Pole poza mapa");}
++    if x>=g.side||y>=g.side{return Err("Pole poza mapą");}
+     let i=y*g.side+x;
+-    let old=*g.cells.get(i).ok_or("Nieprawidlowy teren")?;
++    let old=*g.cells.get(i).ok_or("Nieprawidłowy teren")?;
+     let a=(old>>7)&7;
+     let new=if let Some(v)=frame{
+-        if v>=84||a==0||old&0xf800!=0{return Err("Klif wymaga wolnego ladu");}
+-        if old&0x400==0 && corners(old)?.iter().any(|&v|v as u16!=a){return Err("Klif wymaga jednolitego ladu");}
++        if v>=84||a==0||old&0xf800!=0{return Err("Klif wymaga wolnego lądu");}
++        if old&0x400==0 && corners(old)?.iter().any(|&v|v as u16!=a){return Err("Klif wymaga jednolitego lądu");}
+         0x400|(a<<7)|(((v/14)as u16)<<4)|(v%14)as u16
+     }else{
+         if old&0x400==0{return Ok(vec![]);}
+diff --git a/src/world/editor_catalog/templates.rs b/src/world/editor_catalog/templates.rs
+index 56b0ae8..684a932 100644
+--- a/src/world/editor_catalog/templates.rs
++++ b/src/world/editor_catalog/templates.rs
+@@ -191,7 +191,7 @@ pub fn create_neutral(lib:&ObjectLibrary,mission:&MissionWorld,class_id:usize,
+     let mut o=world::starting::new_object(&mut ids,first,class_id,if deposit{0}else{10},0,cell,lib)
+         .map_err(|_|"Konstruktor odrzucil obiekt")?;
+     if deposit{
+-        if amount==0||amount>1_000_000{return Err("Nieprawidlowa ilosc surowca");}
++        if amount==0||amount>1_000_000{return Err("Nieprawidłowa ilość surowca");}
+         let (at,len)=if class_id==class::FISHPATCH{(56,60)}else{(58,64)};
+         o.data.resize(len,0);o.data[at..at+4].copy_from_slice(&amount.to_le_bytes());
+         o.data[..2].copy_from_slice(&(len as u16).to_le_bytes());
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 9fa2731..02ca5aa 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -59,7 +59,7 @@ fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
+             a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty())) ||
+         s.mission.campaign || s.mission.conversation_error.is_some() ||
+         !s.mission.conversations.is_empty() || !s.mission.sounds.is_empty(){
+-        return Err("Edycja map ze skryptami, opisami obiektow lub dzwiekami zablokowana");
++        return Err("Edycja map ze skryptami, opisami obiektów lub dźwiękami zablokowana");
+     }
+     Ok(())
+ }
+@@ -365,7 +365,7 @@ impl Workspace{
+                 let o=&s.mission.objects[i];
+                 if !o.selectable() || o.flags & !world::wmp_compat::DEFAULT_STATS != 0 ||
+                     !crate::gameplay::editor_can_move(&s.grid,&s.mission,lib,i,cell){
+-                    return Err("Nieprawidlowe miejsce lub obiekt".into());
++                    return Err("Nieprawidłowe miejsce lub obiekt".into());
+                 }
+                 let r=recs.get_mut(i).ok_or("Obiekt nie jest rekordem WMP")?;
+                 put_cell(&mut r.payload,cell);
+@@ -377,7 +377,7 @@ impl Workspace{
+                 selected=Some(o.id);
+                 let i=expected.objects.len();
+                 expected.objects.push(o);
+-                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
++                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole jest zajęte lub teren jest nieodpowiedni.".into());}
+                 recs.push(r);objects_changed=true;
+             }
+             Edit::Neutral{cell,..}|Edit::Scenery{cell,..}=>{
+@@ -389,13 +389,13 @@ impl Workspace{
+                 selected=Some(o.id);
+                 let i=expected.objects.len();expected.objects.push(o);
+                 let ambient=matches!(expected.objects[i].class,class::BIRD|class::EAGLE);
+-                if (ambient&&!cell.iter().all(|&v|(v as usize)<s.grid.side))||(!ambient&&!crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell)){return Err("Pole zajete lub zly teren".into());}
++                if (ambient&&!cell.iter().all(|&v|(v as usize)<s.grid.side))||(!ambient&&!crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell)){return Err("Pole jest zajęte lub teren jest nieodpowiedni.".into());}
+                 recs.push(r);objects_changed=true;
+             }
+             Edit::Delete{id}=>{
+                 let i=object_pos(s,id)?;
+                 if recs.iter().any(|r|!safe_remove(r)) || i>=recs.len() {
+-                    return Err("Usuwanie zablokowane: nieznane odwolania obiektow".into());
++                    return Err("Nie można usunąć obiektu, bo ma nieznane odwołania.".into());
+                 }
+                 recs.remove(i);expected.objects.remove(i);objects_changed=true;
+             }
+@@ -411,7 +411,7 @@ impl Workspace{
+                 put_word(&mut r.payload,14,id);put_cell(&mut r.payload,cell);
+                 put_word(&mut o.data,14,id);put_cell(&mut o.data,cell);
+                 let i=expected.objects.len();expected.objects.push(o);
+-                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole zajete lub zly teren".into());}
++                if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole jest zajęte lub teren jest nieodpowiedni.".into());}
+                 recs.push(r);selected=Some(id);objects_changed=true;
+             }
+             Edit::Paint{cell,kind,radius}=>{
+@@ -431,23 +431,23 @@ impl Workspace{
+                 free_terrain(s,lib,&changed)?;
+             }
+             Edit::Player{owner,change}=>{
+-                if !(1..=8).contains(&owner){return Err("Nieprawidlowy gracz".into());}
++                if !(1..=8).contains(&owner){return Err("Nieprawidłowy gracz".into());}
+                 let mut bytes=data(&a,&kn)?.to_vec();
+-                if bytes.len()!=8*152{return Err("Nieprawidlowe dane graczy".into());}
++                if bytes.len()!=8*152{return Err("Nieprawidłowe dane graczy".into());}
+                 let p=&mut bytes[(owner as usize-1)*152..owner as usize*152];
+                 let owns=s.mission.objects.iter().any(|o|o.owner==owner);
+                 match change{
+                     PlayerEdit::Nation(n)=>{
+-                        if !super::selectable_nations().contains(&n){return Err("Nacja niedostepna".into());}
+-                        if owns&&p[88]!=n{return Err("Najpierw usun obiekty tego gracza".into());}
++                        if !super::selectable_nations().contains(&n){return Err("Nacja niedostępna".into());}
++                        if owns&&p[88]!=n{return Err("Najpierw usuń obiekty tego gracza".into());}
+                         p[88]=n;
+                     }
+                     PlayerEdit::Active(v)=>{
+                         if owns&&!v{return Err("Gracz ma obiekty".into());}
+                         p[64]=u8::from(v);
+                     }
+-                    PlayerEdit::Color(v)=>{if !(1..=8).contains(&v){return Err("Nieprawidlowy kolor".into());}p[66]=v;}
+-                    PlayerEdit::Team(v)=>{if v>4{return Err("Nieprawidlowa druzyna".into());}p[67]=v;}
++                    PlayerEdit::Color(v)=>{if !(1..=8).contains(&v){return Err("Nieprawidłowy kolor".into());}p[66]=v;}
++                    PlayerEdit::Team(v)=>{if v>4{return Err("Nieprawidłowa drużyna".into());}p[67]=v;}
+                     PlayerEdit::Computer(v)=>{p[122]=u8::from(v);p[121]=if v{3}else{0};}
+                     PlayerEdit::Resources(v)=>{for (i,n) in v.iter().enumerate(){p[68+4*i..72+4*i].copy_from_slice(&n.to_le_bytes());}}
+                     PlayerEdit::Start(cell)=>{

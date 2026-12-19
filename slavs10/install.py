@@ -54,3 +54,19 @@ with tempfile.TemporaryDirectory() as work:
   assert hashlib.sha256(data).hexdigest()==digest,name
   (root/name).write_bytes(data)
 print('WMP-1.7.2 game patch verified')
+
+# Apply 1.7.3 only to a validated 1.7.2 assembly, outside the parent Git tree.
+expected173 = json.loads((here / "game173.json").read_text())
+with tempfile.TemporaryDirectory() as work:
+ dest = Path(work)
+ for name in expected173:
+  assert name.startswith("src/") and ".." not in name
+  (dest/name).parent.mkdir(exist_ok=True,parents=True)
+  (dest/name).write_bytes((root/name).read_bytes().replace(b"\r\n",b"\n"))
+ patch = (here / "game173.patch").read_bytes().replace(b"\r\n",b"\n")
+ subprocess.run(["git","-c","core.autocrlf=false","apply","--whitespace=error","-"],cwd=dest,input=patch,check=True)
+ for name,digest in expected173.items():
+  assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==digest,name
+ for name in expected173:
+  (root/name).write_bytes((dest/name).read_bytes())
+print(f"WMP-1.7.3 verified {len(expected173)} sources")

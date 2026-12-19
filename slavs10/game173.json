@@ -1,0 +1,23 @@
+{
+  "src/audio_unix.rs": "3e2b9425c906226f91d916dc97b274103376b29df6b294b4a42369788a33bcf4",
+  "src/chram.rs": "b99234b82a4f0a87d7815e2e56c1b51490a91e66659ba06af152996a49f620ae",
+  "src/frontend/editor.rs": "c4975a1af0494eca7d8acd870ee051eb029ac1ffc81d6827dfd454fbebb7aa08",
+  "src/frontend/mod.rs": "4a1a26aab60a86d0bc4d988524cb1cbf7162e47dbc8b254a1e1ac83b39b26af8",
+  "src/gameplay.rs": "04a4431a2a51b4f482f9b1ec33e645c56d6783c78e73552be260a454a473ecb9",
+  "src/gameplay/ai/slavic.rs": "707fc5e3fc9664f80f6a5dfc577c1af0b658dd3fe4d8856b757442d667cb1634",
+  "src/gameplay/combat_tests.rs": "ef1231319415c6f44be8eef3caef78e8de4803234c8455d3893bdc0cd0260d98",
+  "src/gameplay/formation_drill_tests.rs": "90b10fe28ce5eeae98fce320be8b58a5659cbc9aceb531a6f2c1cd803bb96c4d",
+  "src/gameplay/production_tests.rs": "61c01115fbea69d48319acb830feed813bbc9352ab0c9f150f05b91a414838f3",
+  "src/gameplay/technology_tests.rs": "660c2e0456b97cbba6bc662e2be226d4ca6b7878aedcc46f7ff34ed7618ee038",
+  "src/hud.rs": "c5fb94c0bf96c453080abe1f26c64f5240da03d6cda977aa12d5df0bd4cc1166",
+  "src/hud/cheat_panel.rs": "bdf5cc80ac9d133ebe02e4034bfa8f48b2f188e48baf6e9d0cfab77f68bcff95",
+  "src/lang.rs": "558dd6fb07f0f793f845046996ff5247175721cb7b44a85c6fe3aa3dcd44d709",
+  "src/main.rs": "e455016b50d43e9684c36b63d8286ff7d4e5ad2146f72ee4f5527531bf4cf92b",
+  "src/picker.rs": "efeae0db3e60741e887477fabfa78af402f3e9ce343fbb2a34398dad23fad0cc",
+  "src/selection.rs": "b1c200be2b740c144e9ad7cbefa6d3c3273b7a6e56421d372979c0a0202d00ee",
+  "src/world.rs": "3c51b64a21da6d0b2168093acfc7ea683f3f59de8ace84abe2f0b744871583d3",
+  "src/world/editor_catalog/newmap.rs": "bbd5b688afd8058bb59a745d35e43f791d0593198f513bbf70b5ef51cc23f5bf",
+  "src/world/editor_catalog/paint.rs": "9ee8752d7d71bfae88fee57e8be917ad277ae6f971ee4394ceb3a29348fcc081",
+  "src/world/editor_catalog/templates.rs": "9e61045fc21e11c7f85989250f4fe40cf20b074fd0e60871be8abfcbdcbb09cc",
+  "src/world/editor_catalog/workspace.rs": "22ef1cd27f1dd08ed6cd07433abf4a99fb392e6c08179b00419eb7dcc1c8798c"
+}
