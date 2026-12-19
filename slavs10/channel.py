@@ -22,6 +22,7 @@ with zipfile.ZipFile(a.zip) as z:
  if a.version=='WMP-1.6.5':notes='Łatka do OpenTzar jest dostępna! Korzenie Leszego nie zużywają odnowienia po chybieniu. Przycisk pokazuje czas do kolejnego użycia. Mag Azji może zbierać manę po wydaniu rozkazu przywołania smoka. Wskazane miejsce zostaje nawet po zniknięciu klikniętej jednostki. Sprawdźcie aktualizacje w launcherze na kanale publicznym. Jeśli problem wróci, podeślijcie wersję gry i zapis meczu na Discordzie.'
  if a.version=='WMP-1.7.0':notes='Słowianie 1.0 już dostępni! W launcherze wybierzcie kanał publiczny i sprawdźcie aktualizacje (WMP-1.7.0). Czekają na Was słowiańskie jednostki, budynki, badania i magia, w tym Wieczny Las Leszego. Komputer otrzymał własną strategię gry Słowianami. Dodaliśmy portrety, czytelniejsze zaznaczenie i opisy badań. Gra wymaga oryginalnej instalacji Tzara. Dziękujemy za testy i wsparcie. Razem ożywimy Tzara!'
  if a.version=='WMP-1.7.1':notes='Przywróciliśmy kolejkowanie wojska. Podczas szkolenia kliknij ikonę jednostki, żeby dodać następną. Prawy przycisk myszy wycofuje ostatnią jednostkę wybranego typu. Przy budowie i badaniach zostaje przycisk anulowania. Aktualizacja na kanale publicznym w launcherze.'
+ if a.version=='WMP-1.7.2':notes='Słowianie w OpenTzar WMP-1.7.2. Piechota ma wyraźniejsze stroje i wyposażenie, a portrety pokazują je także po zaznaczeniu. Poprawiliśmy kontury wieśniaka i wybranych budynków oraz skalowanie magów. Podczas przywołania mag zmienia kolor na czerwony. Tak samo zachowuje się Leszy, gdy sadzi drzewo. Wprowadziliśmy też poprawki obsługi Turbo, cen i zbierania jajek. Aktualizację znajdziecie w launcherze na kanale publicznym. Gra wymaga własnej instalacji Tzara.'
  m=dict(version=a.version,channel=a.channel,mod_switches='opentzar-mod-switches.json' in names,full_url=base+a.tag+'/'+pathlib.Path(a.zip).name,full_sha256=digest(pathlib.Path(a.zip).read_bytes()),files=files,notes=notes)
  if a.previous and pathlib.Path(a.previous).is_file():
   old=json.loads(pathlib.Path(a.previous).read_text(encoding='utf-8-sig'))
@@ -34,4 +35,3 @@ with zipfile.ZipFile(a.zip) as z:
    if d.stat().st_size<pathlib.Path(a.zip).stat().st_size:m.update(delta_from=old['version'],delta_url=base+a.channel_tag+'/'+name,delta_sha256=digest(d.read_bytes()))
    else:d.unlink()
  (out/'update.json').write_text(json.dumps(m,ensure_ascii=False,indent=2),encoding='utf-8')
-

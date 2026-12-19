@@ -1,0 +1,1905 @@
+diff --git a/src/bitmap.rs b/src/bitmap.rs
+index f296424..4684738 100644
+--- a/src/bitmap.rs
++++ b/src/bitmap.rs
+@@ -360,3 +360,49 @@ mod tests {
+         assert!(Bitmap::decode(&bmp(-1, 1, 16, &[0; 4]), false).is_err());
+     }
+ }
++
++// Local inner edge treatment for Slavic artwork. Read only the original alpha
++// channel so successive pixels and adjacent animation frames are independent.
++impl Bitmap {
++    pub(crate) fn inner_edge(&mut self, percent: u16) {
++        let w = self.width as usize;
++        let h = self.height as usize;
++        for i in 0..w*h {
++            let at = 4*i;
++            if self.rgba[at+3] != 255 { continue; }
++            let x = i%w;
++            if x==0 || x+1==w || i<w || i+w>=w*h ||
++               [i-1,i+1,i-w,i+w].iter().any(|j| self.rgba[4*j+3] < 128) {
++                let rgb=&mut self.rgba[at..at+3];
++                // Preserve saturated player colours.
++                if rgb.iter().max().unwrap()-rgb.iter().min().unwrap()>105 {continue;}
++                for c in rgb { *c = ((*c as u16*percent+50)/100) as u8; }
++            }
++        }
++    }
++
++    pub(crate) fn slavic_body(&mut self, path: &str) {
++        if path.contains("_s.") || path.contains("shadow") {return;}
++        if path.starts_with("images/sl_peon/") {
++            self.inner_edge(73);
++        } else if path.starts_with("images/chram/mage_") || path.starts_with("images/chram/priest_") {
++            self.inner_edge(84);
++        }
++    }
++}
++
++#[test]
++fn detail172_contour() {
++    let mut b=Bitmap{width:3,height:3,rgba:[132,101,72,255].repeat(9)};
++    b.rgba[..4].copy_from_slice(&[0,0,0,0]);
++    b.rgba[4..8].copy_from_slice(&[8,32,214,255]);
++    let old=b.clone();
++    b.slavic_body("images/chram/mage_idle_s.rle");
++    b.slavic_body("images/unit/peon_idle.rle");
++    assert_eq!(b.rgba,old.rgba);
++    b.slavic_body("images/sl_peon/walk.bmp");
++    assert_eq!(b.rgba[..8],old.rgba[..8]);
++    assert_eq!(b.rgba[16..20],old.rgba[16..20]);
++    assert!(b.rgba[8]<old.rgba[8]);
++    assert!(b.rgba.iter().skip(3).step_by(4).eq(old.rgba.iter().skip(3).step_by(4)));
++}
+diff --git a/src/font.rs b/src/font.rs
+index 3df8594..1cc4623 100644
+--- a/src/font.rs
++++ b/src/font.rs
+@@ -370,9 +370,11 @@ impl BitmapFont {
+     ) {
+         let text = crate::lang::tr(text);
+         let text: &str = &text;
+-        let scale = ((rect[2].max(1) as f32) / self.measure(text).max(1) as f32).min(1.);
++        if rect[2]<=0 || rect[3]<=0 {return;}
++        let scale = (rect[2] as f32 / self.measure(text).max(1) as f32)
++            .min(rect[3] as f32 / self.height.max(1) as f32).min(1.);
+         let width = (self.measure(text) as f32 * scale).round() as i32;
+-        let height = (self.height as f32 * scale).ceil() as i32;
++        let height = ((self.height as f32 * scale).ceil() as i32).min(rect[3]);
+         let x = rect[0] + if centered { (rect[2] - width) / 2 } else { 0 };
+         let y = rect[1] + ((rect[3] - height) / 2).max(0);
+         if scale == 1. {
+@@ -402,6 +404,7 @@ impl BitmapFont {
+                         .get((glyph * self.height + gy) * self.width + gx)
+                         .unwrap_or(&0);
+                     let (px, py) = (x + advance.round() as i32 + dx, y + dy);
++                    if px>=rect[0]+rect[2] || py>=rect[1]+rect[3]{continue}
+                     if coverage == 0
+                         || px < 0
+                         || py < 0
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index 760362c..f741677 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -73,6 +73,7 @@ fn signature(s: &Scene, i: usize) -> Signature {
+         return hidden();
+     }
+     let mut moment = String::new();
++    if actor.is_some_and(retzar::gameplay::channeling_creature){moment.push_str("summon");}
+     let dying = o.flags & world::FLAG_DYING != 0;
+     let pose = if world::class::is_unit(o.class) || dying {
+         state.order
+@@ -336,16 +337,7 @@ fn synchronize(
+             v.bounds[1] += p[1];
+             v.footprint[0] += p[0];
+             v.footprint[1] += p[1];
+-            let color = if s
+-                .mission
+-                .simulation
+-                .as_ref()
+-                .is_some_and(|sim| sim.gameplay.actors[i].effect_until > sim.ticks)
+-            {
+-                Color::srgba(1., 1., 1., 0.5)
+-            } else {
+-                Color::WHITE
+-            };
++            let color = object_tint(&s.mission, i, v.layer);
+             let e = world
+                 .spawn((
+                     Sprite {
+@@ -499,7 +491,7 @@ fn synchronize(
+                 let [ax, ay] = trunk.anchors[k];
+                 let size = trunk.sizes[k];
+                 let v = ObjectVisual {
+-                    frame_boxes: None,
++                    animation_bounds: None,
+                     building_hit: None,
+                     object: usize::MAX,
+                     image: 0,
+@@ -1642,3 +1634,32 @@ fn say_bubbles(world: &mut World, scene: &Scene, sim: &retzar::simulation::Simul
+         .collect();
+     world.resource_mut::<MissionUi>().hud.say = bubbles;
+ }
++
++// Shared by initial map installation (including saves) and runtime changes.
++pub(super) fn object_tint(m:&world::MissionWorld, i:usize, layer:Layer)->Color {
++    let Some(sim)=m.simulation.as_ref() else {return Color::WHITE};
++    let Some(actor)=sim.gameplay.actors.get(i) else {return Color::WHITE};
++    summon_tint(actor,layer,actor.effect_until>sim.ticks)
++}
++fn summon_tint(actor:&retzar::gameplay::Actor,layer:Layer,cloaked:bool)->Color {
++    let alpha=if cloaked {0.5} else {1.0};
++    if layer==Layer::Body && retzar::gameplay::channeling_creature(actor) {
++        Color::linear_rgba(2.4,0.12,0.085,alpha)
++    } else {
++        Color::srgba(1.,1.,1.,alpha)
++    }
++}
++#[test]
++fn hf2_tint() {
++    use retzar::gameplay::{Actor,Intent};
++    let mut a=Actor::default();
++    for key in ["spell_spawnbat","spell_spawnstonegolem","spell_spawncarpet","spell_spawnjin","spell_spawndragon","sl_leszy","sl_forest","spell_raisedead"] {
++        a.intent=Some(Intent::Cast{key:key.into(),cell:[2,2],target:None});
++        let tint=summon_tint(&a,Layer::Body,false).to_linear();
++        assert!(tint.red>tint.green*10. && tint.red>tint.blue*10.);
++        assert_eq!(summon_tint(&a,Layer::Shadow,false).to_linear(),Color::WHITE.to_linear());
++        assert_eq!(summon_tint(&a,Layer::Body,true).alpha(),0.5);
++        a.intent=None;
++        assert_eq!(summon_tint(&a,Layer::Body,false).to_linear(),Color::WHITE.to_linear());
++    }
++}
+diff --git a/src/frontend/gameplay_tests.rs b/src/frontend/gameplay_tests.rs
+index 4925859..209652c 100644
+--- a/src/frontend/gameplay_tests.rs
++++ b/src/frontend/gameplay_tests.rs
+@@ -764,3 +764,120 @@ fn a_peasant_carrying_the_flag_waves_it_over_its_head() {
+     assert_eq!(near(&mut app, at), before + 1);
+     let _ = std::fs::remove_dir_all(root);
+ }
++
++#[test]
++#[ignore="Original game data"]
++fn patch172_turbo_edges_and_cost(){
++    for civ in [1,4] {
++        let root = test_root(&format!("patch172-{civ}"));
++        let (mut app, window) = headless(&root, (2560, 1440).into());
++        app.insert_resource(mission::StoryOnOpen(false));
++        app.world_mut().resource_mut::<MenuState>().setup = Some(retzar::world::GameSetup {
++            kingdoms: vec![retzar::world::KingdomChoice {
++                record: 0,
++                color: 1,
++                team: 0,
++                civilization: Some(civ),
++                ..Default::default()
++            }],
++            players: Some(2),
++            human: Some(0),
++            resources: Some([10000; 4]),
++            options: Some(retzar::world::GameRules {
++                no_fog: true,
++                explored: true,
++                ..Default::default()
++            }),
++            ..Default::default()
++        });
++        menu_ui::load_now(
++            app.world_mut(),
++            Selection::Random {
++                side: 64,
++                seed: 741,
++            },
++            None,
++        )
++        .unwrap();
++        app.update();
++        let (worker, castle)={
++            let s=app.world().resource::<Loaded>().scene.as_ref().unwrap();
++            let find=|k|s.mission.objects.iter().position(|o|o.class==k && o.owner==s.mission.player()).unwrap();
++            (find(class::PEON),find(class::CASTLE))
++        };
++        let sf=surface(&app,window);
++        let center=sf.physical/sf.dpi/2.;
++        app.world_mut().resource_mut::<MenuState>().settings.edge_scroll=true;
++        for (dir,edge) in [(Vec2::X,Vec2::new(2.*center.x-1.,center.y)),(-Vec2::X,Vec2::new(1.,center.y)),(Vec2::Y,Vec2::new(center.x,1.)),(-Vec2::Y,Vec2::new(center.x,2.*center.y-1.))] {
++            let at=Vec2::new(1024.,-1024.);
++            app.world_mut().resource_mut::<MapView>().center=at;
++            app.world_mut().resource_mut::<MapView>().scale=0.25;
++            move_to(&mut app,window,edge);
++            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(20));
++            app.update();
++            let delta=app.world().resource::<MapView>().center-at;
++            assert!(delta.dot(dir)>0.,"edge {edge} delta {delta}");
++        }
++        move_to(&mut app,window,center);
++        for speed in [10,100,10,100,10].into_iter().enumerate(){
++            if speed.0!=0 {tap(&mut app,KeyCode::NumpadMultiply);}
++            let at={
++                let scene=app.world().resource::<Loaded>().scene.as_ref().unwrap();
++                let v=scene.visuals.iter().find(|v|v.object==worker && v.layer==retzar::world::Layer::Body).unwrap();
++                Vec2::new(v.bounds[0]+v.bounds[2]*0.5,v.bounds[1]+v.bounds[3]*0.5)
++            };
++            app.world_mut().resource_mut::<MapView>().center=at;
++            app.world_mut().resource_mut::<MissionUi>().hud.selected.clear();
++            app.update();
++            let cam=app.world().resource::<MapView>();
++            let origin=center+Vec2::new(at.x-cam.center.x,cam.center.y-at.y)/cam.scale;
++            println!("at {at} cam {} scale {} origin {origin}",cam.center,cam.scale);
++            move_to(&mut app,window,origin-Vec2::splat(145.));
++            press(&mut app,MouseButton::Left);app.update();
++            println!("start {:?}",app.world().resource::<MissionUi>().select_start);
++            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
++            move_to(&mut app,window,origin+Vec2::splat(145.));app.update();
++            release(&mut app,MouseButton::Left);app.update();
++            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
++            assert!(app.world().resource::<MissionUi>().hud.selected.contains(&worker),"box speed {speed:?}");
++            move_to(&mut app,window,center);
++            for i in [worker,castle]{
++                let at={
++                    let scene=app.world().resource::<Loaded>().scene.as_ref().unwrap();
++                    assert_eq!(scene.mission.simulation.as_ref().unwrap().speed,speed.1);
++                    let v=scene.visuals.iter().find(|v|v.object==i && v.layer==retzar::world::Layer::Body).unwrap();
++                    Vec2::new(v.bounds[0]+v.bounds[2]*0.5,v.bounds[1]+v.bounds[3]*0.5)
++                };
++                app.world_mut().resource_mut::<MapView>().center=at;
++                app.world_mut().resource_mut::<MissionUi>().hud.selected.clear();
++                press(&mut app,MouseButton::Left);app.update();
++                release(&mut app,MouseButton::Left);app.update();
++                app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
++                assert!(app.world().resource::<MissionUi>().hud.selected.contains(&i),"speed {speed:?} unit {i}");
++            }
++        }
++        let g=app.world().resource::<Game>();
++        let s=app.world().resource::<Loaded>().scene.as_ref().unwrap();
++        let state=&app.world().resource::<MissionUi>().hud;
++        let list=hud::commands(&g.classic,&g.skin.locale,state,&s.mission,&s.library);
++        let c=list.iter().find(|c|g.gameplay.class_name(&c.order)=="peon").unwrap();
++        println!("civ {civ} cost {:?}",c.cost);
++        assert!(c.cost.as_ref().is_some_and(|p|p.contains(|k:char|k.is_ascii_digit())));
++ 
++        let mut state=state.clone();
++        state.selected=vec![worker];
++        let menu=hud::commands(&g.classic,&g.skin.locale,&state,&s.mission,&s.library);
++        let mut seen=0;
++        for sub in menu.iter().filter_map(|u|u.submenu.clone()) {
++            state.command_menu=Some(sub);
++            let builds=hud::commands(&g.classic,&g.skin.locale,&state,&s.mission,&s.library);
++            let widgets=hud::widgets(&g.classic,&g.skin.locale,&state,hud::Layout{width:1280,height:960,left:true},&s.mission,&s.library);
++            for (i,u) in builds.iter().enumerate().filter(|(_,u)|g.gameplay.action(&u.order).starts_with("build ")){
++                let Some(b)=widgets.iter().find(|b|b.action==hud::HudAction::Command(i)) else {continue};
++                let cost=u.cost.as_deref().expect(&u.order);
++                assert!(!cost.is_empty() && b.label.contains(cost));seen+=1;
++            }
++        }
++        println!("building labels civ {civ} count {seen}");assert!(seen>0);
++    }
++}
+diff --git a/src/frontend/input.rs b/src/frontend/input.rs
+index 1b3109b..2baa149 100644
+--- a/src/frontend/input.rs
++++ b/src/frontend/input.rs
+@@ -14,6 +14,7 @@ use bevy::{
+ pub struct PointerFrame {
+     pub cursor: Option<Vec2>,
+     pub press: Option<Vec2>,
++    pub release: Option<Vec2>,
+ }
+ 
+ pub const GROUP_KEYS: [KeyCode; 9] = [
+@@ -62,6 +63,7 @@ pub fn pointer_events(
+     mut pointer: ResMut<PointerFrame>,
+ ) {
+     pointer.press = None;
++    pointer.release = None;
+     let Ok((window, state)) = windows.single() else {
+         return;
+     };
+@@ -69,6 +71,9 @@ pub fn pointer_events(
+         match event {
+             WindowEvent::CursorMoved(e) if e.window == window => pointer.cursor = Some(e.position),
+             WindowEvent::CursorLeft(e) if e.window == window => pointer.cursor = None,
++            WindowEvent::MouseButtonInput(e) if e.window==window && e.button==MouseButton::Left && e.state==ButtonState::Released => {
++                pointer.release=pointer.cursor.or_else(||state.cursor_position());
++            }
+             WindowEvent::MouseButtonInput(e)
+                 if e.window == window
+                     && e.button == MouseButton::Left
+diff --git a/src/frontend/mission.rs b/src/frontend/mission.rs
+index 8efe177..3caf92b 100644
+--- a/src/frontend/mission.rs
++++ b/src/frontend/mission.rs
+@@ -885,8 +885,7 @@ pub fn confine_cursor(
+         && *mode.get() == Mode::Mission
+         && movie.inactive()
+         && loaded.scene.is_some()
+-        && settings.edge_scroll
+-        && !settings.fullscreen;
++        && settings.edge_scroll;
+     let wanted = if wanted {
+         CursorGrabMode::Confined
+     } else {
+@@ -1334,7 +1333,7 @@ pub fn mission_input(
+             return;
+         }
+     }
+-    let cursor = window.cursor_position();
++    let cursor = window.cursor_position().or(frame.cursor.filter(|_|window.focused));
+     let point = cursor.map(|c| hud.point(surface, c));
+     let layout = hud::Layout {
+         width,
+@@ -1829,11 +1828,11 @@ pub fn mission_input(
+         if held("scroll_down") {
+             d.y -= 1.;
+         }
+-        if settings.edge_scroll
++        if settings.edge_scroll && window.focused && navigating
+             && let Some(p) = cursor
+         {
+             // As in the original, only the outermost pixels of the screen scroll.
+-            let edge = 3.;
++            let edge = 6.;
+             if p.x < edge {
+                 d.x -= 1.;
+             }
+@@ -2294,7 +2293,7 @@ pub fn mission_input(
+         // (0x589714 stops 0x453240 and 0x453340).
+         if let Some(start) = ui.select_start.take()
+             && ui.view_lock.is_none()
+-            && let Some(p) = cursor
++            && let Some(p) = frame.release.or(cursor)
+         {
+             let end = view.world(surface, p);
+             let area = (end - start).abs().max_element() > BOX_PIXELS;
+@@ -2803,11 +2802,8 @@ pub fn update_overlay(
+     };
+     let surface = Surface::of(&window);
+     let selected_bounds = ui.hud.selected.iter().filter_map(|&index| {
+-        let (k,v)=scene.visuals.iter().enumerate().find(|(_,v)|v.layer==Layer::Body && v.object==index)?;
+-        if let Some(frames)=v.frame_boxes.as_ref()
+-            && let Some(entity)=scene.visual_entities.get(k)
+-            && let Some(anim)=scene.sprite_animations.iter().find(|a| a.entity==*entity)
+-            && let Some(&[dx,dy,w,h])=frames.get(anim.last) {
++        let v=scene.visuals.iter().find(|v|v.layer==Layer::Body && v.object==index)?;
++        if let Some([dx,dy,w,h])=v.animation_bounds {
+             return Some([v.bounds[0]+dx,v.bounds[1]+dy,w,h]);
+         }
+         Some(v.bounds)
+diff --git a/src/frontend/scene.rs b/src/frontend/scene.rs
+index 6982457..b94ee63 100644
+--- a/src/frontend/scene.rs
++++ b/src/frontend/scene.rs
+@@ -500,18 +500,7 @@ pub fn install(world: &mut World, p: PreparedScene) -> Scene {
+             .spawn((
+                 Sprite {
+                     custom_size: Some(size),
+-                    color: p.mission.objects.get(v.object).map_or(Color::WHITE, |_| {
+-                        if p.mission.simulation.as_ref().is_some_and(|sim| {
+-                            sim.gameplay
+-                                .actors
+-                                .get(v.object)
+-                                .is_some_and(|a| a.effect_until > sim.ticks)
+-                        }) {
+-                            Color::srgba(1., 1., 1., 0.5)
+-                        } else {
+-                            Color::WHITE
+-                        }
+-                    }),
++                    color: super::gameplay::object_tint(&p.mission,v.object,v.layer),
+                     ..Sprite::from_image(object_textures[v.image].clone())
+                 },
+                 Transform::from_xyz(v.top_left[0] + size.x / 2., v.top_left[1] - size.y / 2., z),
+diff --git a/src/frontend/tests.rs b/src/frontend/tests.rs
+index ea70392..809d2b8 100644
+--- a/src/frontend/tests.rs
++++ b/src/frontend/tests.rs
+@@ -202,6 +202,7 @@ fn headless(root: &Path, resolution: WindowResolution) -> (App, Entity) {
+         .init_resource::<ButtonInput<KeyCode>>()
+         .init_resource::<ButtonInput<MouseButton>>()
+         .init_resource::<AccumulatedMouseScroll>()
++        .init_resource::<Time<bevy::time::Real>>()
+         .insert_resource(Time::<()>::default())
+         .add_message::<WindowEvent>()
+         .add_message::<KeyboardInput>()
+@@ -1486,7 +1487,7 @@ fn original_cursor_variants_keep_native_pixels_hotspot_and_draft_preview() {
+     };
+     check(
+         &app,
+-        &app.world().resource::<Game>().classic.hardware_cursor,
++        &app.world().resource::<Game>().classic.cursor,
+     );
+     app.world_mut()
+         .resource_mut::<MenuState>()
+@@ -1494,9 +1495,9 @@ fn original_cursor_variants_keep_native_pixels_hotspot_and_draft_preview() {
+     app.world_mut()
+         .resource_mut::<MenuState>()
+         .draft
+-        .system_cursor = false;
++        .system_cursor = true;
+     app.update();
+-    check(&app, &app.world().resource::<Game>().classic.cursor);
++    check(&app, &app.world().resource::<Game>().classic.hardware_cursor);
+     app.world_mut()
+         .get_mut::<Window>(window)
+         .unwrap()
+@@ -1504,14 +1505,14 @@ fn original_cursor_variants_keep_native_pixels_hotspot_and_draft_preview() {
+         .set_physical_resolution(3840, 2160);
+     app.world_mut().resource_mut::<MenuState>().draft.ui_mode = 1;
+     app.update();
+-    check(&app, &app.world().resource::<Game>().classic.cursor);
+-    // Cancel restores the chosen hardware variant, without saving the preview.
++    check(&app, &app.world().resource::<Game>().classic.hardware_cursor);
++    // Cancel restores the chosen game variant, without saving the preview.
+     app.world_mut().resource_mut::<PendingAction>().0 = Some(Action::Back);
+     app.update();
+     app.update();
+     check(
+         &app,
+-        &app.world().resource::<Game>().classic.hardware_cursor,
++        &app.world().resource::<Game>().classic.cursor,
+     );
+     let _ = std::fs::remove_dir_all(root);
+ }
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index b77e25c..7f6c642 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -266,3 +266,30 @@ fn magic165_asia_dragon_waits_and_summons_once() {
+     assert_eq!(sim.objects[0].mana,0);
+     assert!(!sim.gameplay.notices.contains(&c.notmanna));
+ }
++
++#[test]
++fn patch172_group_dragons_and_genies(){
++    for (key,creature,price) in [("spell_spawndragon",32,800),("spell_spawnjin",30,450)] {
++        let (mut c,lib,mut m,mut g,mut sim)=magic165_fixture(3,class::MAGE);
++        if creature==30 {
++            c.orders=Ini::parse(b"[spell_spawnjin]\nACTION = spell spell_spawnjin\nPLACE = command_spell\nIMG = 154\n");
++            c.menus=Ini::parse(b"[a_mage]\nspell_spawnjin = J\n");
++            c.stats.insert(("asia".into(),CLASSES[30].into()),Stats{mana_cost:price,..Default::default()});
++        }
++        m.objects[2]=m.objects[0].clone();m.objects[2].id=901;m.objects[2].y=11;
++        for i in [0,2]{sim.objects[i].mana=100;sim.objects[i].max_mana=100;}
++        let req=super::tests::request(key,vec![0,2],[12,10],None);
++        issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++        for i in [0,2]{assert!(channeling_creature(&sim.gameplay.actors[i]));assert_eq!(sim.objects[i].max_mana,price);}
++        for t in 1..=140{
++            sim.ticks=t;
++            for i in [0,2]{
++                if t==40+i as u64*10 {sim.objects[i].mana=price;}
++                sim.gameplay.actors[i].cooldown=sim.gameplay.actors[i].cooldown.saturating_sub(1);
++                if let Some(order)=sim.gameplay.actors[i].intent.clone(){work(&mut sim,&mut m,&mut g,&lib,&c,i,order);}
++            }
++        }
++        assert_eq!(m.objects.iter().filter(|o|o.class==creature).count(),2,"{key}");
++        for i in [0,2]{assert!(!channeling_creature(&sim.gameplay.actors[i]));assert_eq!(sim.objects[i].mana,0);}
++    }
++}
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index cc8e72d..bf83b0c 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -2432,11 +2432,22 @@ fn slavic_release_selection_and_forest() {
+         o.class=CLASSES.iter().position(|k|k==name).unwrap();
+         o.variant=0x8000|d; o.civilization=4; o
+     }).collect();
++    for (i,o) in m.objects.iter_mut().enumerate(){o.id=(i+1) as u16;o.x=(6+i%16*3) as u16;o.y=(6+i/16*3) as u16;}
++    for moving in [false,true] {
++        let mut sim=Simulation::new(&m,&lib,64,"grass");
++        for (i,actor) in sim.gameplay.actors.iter_mut().enumerate(){
++            actor.direction=(i%8) as u8;
++            sim.objects[i].order=if moving{OrderState::Moving}else{OrderState::Idle};
++        }
++        m.simulation=Some(sim);
+     let scene=lib.build_indices(&a,&m,64,None).unwrap();
+     assert!(scene.missing.is_empty(),"{:?}",scene.missing);
+     let mut count=0;
+     for (i,o) in m.objects.iter().enumerate() {
+         let v=scene.visuals.iter().find(|v|v.object==i && v.layer==world::Layer::Body).unwrap_or_else(||panic!("no body {}",o.class_name()));
++        let [x,y,w,h]=v.bounds;
++        let found=crate::selection::pointed(&m,&lib,&scene.visuals,[x+w/2.,y+h/2.],|_,_|true);
++        if crate::selection::unit(o) {assert_eq!(found,Some(i),"{} {i}",o.class_name());}
+         let mut verify=|id:usize,r:[f32;4]|{
+             let b=&scene.images[id];
+             let mut extent=[b.width,b.height,0,0];
+@@ -2454,13 +2465,26 @@ fn slavic_release_selection_and_forest() {
+             }
+         };
+         verify(v.image,v.bounds);
+-        if let (Some(k),Some(boxes))=(v.animation,v.frame_boxes.as_ref()){
+-            for (&id,&[dx,dy,w,h]) in scene.animations[k].frames.iter().zip(boxes.iter()) {
+-                verify(id,[v.bounds[0]+dx,v.bounds[1]+dy,w,h]);
++        if let (Some(k),Some([dx,dy,w,h]))=(v.animation,v.animation_bounds){
++            let left=v.bounds[0]+dx-v.top_left[0];
++            let top=v.top_left[1]-v.bounds[1]-dy-h;
++            for &id in &scene.animations[k].frames {
++                let b=&scene.images[id];
++                for (p,_) in b.rgba.chunks_exact(4).enumerate().filter(|(_,p)|p[3]>=128){
++                    let x=(p%b.width as usize) as f32;
++                    let y=(p/b.width as usize) as f32;
++                    assert!(x>=left && x<left+w && y>=top && y<top+h,"{} {id}",o.class_name());
++                }
++                count+=1;
+             }
+         }
+     }
+-    println!("types={} frames={count} trees={ids:?}",names.len());
++    let mut group=Vec::new();
++    crate::selection::apply(&mut group,&[0,8,16],false,&m);
++    assert_eq!(group.len(),3);
++    println!("moving={moving} types={} frames={count}",names.len());
++    }
++
+ }
+ 
+ #[test]
+@@ -2491,3 +2515,275 @@ fn slavic_queue_hotfix_171() {
+     let q=crate::hud::production_queue(&skin,&locale,&state,&m,&lib);
+     assert_eq!(q.iter().map(|e|e.order.as_str()).collect::<Vec<_>>(),["sl_tribal","sl_slinger"]);
+ }
++
++#[test]
++#[ignore="Original archives"]
++fn rc172_forest_harvest_and_eggs(){
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    let assets=crate::assets::GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let leszy=new_unit(&mut sim,&mut m,&lib,class::LESZY,1,4,[20,20]).unwrap();
++    sim.objects[leszy].mana=300;
++    sim.flashes.clear();
++    let p=[24,20];
++    plant_forest(&mut sim,&m,&mut g,&lib,leszy,p).unwrap();
++    let f=sim.flashes.iter().find(|f|f.image=="spawn").unwrap();
++    let sheet=lib.effect_picture(&assets,f.image).unwrap();
++    assert_eq!((f.at,f.fps,sheet.frames.len()),([784,656],20,20));
++    assert!(tree_at(&g,&lib,p));
++    let wood=m.kingdoms[0].resources[3];
++    issue(&mut sim,&mut m,&g,&lib,&c,&request("context",vec![1],p,None)).unwrap();
++    assert_eq!(sim.gameplay.actors[1].intent,Some(Intent::Chop(p)));
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,3000);
++    let loads=(m.kingdoms[0].resources[3]-wood)/resource_yield(&m,1,3);
++    assert_eq!(loads,10);
++    assert!(!sim.gameplay.planted_trees.contains(&(20*g.side+24)));
++    assert!(!tree_at(&g,&lib,p));
++    let hen=new_unit(&mut sim,&mut m,&lib,class::HEN,1,4,[35,35]).unwrap();
++    let mut positions=BTreeSet::new();
++    for _ in 0..25 {
++        sim.ticks+=EGG_INTERVAL;
++        cow_meat(&mut sim,&mut m,&g,&lib);
++        let egg=m.objects.last().unwrap();
++        assert_eq!(egg.custom_image,"slavic_egg");
++        assert_eq!(egg.word(0x62),25);
++        assert!(egg.x.abs_diff(m.objects[hen].x).pow(2)+egg.y.abs_diff(m.objects[hen].y).pow(2)<=100);
++        assert!(positions.insert([egg.x,egg.y]));
++    }
++    println!("rc172 loads={loads} eggs={}",positions.len());
++}
++#[test]
++#[ignore="Requires original Tzar data"]
++fn rc172_tower_and_stock(){
++    let (_,lib,mut m,_,mut sim)=setup(4);
++    let a=crate::assets::GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let skin=crate::hud::HudSkin::load(&a).unwrap();
++    let l=crate::assets::Ini::locale(&a).unwrap();
++    let hen=new_unit(&mut sim,&mut m,&lib,class::HEN,1,4,[33,30]).unwrap();
++    m.simulation=Some(sim);
++    let stats=crate::hud::object_statistics(&skin,&m,hen);
++    assert_eq!(stats[0].0,"hen_egg");assert_eq!(stats[1],("resmeat","100".into()));
++    let state=crate::hud::HudState{selected:vec![0],..Default::default()};
++    for (name,civ) in [("tower_stone2",4),("tower_stone2",1),("workshop",4),("lumber",4)]{
++        m.objects[0].class=CLASSES.iter().position(|&n|n==name).unwrap();
++        m.objects[0].civilization=civ;
++        let list=crate::hud::commands(&skin,&l,&state,&m,&lib);
++        println!("{name}/{civ} {:?}",list.iter().map(|x|&x.order).collect::<Vec<_>>());
++        assert!(!list.is_empty());
++        if name=="tower_stone2"{
++            assert_eq!(list.iter().any(|c|c.order=="attack_ground"),civ==1);
++            assert!(list.iter().any(|c|c.order=="attack"));
++        }else if name=="lumber"{assert!(!list.iter().any(|c|c.order=="te_longbow"));}
++        else {
++            let widgets=crate::hud::widgets(&skin,&l,&state,crate::hud::Layout{width:1280,height:720,left:true},&m,&lib);
++            assert!(widgets.iter().any(|w|w.label.contains("Wielki Stołp")),"{:?}",widgets.iter().map(|x|&x.label).collect::<Vec<_>>());
++        }
++    }
++}
++
++#[test]
++#[ignore="Requires Tzar assets"]
++fn rc172_overlap_fish_font(){
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    let a=crate::assets::GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let mut ids=Vec::new();
++    for y in [22,24]{
++        ids.push(new_unit(&mut sim,&mut m,&lib,class::BARRACK,1,4,[20,y]).unwrap());
++    }
++    let scene=lib.build_indices(&a,&m,64,None).unwrap();
++    let vs=scene.visuals.iter().filter(|v|ids.contains(&v.object) && v.layer==world::Layer::Body).cloned().collect::<Vec<_>>();
++    let mut overlap=0;
++    for x in 600..860{
++        for y in 500..970{
++            let point=[x as f32,-(y as f32)];
++            if vs.iter().all(|v|v.building_hit.as_ref().is_some_and(|mask|mask.contains(point[0]-v.top_left[0],v.top_left[1]-point[1]))){
++                assert_eq!(crate::selection::pointed(&m,&lib,&vs,point,|_,_|true),Some(ids[1]));
++                assert_eq!(crate::selection::pointed(&m,&lib,&vs,point,|i,_|i==ids[0]),Some(ids[0]));
++                overlap+=1;
++            }
++        }
++    }
++    assert!(overlap>0);
++    println!("overlap={overlap}");
++    for y in 30..64{for x in 0..64{g.cells[y*64+x]=0;}}
++    let patch=new_unit(&mut sim,&mut m,&lib,class::FISHPATCH,0,0,[20,40]).unwrap();
++    m.objects[patch].data.resize(64,0);
++    m.objects[patch].data[56..60].copy_from_slice(&10u32.to_le_bytes());
++    let boat=new_unit(&mut sim,&mut m,&lib,class::FISHING_BOAT,1,4,[22,40]).unwrap();
++    let scene=lib.build_indices(&a,&m,64,None).unwrap();
++    let hit=crate::selection::pointed(&m,&lib,&scene.visuals,[656.,-1296.],|_,_|true);
++    assert_eq!(hit,Some(patch));
++    issue(&mut sim,&mut m,&g,&lib,&c,&request("context",vec![boat],[20,40],hit)).unwrap();
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,240);
++    assert!(!alive(&m.objects[patch]));
++    assert_eq!(sim.gameplay.actors[boat].cargo[2],10);
++    let menu=crate::menu::MenuSkin::load(&a).unwrap();
++    for (width,height) in [(65,9),(108,11),(118,18),(195,23)] {
++        let mut pixels=vec![0;256*48*4];
++        menu.small.draw_fit(&mut pixels,[256,48],"Poławianie bursztynu",[16,6,width,height],[255;3],true);
++        let mut painted=0;
++        for (i,p) in pixels.chunks_exact(4).enumerate().filter(|(_,p)|p[3]>0) {
++            let _=p;
++            painted+=1;
++            assert!((16..16+width).contains(&(i as i32%256)) && (6..6+height).contains(&(i as i32/256)));
++        }
++        assert!(painted>0);
++    }
++}
++
++#[test]
++#[ignore="Tzar archives"]
++fn rc172_readable_hints(){
++    let (_,lib,m,_,_)=setup(4);
++    let a=crate::assets::GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let menu=crate::menu::MenuSkin::load(&a).unwrap();
++    let skin=crate::hud::HudSkin::load(&a).unwrap();
++    let state=crate::hud::HudState::default();
++    for left in [true,false]{
++        for width in [800,1280,1920]{
++            let view=crate::hud::HudView{width,height:600,left,title:"",description:"",state:&state,mission:&m,library:&lib,
++                portraits:&Default::default(),camera:[0.,0.,1.],side:64,pixels:[800.,600.],messages:&[],
++                status:"Wielki Stołp • Wspólnota rodowa • Poławianie bursztynu",player_name:"User",selection:[255;3],map_text:0};
++            let canvas=crate::bitmap::Bitmap{width:width as u32,height:600,rgba:vec![0;width as usize*600*4]};
++            let image=crate::hud::render(&menu,&skin,canvas,view);
++            let line=&image.rgba[width as usize*4*570..];
++            assert!(line.chunks_exact(4).filter(|p|p[3]>=190 && p[0]>160).count()>70);
++            assert!(line.chunks_exact(4).filter(|p|p[3]==192 && p[0]<10).count()>400);
++        }
++    }
++}
++
++#[test]
++#[ignore="Original game data"]
++fn patch172_eggs_after_busy(){
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    let hen=new_unit(&mut sim,&mut m,&lib,class::HEN,1,4,[15,9]).unwrap();
++    let start=m.kingdoms[0].resources[2];
++    let mut ids=Vec::new();
++    for x in 12..17 {
++        ids.push(spawn_resources(&mut sim,&mut m,&g,&lib,[x,8],2,25,"slavic_egg").unwrap());
++    }
++    for i in 1..4{sim.gameplay.actors[i].cargo[3]=5;}
++    cow_meat(&mut sim,&mut m,&g,&lib);
++    for i in 1..4{assert!(sim.gameplay.actors[i].intent.is_none());sim.gameplay.actors[i].cargo=[0;4];}
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,1100);
++    let n=ids.iter().filter(|&&i|!alive(&m.objects[i])).count();
++    println!("eggs 5 picked {n} delta {} hen {hen}",m.kingdoms[0].resources[2]-start);
++    assert_eq!(n,5);
++    assert_eq!(m.kingdoms[0].resources[2]-start,125);
++}
++
++#[test]
++#[ignore="Original game data"]
++fn patch172_charge_with_installed_costs(){
++    for (civ,key,kind) in [(3,"spell_spawndragon",32),(2,"spell_spawnjin",30),(4,"sl_leszy",class::LESZY)] {
++        let (c,lib,mut m,mut g,mut sim)=setup(civ);
++        m.cheats.no_tech=true;
++        let mage=new_unit(&mut sim,&mut m,&lib,class::MAGE,1,civ,[24,24]).unwrap();
++        sim.objects[mage].max_mana=100;sim.objects[mage].mana=100;
++        let cost=spell_parameters(&c,&m,&m.objects[mage],key).1;
++        println!("natural {key} {cost}");
++        issue(&mut sim,&mut m,&g,&lib,&c,&request(key,vec![mage],[26,24],None)).unwrap();
++        assert_eq!(sim.objects[mage].max_mana,cost.max(100));
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,100);
++        if cost>110{assert!(sim.objects[mage].mana>100);}
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,cost as u64*10+100);
++        assert_eq!(m.objects.iter().filter(|o|o.class==kind).count(),1,"{key}");
++        assert!(!channeling_creature(&sim.gameplay.actors[mage]));
++    }
++}
++
++#[test]
++#[ignore="Original game data"]
++fn patch172_three_hens_food(){
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    let mut hens=vec![];
++    for x in 13..16 {hens.push(new_unit(&mut sim,&mut m,&lib,class::HEN,1,4,[x,10]).unwrap());}
++    let start=m.kingdoms[0].resources[2];
++    let mut total=0;
++    for minute in 1..=5{
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,EGG_INTERVAL);
++        let mut occupied=BTreeSet::new();
++        for o in m.objects.iter().filter(|o|o.custom_image=="slavic_egg" && alive(o)) {
++            assert!(occupied.insert([o.x,o.y]));
++        }
++        let made=m.objects.iter().filter(|o|o.custom_image=="slavic_egg").count();
++        let delta=m.kingdoms[0].resources[2]-start;
++        println!("minute={minute} eggs={made} available={} stored={delta}",occupied.len());
++        total+=hens.len();
++        assert_eq!(made,total);assert!(delta<=25*total as u32);
++    }
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,1100);
++    println!("final food={}",m.kingdoms[0].resources[2]-start);
++}
++
++#[test]
++#[ignore="Original game data"]
++fn hf2_all_orders(){
++    for (civ,key,kind) in [(1,"spell_spawnbat",15),(1,"spell_spawnstonegolem",16),(2,"spell_spawncarpet",22),(2,"spell_spawnjin",30),(3,"spell_spawndragon",32),(4,"sl_leszy",class::LESZY),(4,"sl_forest",0)] {
++        let (c,lib,mut m,mut g,mut sim)=setup(civ);
++        let tree=kind==0;
++        m.game_rules.no_fog=true;
++        let mut ids=vec![];
++        for y in 24..if tree {25}else{26} {
++            let i=new_unit(&mut sim,&mut m,&lib,if tree{class::LESZY}else{class::MAGE},1,civ,[24,y]).unwrap();
++            ids.push(i);
++        }
++        let cost=spell_parameters(&c,&m,&m.objects[ids[0]],key).1;
++        let dep=c.order_research(key);
++        println!("HF2 {key} cost={cost} requires={dep:?}");
++        if let Some(dep)=dep{m.rules[0].initial_researches.push(dep.to_owned());}
++        if civ==4 {m.rules[0].initial_researches.extend(["te_sl_leszy".into(),"te_sl_forest".into()]);}
++        let p=[26,24];
++        let req=request(key,ids.clone(),p,None);
++        for &i in &ids {sim.objects[i].mana=0;sim.objects[i].max_mana=100;}
++        issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,2);
++        for &i in &ids {assert!(channeling_creature(&sim.gameplay.actors[i]),"{key}");}
++        issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("stop",ids.clone())).unwrap();
++        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"stop {key}");}
++        let wood=m.kingdoms[0].resources[3];
++        for &i in &ids {sim.objects[i].mana=100.min(cost);sim.objects[i].max_mana=100;}
++        issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++        for &i in &ids {assert!(channeling_creature(&sim.gameplay.actors[i]));assert_eq!(sim.objects[i].max_mana,100.max(cost));}
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,(cost.saturating_sub(100) as u64)*10+180);
++        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"end {key}");}
++        if tree {assert!(tree_at(&g,&lib,p));assert!(sim.gameplay.planted_trees.contains(&(24*g.side+26)));}
++        else {
++            let locations=m.objects.iter().filter(|o|o.class==kind && o.owner==1).map(|o|(o.x,o.y)).collect::<Vec<_>>();
++            assert_eq!(locations.len(),ids.len(),"{key} {locations:?}");
++            if kind==class::LESZY {assert_eq!(wood-m.kingdoms[0].resources[3],400);}
++        }
++        println!("HF2 PASS {key} casters={}",ids.len());
++    }
++}
++
++#[test]
++#[ignore="Original game data"]
++fn hf2_summoning_books(){
++    let (c,lib,mut m,g,mut sim)=setup(1);
++    let mut checked=0;
++    for spell in 0..21u8{
++        let key=world::spell_key(spell).unwrap();
++        assert_eq!(summoning(spell),key.starts_with("spell_spawn"));
++        let Some(kind)=summoned(key) else{continue};
++        let civ=match kind {15|16=>1,22|30=>2,32=>3,_=>panic!()};
++        let x=10+checked*8;
++        let mage=new_unit(&mut sim,&mut m,&lib,class::MAGE,1,civ,[x,30]).unwrap();
++        sim.objects[mage].mana=0;
++        let b=new_unit(&mut sim,&mut m,&lib,class::ITEM_MAGIC,0,0,[x,30]).unwrap();
++        m.objects[b].data.resize(110,0);
++        m.objects[b].data[96]=spell;
++        m.objects[b].data[99]=1;
++        m.objects[b].data[102..104].copy_from_slice(&2u16.to_le_bytes());
++        sim.objects[b].max_mana=5;sim.objects[b].mana=5;
++        garrison(&mut sim,&mut m,mage,b);
++        let p=Some([x+2,30]);
++        read_book(&mut sim,&mut m,&g,&lib,&c,mage,b,None,p).unwrap();
++        assert_eq!(m.objects[b].word(102),1);
++        assert_eq!(sim.objects[mage].mana,0);assert_eq!(sim.objects[b].mana,0);
++        assert!(read_book(&mut sim,&mut m,&g,&lib,&c,mage,b,None,p).is_err());
++        assert_eq!(m.objects.iter().filter(|o|o.class==kind).count(),1);
++        println!("BOOK PASS {key}");checked+=1;
++    }
++    assert_eq!(checked,5);
++}
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 9d97840..d5155ea 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -4664,11 +4664,11 @@ fn issue_as(
+             }
+             Err(e) => failure = Some(e),
+         }
+-        // Placement and spells use one executor, rather than charging every selected worker;
++        // Except for group creature summons, placement and spells use one executor, rather than charging every selected worker;
+         // a research runs once, in the first of several selected buildings that
+         // takes it (a selection of buildings is this version's).
+         if accepted > 0
+-            && (actual == "build" || actual.starts_with("spell ") || actual == "technology")
++            && (actual == "build" || (actual.starts_with("spell ") && !actual.strip_prefix("spell ").is_some_and(creature_order)) || actual == "technology")
+         {
+             break;
+         }
+@@ -5850,7 +5850,7 @@ pub(crate) fn ai_managed(sim: &Simulation, m: &MissionWorld, i: usize) -> bool {
+ /// The summoning books (carpet, bat, golem, dragon, genie: spells 3, 4,
+ /// 10, 16, 19), which a computer's unit uses as soon as they are full.
+ fn summoning(spell: u8) -> bool {
+-    matches!(spell, 3 | 4 | 10 | 16 | 19)
++    world::spell_key(spell).and_then(summoned).is_some()
+ }
+ /// A book's charges (+0xd4); an endless book never comes to its last.
+ fn book_charges(o: &MapObject) -> u16 {
+@@ -11740,8 +11740,14 @@ fn work(
+ }
+ pub const LESZY_MANA: u16 = 800;
+ 
++fn creature_order(key:&str)->bool {
++    key=="sl_leszy" || summoned(key).is_some()
++}
++pub fn channeling_creature(a:&Actor)->bool {
++    matches!(&a.intent,Some(Intent::Cast{key,..}) if charges_summon(key) || key=="spell_raisedead")
++}
+ fn charges_summon(key: &str) -> bool {
+-    matches!(key, "sl_leszy" | "sl_forest" | "spell_spawndragon")
++    key=="sl_forest" || creature_order(key)
+ }
+ 
+ /// Native 0x4721e0 range dispatch and 0x4723e0 mana dispatch. Summoning
+@@ -12465,6 +12471,10 @@ fn plant_forest(sim: &mut Simulation, m: &MissionWorld, g: &mut MapGrid,
+     let value=first+random(sim,u64::from(32-first)) as u16;
+     g.cells[k] |= value << 11;
+     sim.gameplay.planted_trees.insert(k);
++    // Same native spawn sheet and rate as a summoned dragon, centred on the planted tile.
++    flash(sim,Flash{image:"spawn",at:[p[0] as i32*32+16,p[1] as i32*32+16],
++        fps:lib.images.get("spawn","fps").and_then(|s|s.parse().ok()).unwrap_or(20),
++        loops:1,prio:200,hold_ms:0,glow:0,column:0,delay_ms:0});
+     sim.gameplay.depleted_trees.remove(&k);
+     sim.gameplay.trees.remove(&k);
+     if sim.gameplay.islands.built() {
+@@ -14091,7 +14101,7 @@ fn spawn_resources(
+     o.data[0x62..0x64].copy_from_slice(&(amount.min(u16::MAX as u32) as u16).to_le_bytes());
+     o.health = 0;
+     o.max_health = 0;
+-    if let Some(q) = free_near(g, m, lib, &m.objects[j].clone(), at, Some(j)) {
++    if image != "slavic_egg" && let Some(q) = free_near(g, m, lib, &m.objects[j].clone(), at, Some(j)) {
+         position(&mut m.objects[j], q);
+     }
+     sim.objects[j] = ObjectState::read(&m.objects[j], lib);
+@@ -14351,6 +14361,24 @@ fn poach_cows(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary) {
+         sim.gameplay.actors[thief].effect_until = 0;
+     }
+ }
++// Use the simulation RNG for deterministic replays. Only the laying tick runs this search.
++fn egg_cell(sim:&mut Simulation,m:&MissionWorld,g:&MapGrid,lib:&ObjectLibrary,i:usize)->Option<[u16;2]>{
++    let hen=&m.objects[i];
++    let blocked=occupied(g,m,lib,None,false);
++    let eggs:BTreeSet<_>=m.objects.iter().filter(|o|o.custom_image=="slavic_egg" && alive(o) && o.flags & world::FLAG_HELD==0)
++        .map(|o|[o.x,o.y]).collect();
++    let mut choices=Vec::new();
++    for y in hen.y.saturating_sub(10)..=hen.y.saturating_add(10).min((g.side-1) as u16){
++        for x in hen.x.saturating_sub(10)..=hen.x.saturating_add(10).min((g.side-1) as u16){
++            let d=x.abs_diff(hen.x).pow(2)+y.abs_diff(hen.y).pow(2);
++            if (1..=100).contains(&d) && !blocked[y as usize*g.side+x as usize]
++                && !eggs.contains(&[x,y]) && terrain_free(g,lib,hen,[x,y],true) {
++                choices.push([x,y]);
++            }
++        }
++    }
++    if choices.is_empty(){None}else{Some(choices[random(sim,choices.len() as u64) as usize])}
++}
+ /// Meat of the cows (+0x120): 300 at birth, +2 a second up to 600 while
+ /// neither frozen nor stone (0x4ecf2c). A dying cow leaves it as items of
+ /// at most 100 food within reach (0x4ed1ad, 0x4ed200, 0x4e5570).
+@@ -14360,7 +14388,7 @@ fn cow_meat(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Objec
+         if m.objects[i].class == class::HEN && alive(&m.objects[i]) {
+             let age = sim.ticks.saturating_sub(sim.gameplay.actors[i].born);
+             if age > 0 && age.is_multiple_of(EGG_INTERVAL) && sim.objects[i].holder.is_none() {
+-                let at = [m.objects[i].x, m.objects[i].y];
++                let Some(at) = egg_cell(sim,m,g,lib,i) else { continue };
+                 let owner = m.objects[i].owner;
+                 if let Some(egg) = spawn_resources(sim, m, g, lib, at, 2, 25, "slavic_egg") {
+                     sim.gameplay.actors[i].egg_pose_until = sim.ticks + 32;
+@@ -14373,7 +14401,7 @@ fn cow_meat(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Objec
+                             && sim.gameplay.actors[k].intent.is_none()
+                             && sim.gameplay.actors[k].queued.is_empty()
+                             && sim.gameplay.actors[k].cargo == [0; 4]
+-                            && p.x.abs_diff(egg_pos[0]).max(p.y.abs_diff(egg_pos[1])) <= 8
++                            && p.x.abs_diff(egg_pos[0]).max(p.y.abs_diff(egg_pos[1])) <= 10
+                     }).min_by_key(|&k| distance(lib, &m.objects[k], &m.objects[egg]));
+                     if let Some(k) = worker { let _ = set_order(sim, k, Intent::Harvest(egg), false); }
+                 }
+@@ -14418,6 +14446,35 @@ fn cow_meat(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &Objec
+             }
+         }
+     }
++    // Retry eggs missed while all nearby peasants were carrying food.
++    if sim.ticks%40==0 {
++        let mut eggs=Vec::new();
++        for (j,o) in m.objects.iter().enumerate() {
++            if o.custom_image=="slavic_egg" && alive(o) && o.flags&FLAG_HELD==0 {eggs.push(j);}
++        }
++        if eggs.is_empty(){return}
++        let mut taken=BTreeSet::new();
++        let mut workers=Vec::new();
++        let mut hens=Vec::new();
++        for (i,p) in m.objects.iter().enumerate(){
++            let a=&sim.gameplay.actors[i];
++            if let Some(Intent::Harvest(j)|Intent::Pick(j)|Intent::PickUse(j))=a.intent {taken.insert(j);}
++            if !alive(p) || sim.objects[i].holder.is_some(){continue}
++            if p.class==class::HEN {hens.push(i);}
++            if p.class==class::PEON && a.intent.is_none() && a.queued.is_empty() && a.cargo==[0;4] && !still(sim,i){workers.push(i);}
++        }
++        for j in eggs {
++            if workers.is_empty(){break}
++            if taken.contains(&j){continue}
++            let e=&m.objects[j];
++            let near=|k:usize| {let p=&m.objects[k];p.x.abs_diff(e.x).max(p.y.abs_diff(e.y))<=10};
++            if let Some((pos,&i))=workers.iter().enumerate()
++                .filter(|&(_, &k)|near(k) && hens.iter().any(|&h|near(h) && m.objects[h].owner==m.objects[k].owner))
++                .min_by_key(|&(_, &k)| distance(lib,&m.objects[k],e)){
++                if set_order(sim,i,Intent::Harvest(j),false).is_ok(){workers.swap_remove(pos);}
++            }
++        }
++    }
+ }
+ /// A tavern of the kingdom is exchanging resources (K+0x126 clear): the
+ /// exchange dialog does not open then (0x4a0b79).
+diff --git a/src/hud.rs b/src/hud.rs
+index 5f2cadd..79ae673 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -182,7 +182,7 @@ fn parse_table(
+     let mut columns: Vec<String> = Vec::new();
+     for line in text.lines() {
+         let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
+-        if matches!(fields.first(), Some(&("UNIT" | "BUILDING"))) {
++        if fields.first().is_some_and(|v|v.trim_start_matches('\u{feff}').eq_ignore_ascii_case("unit")||v.trim_start_matches('\u{feff}').eq_ignore_ascii_case("building")) {
+             columns = fields.iter().map(|f| f.to_ascii_uppercase()).collect();
+             continue;
+         }
+@@ -409,9 +409,27 @@ impl HudSkin {
+         ] {
+             slavic_buildings.insert(key.into(), Bitmap::decode_png(png)?);
+         }
+-        for art in crate::slavic_art::BUILDINGS {
+-            let sprite = art.picture(a, None)?;
+-            slavic_buildings.insert(art.class.to_owned(), building_portrait(&sprite)?);
++        // Original portraits are 48px details, not thumbnails. Anchors are in OT body pixels.
++        let palette=a.get("IMAGES/PALETTE.BMP")?;
++        for (name,x,y) in [
++            ("academy",95,82),("barrack",95,72),("blacksmith",58,83),
++            ("castle",67,52),("cathedral",116,132),("church",88,73),
++            ("farm",13,93),("harbor",20,42),("house",13,36),("lumber",59,80),
++            ("magetower",93,30),("magicgateway",71,33),("magicworkshop",38,43),
++            ("market",99,40),("outpost",53,26),("stable",19,49),("storage",94,71),
++            ("tavern",61,104),("tcguild",140,104),("tower_stone",36,53),
++            ("tower_stone2",36,35),("workshop",74,40),
++        ] {
++            let indexed=crate::world::ot_indexed(name).ok_or("Unknown OT building")?;
++            let detail=|suffix:&str|Bitmap::decode_png(crate::runtime_art::bytes(
++                &format!("art/slavs/ot/{name}{suffix}.png")))?.crop(x,y,48,48);
++            let base=detail("")?;
++            let mask=detail("_mask")?;
++            for slot in 0..8 {
++                let mut icon=base.clone();
++                crate::world::paint_ot_body(&mut icon,&mask,indexed,slot,&palette)?;
++                slavic_buildings.insert(format!("detail_{name}_{slot}"),icon);
++            }
+         }
+         for name in ["boar","raven","wolf","bear"] {
+             let path = if name == "bear" { "IMAGES/UNIT/BEAR IDLE.RLE".to_owned() }
+@@ -425,22 +443,38 @@ impl HudSkin {
+                     if colored || matches!(name, "wolf" | "boar") { closeup_portrait(&frame, 60)? } else { fitted_portrait(&frame)? });
+             }
+         }
+-        let worker = a.get("IMAGES/UNIT/EURO PEASANT IDLE.RLE")?;
+-        for slot in 0..8 {
+-            let sheet=crate::sprite::SpriteSheet::decode_for(&worker,Some(slot))?;
+-            slavic_buildings.insert(format!("portrait_peon_{slot}"),closeup_portrait(&sheet.frame(1.min(sheet.columns-1),0)?, 60)?);
++        for name in crate::army::UNITS.iter().map(|x|x.0).chain(["peon","mage","priest","leszy"]) {
++            let path=match name{
++                "peon"=>"IMAGES/SL_PEON/IDLE.RLE".into(),
++                "mage"|"priest"|"leszy"=>format!("IMAGES/CHRAM/{name}_IDLE.RLE"),
++                _=>format!("IMAGES/ARMY/{name}_IDLE.RLE")};
++            let data=a.get(&path)?;
++            for slot in 0..8 {
++                let mut sheet=crate::infantry::load(&path,&data,Some(slot),a)?;
++                if !crate::sprite::SpriteSheet::is_indexed(&data) && let Some(kind)=crate::chram::cloth_kind(&path){
++                    crate::chram::tint_cloth(&mut sheet,kind,slot,&palette)?;
++                }
++                let mut frame=sheet.frame(0,0)?;
++                frame.slavic_body(&path.to_ascii_lowercase());
++                for pixel in frame.rgba.chunks_exact_mut(4){if pixel[3]<128 {pixel.fill(0);}}
++                let height=match name{
++                    "heavyhorse"|"lancer"|"retainer"|"rider"=>42,
++                    "peon"|"mage"|"priest"|"leszy"=>55,
++                    _=>58,
++                };
++                slavic_buildings.insert(format!("portrait_{name}_{slot}"),closeup_portrait(&frame,height)?);
++            }
+         }
+-        let castle=crate::sprite::SpriteSheet::decode(crate::runtime_art::bytes("art/slavs/castle_retro.rle"))?;
+-        slavic_buildings.insert("castle".into(), building_portrait(&castle.frame(0,0)?)?);
+-        for (class, art) in [("tower_stone","stolp"), ("wall_stone","wall_horz"), ("gate_stone","gate0_anim")] {
+-            if !crate::world::slavic_fortifications_enabled() { continue; }
+-            let frame = crate::slavic_art::fortification_picture(art, a, None)?.frame(0,0)?;
+-            slavic_buildings.insert(class.to_owned(), building_portrait(&frame)?);
++        if crate::world::slavic_fortifications_enabled(){
++            for slot in 0..8 {
++                let gate=crate::slavic_art::fortification_picture("gate0_anim",a,Some(slot))?.frame(0,8)?;
++                slavic_buildings.insert(format!("detail_gate_stone_{slot}"),gate.crop(42,43,48,48)?);
++                let wall=crate::slavic_art::fortification_picture("wall_horz",a,Some(slot))?.frame(0,0)?;
++                slavic_buildings.insert(format!("detail_wall_stone_{slot}"),building_portrait(&wall)?);
++            }
+         }
+         let hen = Bitmap::decode_png(crate::runtime_art::bytes("art/slavs/hen_walk.png"))?.crop(24,0,24,23)?;
+         slavic_buildings.insert("portrait_hen_0".into(), fitted_portrait(&hen)?);
+-        let grove = crate::sprite::SpriteSheet::decode(crate::runtime_art::bytes("art/chram/grove_retro.rle"))?.frame(0, 0)?;
+-        slavic_buildings.insert("magicworkshop".into(), building_portrait(&grove)?);
+         let meat = Bitmap::decode(&a.get("IMAGES/ITEMS/ITEM_MEAT.BMP")?, true)?;
+         slavic_buildings.insert("item_meat".into(), fitted_portrait(&meat)?);
+         slavic_buildings.insert("sl_chicken_meat".into(), Bitmap::decode_png(crate::runtime_art::bytes("art/chram/drumstick.png"))?);
+@@ -479,18 +513,6 @@ impl HudSkin {
+         for (key, bytes) in [
+             ("amber", &include_bytes!("premiere/amber.png")[..]),
+             ("burn", &include_bytes!("premiere/burn.png")[..]),
+-            ("face_heavyhorse", &include_bytes!("premiere/face_heavyhorse.png")[..]),
+-            ("face_javelin", &include_bytes!("premiere/face_javelin.png")[..]),
+-            ("face_lancer", &include_bytes!("premiere/face_lancer.png")[..]),
+-            ("face_leszy", &include_bytes!("premiere/face_leszy.png")[..]),
+-            ("face_mage", &include_bytes!("premiere/face_mage.png")[..]),
+-            ("face_priest", &include_bytes!("premiere/face_priest.png")[..]),
+-            ("face_retainer", &include_bytes!("premiere/face_retainer.png")[..]),
+-            ("face_rider", &include_bytes!("premiere/face_rider.png")[..]),
+-            ("face_shieldman", &include_bytes!("premiere/face_shieldman.png")[..]),
+-            ("face_slinger", &include_bytes!("premiere/face_slinger.png")[..]),
+-            ("face_tribal", &include_bytes!("premiere/face_tribal.png")[..]),
+-            ("face_watcher", &include_bytes!("premiere/face_watcher.png")[..]),
+             ("forest", &include_bytes!("premiere/forest.png")[..]),
+             ("grove", &include_bytes!("premiere/grove.png")[..]),
+             ("harvest", &include_bytes!("premiere/harvest.png")[..]),
+@@ -500,13 +522,7 @@ impl HudSkin {
+             ("tribal", &include_bytes!("premiere/tribal.png")[..]),
+         ] {
+             let image=Bitmap::decode_png(bytes)?;
+-            if let Some(name)=key.strip_prefix("face_") {
+-                for slot in 0..8 {
+-                    slavic_buildings.insert(format!("portrait_{name}_{slot}"),image.clone());
+-                }
+-            } else {
+-                slavic_buildings.insert(format!("sl_{key}"),image);
+-            }
++            slavic_buildings.insert(format!("sl_{key}"),image);
+         }
+         // Strip lone fringe pixels and leave a clean border within the frame.
+         for &(key,_) in crate::army::ICONS {
+@@ -523,6 +539,18 @@ impl HudSkin {
+                 }
+             }
+         }
++        let mut ramp=Vec::<[u8;3]>::new();
++        for row in [6,27,71,102,106,109,126] {
++            for p in commands.rgba.chunks_exact(4).skip(row*48*48).take(48*48) {
++                if p[3]>=128 && p[0]>=p[1] && p[1]>=p[2]{ramp.push([p[0],p[1],p[2]]);}
++            }
++        }
++        ramp.sort_by_key(|p|u32::from(p[0])*30+u32::from(p[1])*59+u32::from(p[2])*11);
++        for (key,image) in &mut slavic_buildings {
++            if key.starts_with("sl_") && !matches!(key.as_str(),"sl_tips"|"sl_perun"|"sl_chicken_meat"){
++                match_command_gold(image,&ramp);
++            }
++        }
+         let frame1 = orders_art("FRAME1")?;
+         Ok(Self {
+             slavic_buildings,
+@@ -665,7 +693,9 @@ impl HudSkin {
+         if o.civilization == crate::world::SLAVS {
+             let name = o.class_name();
+             let slot = if matches!(name, "mage" | "priest" | "leszy" | "peon") || crate::army::family(o.class).is_some() {view.mission.color_slot(o.owner).unwrap_or(0)} else {0};
+-            let key = if o.building() {name.to_owned()} else {format!("portrait_{name}_{slot}")};
++            let key = if o.building() && (crate::world::ot_indexed(name).is_some() || matches!(name,"wall_stone"|"gate_stone")){
++                format!("detail_{name}_{}",view.mission.color_slot(o.owner).unwrap_or(0))
++            } else if o.building(){ name.to_owned() } else {format!("portrait_{name}_{slot}")};
+             if let Some(image) = self.slavic_buildings.get(&key) {return Some((image,whole(image)));}
+         }
+         self.object_icon(view.library.icon_for(o)?, view.mission.color_slot(o.owner), o.civilization)
+@@ -2105,6 +2135,8 @@ pub fn commands(
+     let mut result: Vec<Command> = menu_entries
+         .iter()
+         .filter(|(key,_)| match key.as_str() {
++            "attack_ground" => !state.selected.iter().any(|&i| mission.objects.get(i)
++                .is_some_and(|o|o.civilization==crate::world::SLAVS && o.class_name()=="tower_stone2")),
+             "te_sl_burn" => civ_code == crate::world::SLAVS,
+             "te_sl_amber" => civ_code == crate::world::SLAVS,
+             "te_sl_scouting" | "te_sl_heavy" | "te_sl_throwing" | "sl_grove" | "sl_tcguild" => civ_code == crate::world::SLAVS,
+@@ -2346,6 +2378,7 @@ pub fn commands(
+                 }.or_else(|| skin
+                     .orders
+                     .get(key, "classname")
++                    .filter(|s|!s.trim().is_empty()).or(Some(key.as_str()))
+                     .and_then(|class| {
+                         let name = class.trim().to_ascii_lowercase();
+                         if civ_code == crate::world::SLAVS && name == "field"
+@@ -2787,12 +2820,15 @@ pub fn widgets(
+             format!("{} - '{}'", c.label, c.hotkey)
+         };
+         if let Some(cost) = &c.cost {
+-            label = format!("{label} ( {cost} )");
++            label = format!("{label}\n{cost}");
+         }
+         if let Some(reason) = &c.unavailable {
+             label = format!("{label} · {reason}");
+         }
+-        if let Some(description) = crate::chram::research_hint(&c.order)
++        if matches!(c.order.as_str(),"te_cannontower"|"to_stower2_2") &&
++            state.selected.iter().any(|&i|mission.objects.get(i).is_some_and(|o|o.civilization==crate::world::SLAVS)){
++            label.push_str(if c.order=="te_cannontower" {"\nOdblokowuje basztę artyleryjską oraz Wielki Stołp."}else{"\nUlepsza Stołp do Wielkiego Stołpu."});
++        } else if let Some(description) = crate::chram::research_hint(&c.order)
+             .or_else(||locale.get("orders_add", &c.order))
+             .filter(|s| !s.trim().is_empty())
+         {
+@@ -3310,18 +3346,33 @@ pub fn tinted(src: &Bitmap, tint: [u8; 3]) -> Bitmap {
+ /// Provisional head/upper-body crop of a directional sprite; replace with
+ /// dedicated portrait art once the new military sprites are approved.
+ /// Centre the detail crop on the visible structure, including padded sprites.
+-fn building_portrait(image: &Bitmap) -> Result<Bitmap> {
+-    let mut bounds = [image.width, image.height, 0, 0];
+-    for (i, pixel) in image.rgba.chunks_exact(4).enumerate() {
+-        if pixel[3] == 0 { continue; }
+-        let (x, y) = (i as u32 % image.width, i as u32 / image.width);
+-        bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x+1), bounds[3].max(y+1)];
+-    }
+-    let [l, t, r, b] = bounds;
+-    if r <= l || b <= t { return Err(crate::invalid("Empty building portrait")); }
+-    let size = ((r-l).min(b-t) / 2).max(1);
+-    let detail = image.crop(l + (r-l-size)/2, t + (b-t-size)*2/5, size, size)?;
+-    Ok(detail.nearest(48, 48))
++// Match luminance quantiles to pixels of the native command sheet, including the outline.
++fn match_command_gold(image:&mut Bitmap,ramp:&[[u8;3]]){
++    if ramp.is_empty(){return}
++    let value=|p:&[u8]| (30*p[0] as usize+59*p[1] as usize+11*p[2] as usize)/100;
++    let mut bins=[0usize;256];
++    for p in image.rgba.chunks_exact(4).filter(|p|p[3]>=128){bins[value(p)]+=1;}
++    let total=bins.iter().sum::<usize>();
++    if total==0{return}
++    let mut offset=0;
++    for n in &mut bins{let count=*n;*n=(offset+count/2)*(ramp.len()-1)/total;offset+=count;}
++    for p in image.rgba.chunks_exact_mut(4){
++        if p[3]<128{p.fill(0);continue}
++        let at=bins[value(p)];
++        p[..3].copy_from_slice(&ramp[at]);
++        p[3]=255;
++    }
++}
++fn building_portrait(image:&Bitmap)->Result<Bitmap>{
++    let w=image.width.min(48);
++    let h=image.height.min(48);
++    let crop=image.crop((image.width-w)/2,(image.height-h)/3,w,h)?;
++    let mut out=Bitmap{width:48,height:48,rgba:vec![0;48*48*4]};
++    for (y,row) in crop.rgba.chunks_exact(w as usize*4).enumerate(){
++        let i=4*((y+(48-h) as usize/2)*48+(48-w) as usize/2);
++        out.rgba[i..i+row.len()].copy_from_slice(row);
++    }
++    Ok(out)
+ }
+ 
+ fn closeup_portrait(image: &Bitmap, height_percent: u32) -> Result<Bitmap> {
+@@ -4221,21 +4272,25 @@ fn hints(
+         .filter(|label| !label.is_empty())
+         .or(Some(v.status).filter(|s| !s.is_empty()));
+     if let Some(hint) = hint {
+-        let hint_lines = skin.small.wrap(hint, (play.w - 20).max(1) as usize);
+-        let lines = hint_lines.len().min(4) as i32;
++        let translated=crate::lang::tr(hint);
++        let hint_lines = skin.small.wrap(&translated, (play.w - 20).max(1) as usize);
++        let line_height=(skin.small.height as i32+2).max(15);
++        let lines = (hint_lines.len() as i32).min(((play.h-12)/line_height).clamp(1,8));
+         let r = Rect {
+             x: play.x + 10,
+-            y: play.y + play.h - 6 - 14 * lines,
++            y: play.y + play.h - 6 - line_height * lines,
+             w: play.w - 20,
+-            h: 14 * lines,
++            h: line_height * lines,
+         };
+-        for (i, line) in hint_lines.iter().take(4).enumerate() {
++        let ink=hint_lines.iter().take(lines as usize).map(|s|skin.small.measure(s)).max().unwrap_or(0) as i32;
++        shade(b,Rect{x:r.x-4,y:r.y-2,w:ink.min(r.w)+8,h:r.h+4},192);
++        for (i, line) in hint_lines.iter().take(lines as usize).enumerate() {
+             let at = Rect {
+-                y: r.y + i as i32 * 14,
+-                h: 14,
++                y: r.y + i as i32 * line_height,
++                h: line_height,
+                 ..r
+             };
+-            map_text(&skin.small, b, line, at, color::WHITE, v.map_text);
++            map_text(&skin.small, b, line, at, color::WHITE, if v.map_text==2{0}else{v.map_text});
+         }
+     }
+     // The help ball's mode (0x45c600): the hint of the window's control
+@@ -5586,13 +5641,88 @@ fn slavic_ot31d_icons(){
+     for k in ["resmilk","resmeat","hen_egg"] {assert!(h.icon(k).is_some());}
+     if let Some(dir)=std::env::var_os("OT_ICON_EXPORT") {
+         let dir=std::path::Path::new(&dir);
++        std::fs::create_dir_all(dir).unwrap();
++        for n in ["tribal","slinger","shieldman","javelin","watcher","rider","lancer","retainer","heavyhorse"] {
++          for act in ["idle","walk","attack","attack2","eye","die"] {
++            let path=format!("IMAGES/ARMY/{n}_{act}.RLE");
++            let Ok(data)=a.get(&path) else {continue};
++            if ["rider","lancer","retainer","heavyhorse"].contains(&n) {continue;} let sheet=|s| crate::infantry::load(&path,&data,Some(s),&a).unwrap();
++            let b=sheet(0);let r=sheet(1);
++            let old=crate::sprite::SpriteSheet::decode_for(&data,Some(0)).unwrap();
++            let old2=crate::sprite::SpriteSheet::decode_for(&data,Some(1)).unwrap();
++            let mut unique=std::collections::BTreeSet::new();
++            for slot in 0..8 {
++                let t=sheet(slot);
++                assert!(unique.insert(t.frame(0,0).unwrap().rgba));
++                assert_eq!((t.columns,t.rows,t.frame_height,t.image.width),(old.columns,old.rows,old.frame_height,old.image.width));
++                assert_eq!(t.image.rgba.len(),old.image.rgba.len());
++                for ((p,q),u) in old.image.rgba.chunks_exact(4).zip(old2.image.rgba.chunks_exact(4)).zip(t.image.rgba.chunks_exact(4)){
++                   assert!(u[3]==0 || u[3]==255);assert!(p[3]<=u[3]);assert_eq!(p[3],q[3]);
++                }
++            }
++            let mut total=0;let mut diff=0;let mut marked=0;
++            for x in 0..b.columns {for y in 0..b.rows {
++              let bb=b.frame(x,y).unwrap();let rr=r.frame(x,y).unwrap();let mut change=0;
++              for (p,q) in bb.rgba.chunks_exact(4).zip(rr.rgba.chunks_exact(4)){
++                if p[3]<128 {continue} total+=1;if p!=q {change+=1;}
++              }
++              diff+=change;if change>0 {marked+=1}
++              if (y==0 && ["idle","walk","attack"].contains(&act)) || (act=="walk" && x==1) {
++                for (id,m) in [(0,bb),(1,rr)]{std::fs::write(dir.join(format!("{n}_{act}_{x}_{id}{}.png",if y==0{String::new()}else{format!("_{y}")})),m.to_png().unwrap()).unwrap();}
++              }
++            }}
++            println!("STAT {n} {act} {} {marked} {total} {diff}",b.columns*b.rows);
++          }
++        }
+         for n in [6,27,71,102,106,109,126] {
+             std::fs::write(dir.join(format!("base_{n}.png")),h.commands.crop(0, n*48,48,48).unwrap().to_png().unwrap()).unwrap();
+         }
+         for (k,b) in &h.slavic_buildings {
+-            if k.starts_with("sl_") || k.starts_with("portrait_") && k.ends_with("_0") || ["egg","hen"].contains(&k.as_str()){
++            if k.starts_with("sl_") || (k.starts_with("portrait_") || k.starts_with("detail_")) && k.ends_with("_0") || ["egg","hen"].contains(&k.as_str()){
+                 std::fs::write(dir.join(format!("{k}.png")),b.to_png().unwrap()).unwrap();
+             }
+         }
+     }
+ }
++#[test]
++#[ignore="Requires original Tzar assets"]
++fn rc172_art_contract(){
++    let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
++    let a=GameAssets::open(root).unwrap();
++    let skin=HudSkin::load(&a).unwrap();
++    for key in ["sl_kin","sl_amber","sl_forest","sl_grove"]{
++        let icon=&skin.slavic_buildings[key];
++        assert_eq!((icon.width,icon.height),(48,48));
++        assert!(icon.rgba.chunks_exact(4).filter(|p|p[3]>127).count()>150);
++    }
++    for (name,_) in crate::army::UNITS{
++        let b=&skin.slavic_buildings[&format!("sl_{name}")];
++        assert!((0..48).all(|y|b.rgba[4*48*y+3]==0 && b.rgba[4*48*y+7]==0));
++    }
++    let mut keys=std::collections::BTreeSet::new();
++    for key in skin.orders.section_names().filter(|n|n.starts_with("te_sl_")){
++        assert!(crate::chram::research_hint(key).is_some_and(|s|s.len()>20),"{key}");
++        let k=key.strip_prefix("te_").unwrap();
++        assert!(skin.slavic_buildings.contains_key(k),"{k}");
++        keys.insert(key);
++    }
++    println!("hints {:?}",keys);
++    assert_eq!(keys.len(),17);
++    for slot in 0..8{
++        for name in crate::army::UNITS.iter().map(|x|x.0).chain(["mage","priest","leszy","peon"]){
++            let b=&skin.slavic_buildings[&format!("portrait_{name}_{slot}")];
++            assert_eq!((b.width,b.height),(48,48));
++        }
++    }
++    for name in crate::world::CLASSES.into_iter().filter(|s|crate::world::ot_indexed(s).is_some()){
++        for slot in 0..8{
++            let b=&skin.slavic_buildings[&format!("detail_{name}_{slot}")];
++            assert_eq!((b.width,b.height),(48,48));
++            assert!(b.rgba.chunks_exact(4).filter(|p|p[3]>=128).count()>1100,"{name}");
++        }
++    }
++    for name in ["gate_stone","wall_stone"]{
++        let icon=&skin.slavic_buildings[&format!("detail_{name}_0")];
++        assert_eq!((icon.width,icon.height),(48,48));
++    }
++}
+diff --git a/src/infantry.rs b/src/infantry.rs
+new file mode 100644
+index 0000000..b1ff3cf
+--- /dev/null
++++ b/src/infantry.rs
+@@ -0,0 +1,255 @@
++//! Material pass on loading the five built-in Slavic infantry sheets.
++//! The animation anchors and action timing are always those of the source.
++use crate::{Result, sprite::SpriteSheet};
++
++fn infantry(path: &str) -> Option<(&str, &str)> {
++    let (unit, action) = path.strip_prefix("images/army/")?.split_once('_')?;
++    let (act, ext) = action.split_once('.')?;
++    (matches!(ext, "rle" | "bmp")
++        && matches!(
++            unit,
++            "tribal" | "slinger" | "shieldman" | "watcher" | "javelin"
++        )
++        && matches!(act, "idle" | "walk" | "attack" | "attack2" | "die" | "eye"))
++    .then_some((unit, act))
++}
++
++pub(crate) fn load(
++    path: &str,
++    data: &[u8],
++    slot: Option<usize>,
++    assets: &crate::assets::GameAssets,
++) -> Result<SpriteSheet> {
++    let lower = path.to_ascii_lowercase();
++    if let (Some((unit, act)), Some(owner)) = (infantry(&lower), slot)
++        && SpriteSheet::is_indexed(data)
++        && crate::army::picture(&format!("IMAGES/ARMY/{unit}_{act}.RLE").to_ascii_uppercase())
++            == Some(data)
++    {
++        let pal = assets.get("IMAGES/PALETTE.BMP")?;
++        let mut sheet = SpriteSheet::army_frame_colors(data, owner, &pal)?;
++        let w = sheet.image.width as usize;
++        for (i, p) in sheet
++            .image
++            .rgba
++            .chunks_exact_mut(4 * w * sheet.frame_height)
++            .enumerate()
++        {
++            dress(p, w, unit, act, i % sheet.columns);
++        }
++        Ok(sheet)
++    } else {
++        SpriteSheet::decode_for(data, slot)
++    }
++}
++
++fn dress(bytes: &mut [u8], width: usize, unit: &str, act: &str, dir: usize) {
++    let w = width as i32;
++    let h = bytes.len() as i32 / (4 * w);
++    // 254 denotes a player-mask pixel inside this private decoder pass.
++    let mut loc = Vec::with_capacity(640);
++    let mut count = vec![0; width];
++    let mut mask = Vec::new();
++    for (i, p) in bytes.chunks_exact_mut(4).enumerate() {
++        if p[3] == 0 {
++            continue;
++        }
++        let (x, y) = (i as i32 % w, i as i32 / w);
++        if p[3] == 254 {
++            mask.push((x, y));
++            p[3] = 255;
++        }
++        count[x as usize] += 1;
++        loc.push((x, y));
++    }
++    if act == "die" || loc.is_empty() {
++        return;
++    }
++    let center = (0..width)
++        .max_by_key(|&x| {
++            count[x.saturating_sub(4)..(x + 5).min(width)]
++                .iter()
++                .sum::<i32>()
++        })
++        .unwrap() as i32;
++    // Ignore narrow objects above the head (spearheads, arrow feathers).
++    let mut head = None;
++    for &(x, y) in &loc {
++        if (x - center).abs() > 10 || x + 5 >= w || y + 2 >= h {
++            continue;
++        }
++        if (0..6).all(|dx| {
++            bytes[((y * w + x + dx) * 4 + 3) as usize] > 0
++                && bytes[(((y + 2) * w + x + dx) * 4 + 3) as usize] > 0
++        }) {
++            let mut end = x + 5;
++            while end < x + 11 && end + 1 < w && bytes[((y * w + end + 1) * 4 + 3) as usize] > 0 {
++                end += 1;
++            }
++            head = Some(((x + end) / 2, y));
++            break;
++        }
++    }
++    let Some((cx, top)) = head else { return };
++    let side = if dir > 4 { -1 } else { 1 };
++    let back = (3..=5).contains(&dir);
++    let pixel = |x: i32, y: i32| ((y * w + x) * 4) as usize;
++    // Only shade existing head pixels. Keep face, player mask and
++    // silhouette intact during turns and attacks.
++    if matches!(unit, "tribal" | "slinger") {
++        for &(x,y) in &loc {
++            let (dx,dy)=((x-cx).abs(),y-top);
++            if dx>4 || !(0..=8).contains(&dy) || mask.contains(&(x,y)) {continue;}
++            let i=pixel(x,y);
++            let p=&mut bytes[i..i+3];
++            let l=(p[0] as u16 + 2*p[1] as u16 + p[2] as u16)/4;
++            if unit=="slinger" && (2..=3).contains(&dy) && l>24 {
++                let v=(l+if dy==2 {95} else {40}).min(222);
++                p.copy_from_slice(&[v as u8,(v*4/5) as u8,(v*5/9) as u8]);
++            } else if unit=="tribal" && (dy<=2 || (dx>=3 && dy<=6) ||
++                    (!back && dy>=6 && dx<=8-dy)) && p[0]>p[2] && l<175 {
++                p.copy_from_slice(&[(l*3/4) as u8,(l/2) as u8,(l/3) as u8]);
++            }
++        }
++    }
++    let mut put = |x: i32, y: i32, r: i32, g: i32, b: i32, empty: bool| {
++        if x < 0 || y < 0 || x >= w || y >= h {
++            return;
++        }
++        let i = pixel(x, y);
++        if unit == "shieldman" && mask.contains(&(x, y)) { return; }
++        if empty && bytes[i + 3] != 0 {
++            return;
++        }
++        bytes[i..i + 4].copy_from_slice(&[
++            r.clamp(0, 255) as u8,
++            g.clamp(0, 255) as u8,
++            b.clamp(0, 255) as u8,
++            255,
++        ]);
++    };
++    if unit == "tribal" {
++        // Preserve the painted face while exposing the wooden shield edging.
++        for &(x, y) in &mask {
++            if (x - cx).abs() < 4 || y < top + 8 {
++                continue;
++            }
++            for (dx, dy) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
++                put(x + dx, y + dy, 125, 81, 43, true);
++            }
++        }
++    }
++    if unit == "javelin" || unit == "watcher" {
++        let scout = unit == "watcher";
++        let len = if scout { 8 } else { 12 };
++        for k in [0, 3] {
++            for j in 0..len + 5 {
++                let x = cx + side * (3 + k + (len - j) / 2);
++                let y = top + 9 - len + j;
++                let v = if j < 3 {
++                    if scout { 189 } else { 220 }
++                } else {
++                    156
++                };
++                let behind = !back || y >= top + 7;
++                put(
++                    x,
++                    y,
++                    v,
++                    v - if j < 3 { 6 } else { 40 },
++                    v - if j < 3 { 11 } else { 81 },
++                    behind,
++                );
++                if j == 2 {
++                    put(x - side, y, v - 45, v - 48, v - 54, behind);
++                }
++            }
++        }
++        if scout && back {
++            for j in 0..12 {
++                for k in 0..5 {
++                    let v = [51, 114, 141, 100, 54][k as usize] + if j < 2 { 54 } else { 0 };
++                    put(
++                        cx + side * (4 + k - j / 2),
++                        top + 7 + j,
++                        v,
++                        v * 2 / 3,
++                        v / 3,
++                        false,
++                    );
++                }
++            }
++        }
++    }
++    if unit == "shieldman" {
++        // Narrow segmented cone with a dark iron rim. Retain the face and
++        // avoid the wide, low steel dome of the RC2 heavy-armour variant.
++        let turn = match dir { 1..=3 => 1, 5..=7 => -1, _ => 0 };
++        let crown = cx - turn;
++        for (j, radius) in [0_i32, 1, 2, 3, 3, 4].into_iter().enumerate() {
++            for k in -radius..=radius {
++                let v = match (j, k) {
++                    (5, _) => 74 + (4 - k) * 4,
++                    (_, -1) => 172 - j as i32 * 4,
++                    (_, 0) => 138 - j as i32 * 2,
++                    _ => 108 - k * 9 - k.abs() * 3,
++                };
++                put(crown + k, top + j as i32 - 1, v + 8, v + 3, v - 4, false);
++            }
++        }
++        // A single short nasal bar seen from the front or front quarter.
++        if matches!(dir, 0 | 1 | 7) {
++            for j in 5..=6 {
++                put(cx + turn, top + j, 125 - 9 * (j - 5), 122 - 9 * (j - 5), 112 - 9 * (j - 5), false);
++            }
++        }
++    }
++    if unit == "watcher" {
++        for j in 0i32..7 {
++            let radius = [2, 3, 4, 5, 5, 5, 5][j as usize];
++            for k in -radius..=radius {
++                let x = cx + k;
++                let y = top + j - 1;
++                if !back && j >= 4 && (k + side).abs() < 3 {
++                    continue;
++                }
++                let v = 100 - 6 * k - 5 * j;
++                put(x, y, v * 2 / 3, v, v / 2, false);
++            }
++        }
++    }
++    for (x, y) in loc {
++        let dy = y - top;
++        let dx = (x - cx).abs();
++        if dy < 9 || dy > 33 {
++            continue;
++        }
++        let i = pixel(x, y);
++        let p = &mut bytes[i..i + 3];
++        let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
++        let l = (r + 2 * g + b) / 4;
++        let leather = r > b + 14 && r >= g && g >= b;
++        let result = match unit {
++            "tribal" if dy <= 21 && dx < 6 && leather => [r * 4 / 5, g * 3 / 4, b * 3 / 4],
++            "tribal" | "slinger"
++                if dy <= 17 && dx >= 4 && l > 85 && r - b < 82 && r >= g && g >= b =>
++            {
++                [l + 53, l + 43, l + 20]
++            }
++            "slinger" if dx >= 10 && dy > 15 && leather => [r + 44, g + 35, b + 19],
++            "shieldman" if dy <= 23 && dx < 7 && leather && l > 44
++                && !mask.contains(&(x, y)) =>
++            {
++                // Matte light-brown wool. Keep the underlying shading, dark
++                // belt, shield ownership pixels and neutral edges untouched.
++                [l + 48, l + 23, l - 6]
++            }
++            "javelin" if dy <= 22 && dx < 8 => [r * 6 / 5 + 9, g * 6 / 5 + 9, b * 6 / 5 + 8],
++            "watcher" if dy <= 10 && dx < 7 && leather => [l * 2 / 3, l, l / 2],
++            _ => continue,
++        };
++        for k in 0..3 {
++            p[k] = result[k].clamp(0, 255) as u8;
++        }
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index ff6dd47..baf6e15 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,6 +2,7 @@ pub mod animation;
+ pub mod archive;
+ pub mod assets;
+ pub mod army;
++mod infantry;
+ pub mod chram;
+ mod chram_motion;
+ pub mod audio;
+diff --git a/src/menu.rs b/src/menu.rs
+index 60e2f3b..de6e81e 100644
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -298,9 +298,7 @@ impl Settings {
+         }
+         let mut s: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+         if !s.slavs_10_display_migrated {
+-            s.fullscreen=true;
+-            s.system_cursor=false;
+-            s.layout=1;
++            // serde(default) already fills missing fields without resetting explicit choices.
+             s.slavs_10_display_migrated=true;
+             s.save(path)?;
+         }
+@@ -5641,9 +5639,13 @@ fn slavic_release_display(){
+     s.system_cursor=true;
+     s.layout=0;
+     s.save(&path).unwrap();
+-    let mut s=Settings::load(&path).unwrap();
++    let s=Settings::load(&path).unwrap();
++    assert!(!s.fullscreen && s.system_cursor && s.layout==0);
++    let s=Settings::load(&path).unwrap();
++    assert!(!s.fullscreen && s.system_cursor && s.layout==0);
++    std::fs::remove_file(&path).unwrap();
++    let s=Settings::load(&path).unwrap();
+     assert!(s.fullscreen && !s.system_cursor && s.layout==1);
+-    s.fullscreen=false;s.save(&path).unwrap();
+-    assert!(!Settings::load(&path).unwrap().fullscreen);
++    s.save(&path).unwrap();
+     std::fs::remove_file(path).unwrap();
+ }
+diff --git a/src/selection.rs b/src/selection.rs
+index 2eab4ff..9f2c397 100644
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -176,9 +176,11 @@ pub fn pointed(
+             item=item.max(Some(i));
+         }
+         if unit(o) {
+-            if dx.abs()>1 || dy.abs()>1 || !seen(i,o) {continue;}
++            // A flying raven is drawn above its ground cell. Keep the same screen-space click radius.
++            if (dx.abs()>1 || dy.abs()>1) && o.class!=class::RAVEN {continue;}
+             let gap=(x.round() as i32+w.round() as i32/2-px).abs()
+                 .max((-(y+h).round() as i32+h.round() as i32/2-py).abs());
++            if (gap>=CLICK_REACH && (dx!=0 || dy!=0)) || !seen(i,o) {continue;}
+             let key=(gap,o.x,o.y,std::cmp::Reverse(i));
+             if gap<CLICK_REACH && best.is_none_or(|b|key<b) {best=Some(key);}
+             if dx==0 && dy==0 {cell=cell.max(Some(i));}
+diff --git a/src/slavic_art.rs b/src/slavic_art.rs
+index 031fa29..7414d77 100644
+--- a/src/slavic_art.rs
++++ b/src/slavic_art.rs
+@@ -98,6 +98,9 @@ impl BuildingArt {
+     }
+     pub fn picture(&self, assets: &crate::assets::GameAssets, slot: Option<usize>) -> crate::Result<Bitmap> {
+         let mut body = crate::sprite::SpriteSheet::decode(crate::runtime_art::bytes(self.sprite))?.frame(0, 0)?;
++        if matches!(self.class, "farm" | "blacksmith" | "house" | "lumber" | "market" | "tavern") {
++            body.inner_edge(85);
++        }
+         // The guild's flag is painted into its sprite, not a separate overlay.
+         // Remove the flag cloth and exposed pole, preserving the masonry/roof.
+         if self.class == "academy" {
+diff --git a/src/sprite.rs b/src/sprite.rs
+index b609eec..5a78a7a 100644
+--- a/src/sprite.rs
++++ b/src/sprite.rs
+@@ -142,10 +142,18 @@ impl SpriteSheet {
+     /// original (a European peasant's cape, a knight's plume). `None` keeps
+     /// the colours as stored.
+     pub fn decode_for(data: &[u8], slot: Option<usize>) -> Result<Self> {
++        Self::decode_palette(data,slot,None)
++    }
++    fn decode_palette(data:&[u8],slot:Option<usize>,army:Option<&[u8]>)->Result<Self>{
+         let h = header(data)?;
+         let (columns, rows, width, height) = (h.columns, h.rows, h.width, h.height);
+         let mut palette = [[0u8; 4]; 256];
+         for (i, entry) in palette.iter_mut().enumerate().take(h.colors) {
++            if i>=240 && h.colors==256 && let Some(ramp)=army {
++                let j=4*(i-240);
++                *entry=[ramp[j+2],ramp[j+1],ramp[j],254];
++                continue;
++            }
+             let index = match slot {
+                 Some(s) if i >= crate::bitmap::LIGHT_GREYS && h.colors == 256 => {
+                     PLAYER_RAMPS.start + s.min(7) * RAMP_SHADES + (i - crate::bitmap::LIGHT_GREYS)
+@@ -294,3 +302,13 @@ mod tests {
+         assert!(s.frame(0, 1).is_ok());
+     }
+ }
++
++impl SpriteSheet {
++    // Army sheets use their own brown material colours in slots 112..239.
++    // Read the owner's ramp only for mask indices, never overwrite materials.
++    pub(crate) fn army_frame_colors(data:&[u8], slot:usize, palette:&[u8])->Result<Self>{
++        let start = 14 + u32_at(palette,14)? as usize + 4*(112+16*slot.min(7));
++        let ramp=palette.get(start..start+64).ok_or("Missing player palette")?;
++        Self::decode_palette(data,Some(slot),Some(ramp))
++    }
++}
+diff --git a/src/world.rs b/src/world.rs
+index e5a89b3..b1ca4de 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -1404,6 +1404,59 @@ pub enum Layer {
+     /// Birds in flight, above everything on the ground.
+     Air,
+ }
++pub(crate) fn ot_indexed(name:&str)->Option<bool>{match name {
++                // OT buildings with matching body and mask
++                "magicgateway" => Some(false),
++                "tower_stone2" => Some(false),
++                "tower_stone" => Some(false),
++                "academy" => Some(false),
++                "lumber" => Some(false),
++                "market" => Some(false),
++                "house" => Some(false),
++                "church" => Some(false),
++                "cathedral" => Some(false),
++                "magetower" => Some(true),
++                "magicworkshop" => Some(false),
++                "castle" => Some(false),
++                "barrack" => Some(false),
++                "blacksmith" => Some(false),
++                "stable" => Some(false),
++                "workshop" => Some(false),
++                "outpost" => Some(true),
++                "farm" => Some(false),
++                "tavern" => Some(false),
++                "harbor" => Some(false),
++                "storage" => Some(true),
++                "tcguild" => Some(true),
++                _ => None,
++            }}
++pub(crate) fn ot_body(assets:&GameAssets,name:&str,indexed:bool,slot:Option<usize>)->Result<Bitmap>{
++                    let load = |suffix: &str| Bitmap::decode_png(crate::runtime_art::bytes(
++                        &format!("art/slavs/ot/{name}{suffix}.png")));
++                    let mut image = load("")?;
++                    if let Some(s) = slot {
++                        let mask = load("_mask")?;
++                        if (image.width,image.height) != (mask.width,mask.height) {
++                            return Err(crate::invalid("Niezgodny rozmiar maski budynku"));
++                        }
++                        let palette = assets.get("IMAGES/PALETTE.BMP")?;
++                        paint_ot_body(&mut image,&mask,indexed,s,&palette)?;
++                    }
++    Ok(image)
++}
++pub(crate) fn paint_ot_body(image:&mut Bitmap,mask:&Bitmap,indexed:bool,s:usize,palette:&[u8])->Result<()> {
++                        let start = 14 + crate::u32_at(palette,14)? as usize + 4*(112+16*s.min(7));
++                        let ramp = palette.get(start..start+64).ok_or("Brak palety królestwa")?;
++                        for (p,q) in image.rgba.chunks_exact_mut(4).zip(mask.rgba.chunks_exact(4)) {
++                            if p[3]==0 || q[0]==0 { continue; }
++                            let shade = if indexed { q[0] as usize } else { (p[2] as usize)/16 };
++                            let weight = if indexed {255} else {q[0] as u32};
++                            for k in 0..3 {
++                                p[k]=((p[k] as u32*(255-weight)+ramp[4*shade.min(15)+2-k] as u32*weight)/255) as u8;
++                            }
++                        }
++    Ok(())
++}
+ fn painted_extent(b:&Bitmap)->Option<[f32;4]> {
+     let (mut l,mut r,mut t,mut bottom)=(b.width,0,b.height,0);
+     for (i,p) in b.rgba.chunks_exact(4).enumerate() {
+@@ -1437,7 +1490,7 @@ impl BuildingHit {
+ #[derive(Clone, Debug)]
+ pub struct ObjectVisual {
+     // Opaque pixels of the rendered building, shared by copies of a frame.
+-    pub frame_boxes: Option<std::sync::Arc<Vec<[f32;4]>>>,
++    pub animation_bounds: Option<[f32;4]>,
+     pub building_hit: Option<std::sync::Arc<BuildingHit>>,
+     pub object: usize,
+     pub image: usize,
+@@ -2404,12 +2457,14 @@ impl ObjectLibrary {
+                 && let Some([l,t,w,h])=*extents.entry(v.image).or_insert_with(||painted_extent(&b.out.images[v.image])) {
+                 v.bounds=[v.top_left[0]+l,v.top_left[1]-t-h,w,h];
+                 if crate::selection::unit(o) && let Some(a)=v.animation {
+-                    let frames=b.out.animations[a].frames.iter().map(|&id| {
+-                        let [x,y,fw,fh]=extents.entry(id).or_insert_with(||painted_extent(&b.out.images[id]))
+-                            .unwrap_or([l,t,w,h]);
+-                        [x-l,t+h-y-fh,fw,fh]
+-                    }).collect();
+-                    v.frame_boxes=Some(std::sync::Arc::new(frames));
++                    // Fixed envelope in sprite-local coordinates. World translation remains continuous.
++                    let (mut left,mut top,mut right,mut bottom)=(l,t,l+w,t+h);
++                    for &id in &b.out.animations[a].frames {
++                        if let Some([x,y,fw,fh])=*extents.entry(id).or_insert_with(||painted_extent(&b.out.images[id])){
++                            left=left.min(x);top=top.min(y);right=right.max(x+fw);bottom=bottom.max(y+fh);
++                        }
++                    }
++                    v.animation_bounds=Some([left-l,t+h-bottom,right-left,bottom-top]);
+                 }
+             }
+             if v.layer==Layer::Body && mission.objects.get(v.object).is_some_and(|o|o.building()) {
+@@ -2571,7 +2626,7 @@ impl ObjectLibrary {
+         let bw = hit.get(2).copied().unwrap_or(fw as i32).max(1) as f32;
+         let bh = hit.get(3).copied().unwrap_or(fh as i32).max(1) as f32;
+         ObjectVisual {
+-            frame_boxes: None,
++            animation_bounds: None,
+             building_hit: None,
+             object: index,
+             image: 0,
+@@ -2751,55 +2806,10 @@ impl Builder<'_> {
+         if o.civilization == SLAVS && o.flags & (FLAG_CONSTRUCTION | FLAG_DYING | FLAG_DEAD) == 0
+             && o.custom_image.is_empty() {
+             let name = o.class_name();
+-            let indexed = match name {
+-                // OT buildings with matching body and mask
+-                "magicgateway" => Some(false),
+-                "tower_stone2" => Some(false),
+-                "tower_stone" => Some(false),
+-                "academy" => Some(false),
+-                "lumber" => Some(false),
+-                "market" => Some(false),
+-                "house" => Some(false),
+-                "church" => Some(false),
+-                "cathedral" => Some(false),
+-                "magetower" => Some(true),
+-                "magicworkshop" => Some(false),
+-                "castle" => Some(false),
+-                "barrack" => Some(false),
+-                "blacksmith" => Some(false),
+-                "stable" => Some(false),
+-                "workshop" => Some(false),
+-                "outpost" => Some(true),
+-                "farm" => Some(false),
+-                "tavern" => Some(false),
+-                "harbor" => Some(false),
+-                "storage" => Some(true),
+-                "tcguild" => Some(true),
+-                _ => None,
+-            };
+-            if let Some(indexed) = indexed {
++            if let Some(indexed) = ot_indexed(name) {
+                 let cache = ((format!("ot:{name}"),slot),0,0);
+                 let id = if let Some(&v) = self.frames.get(&cache) { v } else {
+-                    let load = |suffix: &str| Bitmap::decode_png(crate::runtime_art::bytes(
+-                        &format!("art/slavs/ot/{name}{suffix}.png")));
+-                    let mut image = load("")?;
+-                    if let Some(s) = slot {
+-                        let mask = load("_mask")?;
+-                        if (image.width,image.height) != (mask.width,mask.height) {
+-                            return Err(crate::invalid("Niezgodny rozmiar maski budynku"));
+-                        }
+-                        let palette = self.assets.get("IMAGES/PALETTE.BMP")?;
+-                        let start = 14 + crate::u32_at(&palette,14)? as usize + 4*(112+16*s.min(7));
+-                        let ramp = palette.get(start..start+64).ok_or("Brak palety królestwa")?;
+-                        for (p,q) in image.rgba.chunks_exact_mut(4).zip(mask.rgba.chunks_exact(4)) {
+-                            if p[3]==0 || q[0]==0 { continue; }
+-                            let shade = if indexed { q[0] as usize } else { (p[2] as usize)/16 };
+-                            let weight = if indexed {255} else {q[0] as u32};
+-                            for k in 0..3 {
+-                                p[k]=((p[k] as u32*(255-weight)+ramp[4*shade.min(15)+2-k] as u32*weight)/255) as u8;
+-                            }
+-                        }
+-                    }
++                    let image=ot_body(self.assets,name,indexed,slot)?;
+                     let v=self.out.images.len();
+                     self.out.images.push(image);
+                     self.frames.insert(cache,v);
+@@ -3470,7 +3480,7 @@ impl Builder<'_> {
+             .map(|h| pack(&h));
+             (pack(&image), hd)
+         } else {
+-            let mut sheet = SpriteSheet::decode_for(&data, key.1)?;
++            let mut sheet = crate::infantry::load(&data_name,&data,key.1,self.assets)?;
+             if !SpriteSheet::is_indexed(&data) && let (Some(kind), Some(slot)) = (cloth, slot) {
+                 let palette = self.assets.get("IMAGES/PALETTE.BMP")?;
+                 crate::chram::tint_cloth(&mut sheet, kind, slot, &palette)?;
+@@ -3506,6 +3516,7 @@ impl Builder<'_> {
+         let id = self.out.images.len();
+         let mut frame = self.sheets[key].frame(col, row).unwrap();
+         let path = key.0.to_ascii_lowercase();
++        frame.slavic_body(&path);
+         if path.starts_with("slavs:fort:native_wall_") {
+             frame = crate::slavic_art::palisade(&frame, path.ends_with("_dest"));
+         }
+@@ -3513,7 +3524,8 @@ impl Builder<'_> {
+             frame = frame.nearest((frame.width * 118 + 50) / 100, (frame.height * 115 + 50) / 100);
+         }
+         if path.starts_with("images/chram/mage_") || path.starts_with("images/chram/priest_") {
+-            frame = frame.resample((frame.width*122+50)/100, (frame.height*113+50)/100);
++            let (w,h) = ((frame.width*122+50)/100, (frame.height*113+50)/100);
++            frame = if path.contains("_s.") {frame.resample(w,h)} else {frame.nearest(w,h)};
+         }
+         if (path.starts_with("images/army/") || path.starts_with("images/chram/"))
+             && !path.contains("_s.") && !path.ends_with("_s.rle") && !path.contains("projectile") {
+@@ -3807,7 +3819,7 @@ pub fn add_trees(
+         let x = (i % grid.side) as f32 * 32.;
+         let y = -((i / grid.side) as f32) * 32.;
+         out.visuals.push(ObjectVisual {
+-            frame_boxes: None,
++            animation_bounds: None,
+             building_hit: None,
+             object: usize::MAX,
+             image: shadow,
+@@ -3822,7 +3834,7 @@ pub fn add_trees(
+             tree: true,
+         });
+         out.visuals.push(ObjectVisual {
+-            frame_boxes: None,
++            animation_bounds: None,
+             building_hit: None,
+             object: usize::MAX,
+             image,
+@@ -3906,7 +3918,7 @@ pub fn add_cliffs(
+         let x = (i % grid.side) as f32 * 32.;
+         let y = -((i / grid.side) as f32) * 32.;
+         out.visuals.push(ObjectVisual {
+-            frame_boxes: None,
++            animation_bounds: None,
+             building_hit: None,
+             object: usize::MAX,
+             image,
