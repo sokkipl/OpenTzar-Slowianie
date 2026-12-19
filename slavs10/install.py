@@ -14,3 +14,4 @@ for part,sha in [('art','682aa7cfda93ae18909416f880dd09e09ad5e181f612b6dbd04e885
 for name,expected in json.loads((here/'assets.json').read_text()).items():
  assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected,name
 print('Slavs 1.0 sources and artwork validated')
+(root/'src/frontend/regression_tests.rs').write_bytes((here/'regression_tests.rs').read_bytes())
