@@ -1,0 +1,1065 @@
+diff --git a/src/bitmap.rs b/src/bitmap.rs
+index 4684738..fae078f 100644
+--- a/src/bitmap.rs
++++ b/src/bitmap.rs
+@@ -381,6 +381,29 @@ impl Bitmap {
+         }
+     }
+ 
++    // Keep the frame canvas and the feet fixed. Compress the outer bow tips
++    // around the grip, leaving the scout's face and chest at infantry scale.
++    pub(crate) fn scale_at_feet(&self, sx:i32, sy:i32, foot:i32) -> Self {
++        let mut out = self.clone();
++        out.rgba.fill(0);
++        let (w,h) = (self.width as i32,self.height as i32);
++        let div = |x:i32, k:i32| (x*100 + x.signum()*(k/2))/k;
++        for y in 0..h {
++            for x in 0..w {
++                let dx=x-w/2;
++                let arm = if w==96 { (dx.abs()-10).clamp(0,6) } else {0};
++                let u=w/2+div(dx,sx)+dx.signum()*(arm*2/3);
++                let v=foot+div(y-foot,sy)+(y-(foot-18))*arm/23;
++                if u>=0 && u<w && v>=0 && v<h {
++                    let d=4*(y*w+x) as usize;
++                    let s=4*(v*w+u) as usize;
++                    out.rgba[d..d+4].copy_from_slice(&self.rgba[s..s+4]);
++                }
++            }
++        }
++        out
++    }
++
+     pub(crate) fn slavic_body(&mut self, path: &str) {
+         if path.contains("_s.") || path.contains("shadow") {return;}
+         if path.starts_with("images/sl_peon/") {
+diff --git a/src/chram.rs b/src/chram.rs
+index d6de02d..11277f5 100644
+--- a/src/chram.rs
++++ b/src/chram.rs
+@@ -183,11 +183,21 @@ pub fn text(pl: &'static str) -> &'static str {
+ 
+ pub fn research_hint(key: &str) -> Option<&'static str> {
+     let hints: [&'static str; 8] = match key {
++        "te_architecture" => [
++            "Cuts building time by 30%. Unlocks the palisade, stronghold gate and keep.",
++            "Riduce i tempi di costruzione del 30%. Sblocca palizzata, porta fortificata e mastio.",
++            "Réduit le temps de construction de 30 %. Débloque la palissade, la porte fortifiée et le donjon.",
++            "Verkürzt die Bauzeit um 30 %. Schaltet Palisade, Burgtor und Wehrturm frei.",
++            "Reduce un 30 % el tiempo de construcción. Desbloquea empalizada, puerta fortificada y torreón.",
++            "Skraca czas budowy o 30%. Odblokowuje palisadę, bramę grodową i Stołp.",
++            "Reduz o tempo de construção em 30%. Desbloqueia a paliçada, o portão fortificado e a torre.",
++            "建造时间缩短30%。解锁木栅栏、城门和防御塔。"
++        ],
+         "te_sl_kin" => ["Each finished house provides 12 places.", "Ogni casa finita offre 12 posti.", "Chaque maison achevée offre 12 places.", "Jedes fertige Haus bietet 12 Plätze.", "Cada casa terminada ofrece 12 plazas.", "Każda ukończona chata zapewnia 12 miejsc dla ludności.", "Cada casa concluída dá 12 lugares.", "每座建成的房屋提供12个人口名额。"],
+         "te_sl_burn" => ["Fields cost 150 wood.", "I campi costano 150 legna.", "Un champ coûte 150 bois.", "Felder kosten 150 Holz.", "Cada campo cuesta 150 de madera.", "Założenie pola kosztuje 150 drewna.", "Cada campo custa 150 de madeira.", "每块农田的建造费用降为150木材。"],
+         "te_sl_harvest" => ["Farmers carry 15 food per trip.", "I contadini portano 15 cibo a viaggio.", "Les paysans rapportent 15 vivres par trajet.", "Bauern bringen 15 Nahrung pro Weg.", "Los campesinos traen 15 de comida por viaje.", "Chłop przynosi z pola 15 żywności w jednym ładunku.", "Cada viagem rende 15 de comida.", "农民每次能从田里带回15食物。"],
+         "te_sl_amber" => ["Deliver 50 fish to your port for 10 gold.", "Consegna 50 pesci al tuo porto per 10 oro.", "Livrez 50 poissons à votre port pour 10 or.", "50 Fische im eigenen Hafen bringen 10 Gold.", "Lleva 50 peces a tu puerto para ganar 10 de oro.", "Za 50 ryb dostarczonych do własnego portu otrzymujesz 10 złota.", "Entrega 50 peixes no teu porto para receber 10 de ouro.", "把50条鱼送到自己的港口可获得10黄金。"],
+-        "te_sl_scouting" => ["Unlock scouts. The Eye extends sight while stationary.", "Sblocca gli esploratori. L’Occhio aumenta la visuale da fermi.", "Débloque les éclaireurs. L’Œil étend la vision à l’arrêt.", "Schaltet Späher frei. Das Auge erhöht im Stand die Sichtweite.", "Permite explorar. El Ojo amplía la visión al detenerse.", "Odblokowuje zwiadowcę. Oko Świętowita zwiększa jego pole widzenia, gdy stoi.", "Desbloqueia batedores. O Olho aumenta a visão em repouso.", "解锁斥候。静止时可启用神眼扩大视野。"],
++        "te_sl_scouting" => ["Unlock scouts. The Eye extends sight while stationary.", "Sblocca gli esploratori. L’Occhio aumenta la visuale da fermi.", "Débloque les éclaireurs. L’Œil étend la vision à l’arrêt.", "Schaltet Späher frei. Das Auge erhöht im Stand die Sichtweite.", "Permite explorar. El Ojo amplía la visión al detenerse.", "Odblokowuje zwiadowcę. Oko Świętowita zwiększa widoczność na postoju. Po ruchu można je włączyć po 10 s postoju.", "Desbloqueia batedores. O Olho aumenta a visão em repouso.", "解锁斥候。静止时可启用神眼扩大视野。"],
+         "te_sl_tips" => ["+1 attack for slingers, javelineers, scouts, arrow towers and xebecs. Unlocks javelin training.", "+1 attacco a frombolieri, giavellottisti, esploratori, torri con frecce e sciabecchi. Sblocca i giavellottisti.", "+1 attaque pour frondeurs, javeliniers, éclaireurs, tours à flèches et chébecs. Débloque la formation des javeliniers.", "+1 Angriff für Schleuderer, Speerwerfer, Späher, Pfeiltürme und Schebecken. Schaltet Speerwerferausbildung frei.", "+1 de ataque para honderos, jabalineros, exploradores, torres de flechas y jabeques. Desbloquea el entrenamiento de jabalineros.", "Procarz, oszczepnik, zwiadowca, wieże strzeleckie i szebeka zyskują +1 do ataku. Odblokowuje Szkolenie oszczepników.", "+1 ataque para fundeiros, lanceiros de dardos, batedores, torres de flechas e xavecos. Desbloqueia treino de dardos.", "投石兵、标枪兵、斥候、箭塔和快帆船攻击力加1，解锁标枪训练。"],
+         "te_sl_throwing" => ["Train javelin throwers at the barracks.", "Addestra giavellottisti in caserma.", "Formez des javeliniers à la caserne.", "Speerwerfer in der Kaserne ausbilden.", "Entrena jabalineros en el cuartel.", "Odblokowuje oszczepników w koszarach.", "Treina lançadores de dardos no quartel.", "允许在兵营中训练标枪兵。"],
+         "te_sl_lances" => ["Train mounted lancers at the barracks with a stable.", "Addestra lancieri in caserma con una stalla.", "Formez des lanciers à la caserne avec une écurie.", "Lanzenreiter in der Kaserne ausbilden. Stall nötig.", "Entrena lanceros en el cuartel. Requiere establo.", "Odblokowuje włóczników konnych w koszarach. Wymaga stajni.", "Treina lanceiros no quartel. Requer estábulo.", "允许在兵营中训练枪骑兵，需要马厩。"],
+@@ -198,7 +208,7 @@ pub fn research_hint(key: &str) -> Option<&'static str> {
+         "te_sl_leszy" => ["Summon a Leshy that can cast Roots.", "Evoca un Lešij che usa Radici.", "Invoque un Léchi capable de lancer Racines.", "Beschwört einen Leschi mit Wurzelzauber.", "Invoca a Leshi con el poder de las raíces.", "Wołchw może przywołać Leszego, który włada Korzeniami.", "Invoca Leshy com o poder das raízes.", "可召唤能施展树根法术的森林守护者。"],
+         "te_sl_forest" | "sl_forest" => ["Spend 300 mana to plant a tree for logging.", "Pianta un albero da tagliare per 300 mana.", "Plante un arbre à abattre pour 300 mana.", "Pflanzt für 300 Mana einen fällbaren Baum.", "Planta un árbol talable por 300 de maná.", "Leszy sadzi jedno drzewo za 300 many. Drzewo można ściąć.", "Planta uma árvore para cortar por 300 de mana.", "消耗300法力种植一棵可以砍伐的树。"],
+         "te_sl_grove" => ["Build the Sacred Forest to train wolves, boars, ravens and bears.", "Costruisci la Foresta sacra per allevare lupi, cinghiali, corvi e orsi.", "Construisez la Forêt sacrée pour dresser loups, sangliers, corbeaux et ours.", "Im Heiligen Wald Wölfe, Wildschweine, Raben und Bären ausbilden.", "Construye el Bosque sagrado para entrenar lobos, jabalíes, cuervos y osos.", "Odblokowuje budowę Świętego Lasu. Możesz tam szkolić wilki, dziki, kruki i niedźwiedzie.", "Constrói a Floresta sagrada para treinar lobos, javalis, corvos e ursos.", "解锁圣林，可以训练狼、野猪、渡鸦和熊。"],
+-        "te_sl_reaction" | "sl_reaction" => ["Convert an enemy unit if it stays within range for 3 s.", "Converte un nemico se resta a portata per 3 s.", "Convertit un ennemi qui reste à portée pendant 3 s.", "Bekehrt eine feindliche Einheit nach 3 s in Reichweite.", "Convierte al enemigo si permanece a alcance 3 s.", "Żerca przejmuje wrogą jednostkę po 3 s, jeśli cel pozostaje w zasięgu.", "Converte o inimigo se ficar ao alcance por 3 s.", "敌方单位在范围内停留3秒后将被转化。"],
++        "te_sl_reaction" | "sl_reaction" => ["Convert an enemy unit if it stays within range for 3 s.", "Converte un nemico se resta a portata per 3 s.", "Convertit un ennemi qui reste à portée pendant 3 s.", "Bekehrt eine feindliche Einheit nach 3 s in Reichweite.", "Convierte al enemigo si permanece a alcance 3 s.", "Żerca przejmuje wrogą jednostkę, jeśli przez 3 s pozostaje ona w zasięgu 8 pól.", "Converte o inimigo se ficar ao alcance por 3 s.", "敌方单位在范围内停留3秒后将被转化。"],
+         "te_sl_rite" | "sl_rite" => ["Allied infantry and cavalry in 7×7 move 20% faster for 20 s.", "Fanteria e cavalleria alleate in 7×7 si muovono il 20% più velocemente per 20 s.", "Infanterie et cavalerie alliées en zone 7×7 gagnent 20 % de vitesse pendant 20 s.", "Eigene und verbündete Infanterie und Reiter in 7×7 sind 20 s lang 20 % schneller.", "Infantería y caballería aliadas en 7×7 ganan un 20 % de velocidad durante 20 s.", "Piechota i jazda sojuszników na obszarze 7 × 7 poruszają się o 20% szybciej przez 20 s.", "Infantaria e cavalaria aliadas em 7×7 movem-se 20% mais rápido por 20 s.", "7×7范围内友方步兵和骑兵移速提高20%，持续20秒。"],
+         "te_cannontower" | "to_stower2_2" => ["Upgrade to a Great Keep. Fires at up to four different targets per second.", "Sblocca il grande mastio. Fino a quattro bersagli diversi al secondo.", "Débloque le grand donjon. Jusqu’à quatre cibles distinctes par seconde.", "Schaltet den Großen Bergfried frei. Bis zu vier verschiedene Ziele pro Sekunde.", "Permite mejorar al gran torreón. Hasta cuatro objetivos distintos por segundo.", "Pozwala ulepszyć Stołp do Wielkiego Stołpu. Co sekundę ostrzeliwuje do czterech różnych celów.", "Permite melhorar para a grande torre. Até quatro alvos diferentes por segundo.", "可升级为大主塔，每秒最多攻击四个不同的目标。"],
+         _ => return None,
+diff --git a/src/font.rs b/src/font.rs
+index 1cc4623..78b7801 100644
+--- a/src/font.rs
++++ b/src/font.rs
+@@ -238,6 +238,19 @@ impl BitmapFont {
+     /// becomes the alpha, so text stays visible there.
+     fn blend(&self, px: &mut [u8], color: [u8; 3], coverage: u8) {
+         let levels = self.levels as u16;
++        // White HUD lettering over a partially transparent shadow needs straight
++        // alpha compositing. Retaining the shadow alpha washed out solid strokes.
++        if color.iter().all(|&c| c >= 235) && px[3] < 255 {
++            let src = u32::from(coverage) * 255;
++            let dst = u32::from(px[3]) * (u32::from(levels) - u32::from(coverage));
++            if src + dst > 0 {
++                for ch in 0..3 {
++                    px[ch] = ((u32::from(color[ch])*src + u32::from(px[ch])*dst)/(src+dst)) as u8;
++                }
++                px[3] = ((src + dst) / u32::from(levels)) as u8;
++            }
++            return;
++        }
+         if px[3] == 0 {
+             px[..3].copy_from_slice(&color);
+             px[3] = (coverage as u16 * 255 / levels) as u8;
+diff --git a/src/frontend/effects.rs b/src/frontend/effects.rs
+index 636153c..cd3e099 100644
+--- a/src/frontend/effects.rs
++++ b/src/frontend/effects.rs
+@@ -557,8 +557,9 @@ pub fn update(world: &mut World) {
+                                 ) else {
+                                     continue;
+                                 };
+-                                let frame_ms = (1000 / p.fps.max(1)) as i64;
+-                                let frame = (now / frame_ms) as usize % p.rows.max(1);
++                                // Both original five-row damage fires omit fps. Respect mod overrides.
++                                let fps = if p.fps == 0 { 10 } else { p.fps };
++                                let frame = (now as u64 * u64::from(fps) / 1000) as usize % p.rows.max(1);
+                                 // 0x420083: the fire's priority is the building's + 1.
+                                 shown.push(((name, 100), frame, at, 101));
+                             }
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index f741677..00130c4 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -23,6 +23,7 @@ struct Picture {
+ }
+ /// The pictures of a trunk image: tree and shadow, their sizes and anchors.
+ struct Trunk {
++    hit: std::sync::Arc<world::BuildingHit>,
+     images: [Handle<Image>; 2],
+     sizes: [Vec2; 2],
+     anchors: [[f32; 2]; 2],
+@@ -167,6 +168,9 @@ fn signature(s: &Scene, i: usize) -> Signature {
+             disguise.class, disguise.civilization, disguise.owner
+         ));
+     }
++    if o.class == world::class::WATCHER && actor.is_some_and(|a| a.watching) {
++        key.push_str(":watching");
++    }
+     if actor.is_some_and(|a| a.effect_until > sim.ticks) {
+         key.push_str(":cloak");
+     }
+@@ -445,10 +449,12 @@ fn synchronize(
+                     .each_ref()
+                     .map(|b| Vec2::new(b.width as f32, b.height as f32));
+                 let mut images = world.resource_mut::<Assets<Image>>();
++                let hit = std::sync::Arc::new(world::BuildingHit::new(&pictures[0]));
+                 let images = pictures.map(|b| images.add(gpu_image(b)));
+                 renderer.trunks.insert(
+                     value,
+                     Trunk {
++                        hit,
+                         images,
+                         sizes,
+                         anchors,
+@@ -457,7 +463,7 @@ fn synchronize(
+             }
+         }
+         let mut drawn = BTreeSet::new();
+-        for (v, e) in s.visuals.iter().zip(&s.visual_entities) {
++        for (v, e) in s.visuals.iter_mut().zip(&s.visual_entities) {
+             if v.object != usize::MAX || !v.tree {
+                 continue;
+             }
+@@ -468,8 +474,10 @@ fn synchronize(
+                 }
+             } else if fresh.contains(&c) {
+                 let value = (s.grid.cells[c] >> 11) as usize;
+-                let image =
+-                    renderer.trunks[&value].images[usize::from(v.layer == Layer::Shadow)].clone();
++                let trunk = &renderer.trunks[&value];
++                let k = usize::from(v.layer == Layer::Shadow);
++                v.building_hit = (k == 0).then(|| trunk.hit.clone());
++                let image = trunk.images[k].clone();
+                 if let Some(mut sprite) = world.get_mut::<Sprite>(*e) {
+                     sprite.image = image;
+                 }
+@@ -492,7 +500,7 @@ fn synchronize(
+                 let size = trunk.sizes[k];
+                 let v = ObjectVisual {
+                     animation_bounds: None,
+-                    building_hit: None,
++                    building_hit: (k == 0).then(|| trunk.hit.clone()),
+                     object: usize::MAX,
+                     image: 0,
+                     top_left: [x - ax, y + ay],
+diff --git a/src/frontend/hd_text.rs b/src/frontend/hd_text.rs
+index 55d32c4..f5f7f01 100644
+--- a/src/frontend/hd_text.rs
++++ b/src/frontend/hd_text.rs
+@@ -70,6 +70,7 @@ fn picture(op: &TextOp, width: u32, height: u32) -> Option<Image> {
+     let (pw, ph) = (width.max(1), height.max(1));
+     let mut data = vec![0u8; (pw * ph * 4) as usize];
+     let top = (ph as i32 - h as i32) / 2;
++    let white = op.color.iter().all(|&channel| channel >= 235);
+     for y in 0..ph {
+         let sy = y as i32 - top;
+         if !(0..h as i32).contains(&sy) {
+@@ -86,10 +87,12 @@ fn picture(op: &TextOp, width: u32, height: u32) -> Option<Image> {
+                 + cover[(row + x1) as usize] as f32 * t;
+             let at = ((y * pw + x) * 4) as usize;
+             data[at..at + 3].copy_from_slice(&op.color);
+-            data[at + 3] = c.round() as u8;
++            // Retain the antialiased edge but restore partially covered white strokes.
++            let alpha = if white { c + 0.35*c*(1.0-c/255.0) } else { c };
++            data[at + 3] = alpha.round() as u8;
+         }
+     }
+-    Some(Image::new(
++    let mut image = Image::new(
+         Extent3d {
+             width: pw,
+             height: ph,
+@@ -99,7 +102,10 @@ fn picture(op: &TextOp, width: u32, height: u32) -> Option<Image> {
+         data,
+         TextureFormat::Rgba8UnormSrgb,
+         RenderAssetUsages::RENDER_WORLD,
+-    ))
++    );
++    // The texture is rasterized at the final physical pixel size.
++    image.sampler = bevy::image::ImageSampler::nearest();
++    Some(image)
+ }
+ 
+ /// Lays the sharp texts out as pictures over their interface pictures.
+diff --git a/src/frontend/mission.rs b/src/frontend/mission.rs
+index 3caf92b..eeabc2c 100644
+--- a/src/frontend/mission.rs
++++ b/src/frontend/mission.rs
+@@ -2466,7 +2466,7 @@ pub fn mission_input(
+                 ui.hud.selected.clear();
+                 let wood = scene.mission.simulation.as_ref();
+                 ui.hud.tree = Some((cell, wood.map_or(100, |s| selection::tree_wood(s, cell))));
+-            } else if !ui.hud.selected.is_empty() {
++            } else if !shift || !ui.hud.selected.is_empty() {
+                 ui.hud.tree = None;
+             }
+             ui.hud.selection_changed();
+@@ -2801,13 +2801,20 @@ pub fn update_overlay(
+         return;
+     };
+     let surface = Surface::of(&window);
+-    let selected_bounds = ui.hud.selected.iter().filter_map(|&index| {
++    let mut selected_bounds = ui.hud.selected.iter().filter_map(|&index| {
+         let v=scene.visuals.iter().find(|v|v.layer==Layer::Body && v.object==index)?;
+         if let Some([dx,dy,w,h])=v.animation_bounds {
+             return Some([v.bounds[0]+dx,v.bounds[1]+dy,w,h]);
+         }
+         Some(v.bounds)
+     }).collect::<Vec<_>>();
++    if let (true, Some((cell, _))) = (ui.hud.selected.is_empty(), ui.hud.tree)
++        && selection::standing_tree(&scene.library, &scene.grid, cell)
++    {
++        let x = (cell % scene.side) as f32 * 32.;
++        let y = -((cell / scene.side) as f32) * 32.;
++        selected_bounds.push([x, y - 32., 32., 32.]);
++    }
+     if overlay.selection != ui.hud.selected
+         || overlay.generation != loaded.generation
+         || overlay.outline_bounds.len() != selected_bounds.len()
+diff --git a/src/frontend/mod.rs b/src/frontend/mod.rs
+index f1fe9fb..c7191cb 100644
+--- a/src/frontend/mod.rs
++++ b/src/frontend/mod.rs
+@@ -1134,7 +1134,7 @@ fn present(
+                     )
+                 });
+                 if !same {
+-                    renew_image(&mut images, &mut sprite, ui_image(bitmap, layout.crisp));
++                    renew_image(&mut images, &mut sprite, ui_image(bitmap, true));
+                 }
+             }
+             presented.hud_key = key;
+diff --git a/src/frontend/scene.rs b/src/frontend/scene.rs
+index b94ee63..6f145f3 100644
+--- a/src/frontend/scene.rs
++++ b/src/frontend/scene.rs
+@@ -785,6 +785,16 @@ pub fn animate(
+                     }
+                     let (cells, px) = retzar::gameplay::walk_progress(sim, i);
+                     let rows = a.timeline.ends().len().max(1) as u64;
++                    if scene.mission.objects.get(i).is_some_and(|o|
++                        o.civilization == retzar::world::SLAVS && o.class_name() == "trader")
++                    {
++                        // Carry the fractional frame across cell boundaries. At 75 px/s
++                        // the 24 poses cover 93.6 px, not 24 integer steps of 3 px.
++                        let distance = u64::from(cells)*32 + u64::from(px);
++                        let cycle = (a.timeline.duration_ms * length as u64).max(1);
++                        let frame = distance * rows * 1000 / cycle;
++                        return ((a.start as u64 + frame) % rows) as usize;
++                    }
+                     let per = (a.timeline.duration_ms * length as u64 / (rows * 1000)).max(1);
+                     let walked = (cells as u64 * (32 / per) + px as u64 / per) % rows;
+                     // Waiting on a blocked cell a land unit holds its frame;
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 1094d1d..f7b314c 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -18,6 +18,8 @@ use std::{
+ };
+ 
+ pub const TICK_MS: u64 = 50;
++pub const EYE_WAIT: u64 = 10_000 / TICK_MS;
++const REACTION_RANGE: u16 = 8;
+ pub const HEN_MEAT: u16 = 100;
+ pub const EGG_INTERVAL: u64 = 60_000 / TICK_MS;
+ pub fn seconds_to_egg(age_ticks: u64) -> u64 {
+@@ -2505,7 +2507,7 @@ fn sync(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary) {
+     for (o, state) in m.objects.iter().zip(sim.objects.iter_mut()) {
+         // Cows use mana for their 50-unit milk reservoir. Recover missing
+         // capacity in old maps/saves without refilling an already empty cow.
+-        if o.class == class::LESZY && state.max_mana == 0 {
++        if matches!(o.class, class::MAGE | class::LESZY) && state.max_mana == 0 {
+             state.max_mana = 100;
+             state.mana = state.mana.min(100);
+         }
+@@ -3654,7 +3656,7 @@ fn issue_as(
+                 }
+                 "sl_eye" | "stop" | "stand_ground" | "hold_steady" => {
+                     if actual=="sl_eye" {let a=&mut sim.gameplay.actors[i];
+-                        if o.class!=class::WATCHER || a.eye_ready>sim.ticks || a.walk.is_some() || sim.objects[i].order==OrderState::Moving {return Err(crate::chram::text("Zwiadowca musi stać, a Oko musi być gotowe").into());}
++                        if o.class!=class::WATCHER || a.eye_ready>sim.ticks || a.walk.as_ref().is_some_and(|w| w.due_ms > sim.ticks*TICK_MS) {return Err(crate::chram::text("Zwiadowca musi stać, a Oko musi być gotowe").into());}
+                         a.watching=true;
+                     }
+                     // A human kingdom's stopped unit holds its place for a
+@@ -4593,6 +4595,13 @@ fn issue_as(
+                                 .map(|x| [x.x, x.y])
+                         })
+                         .unwrap_or([o.x, o.y]);
++                    if !req.append && matches!(o.class, class::MAGE | class::LESZY)
++                        && matches!(&sim.gameplay.actors[i].intent, Some(Intent::Cast { key: old, .. })
++                            if charges_summon(old) && old != key)
++                    {
++                        let state = &mut sim.objects[i];
++                        state.mana = state.mana.min(100);
++                    }
+                     set_order(
+                         sim,
+                         i,
+@@ -4604,7 +4613,7 @@ fn issue_as(
+                         },
+                         req.append,
+                     )?;
+-                    if charges_summon(key) && matches!(&sim.gameplay.actors[i].intent,
++                    if !matches!(o.class, class::MAGE | class::LESZY) && charges_summon(key) && matches!(&sim.gameplay.actors[i].intent,
+                         Some(Intent::Cast{key: active,..}) if active == key) {
+                         let state = &mut sim.objects[i];
+                         state.max_mana = state.max_mana.max(cost);
+@@ -4616,6 +4625,7 @@ fn issue_as(
+         })();
+         match result {
+             Ok(()) => {
++                sync_mana_limit(sim, m, c, i);
+                 accepted += 1;
+                 // 0x4f31cf: every unit of an order given to several forms a
+                 // group, except for Dig (program 7, the fields).
+@@ -4628,11 +4638,11 @@ fn issue_as(
+             }
+             Err(e) => failure = Some(e),
+         }
+-        // Except for group creature summons, placement and spells use one executor, rather than charging every selected worker;
++        // Except for group creature summons and Perun, placement and spells use one executor, rather than charging every selected worker;
+         // a research runs once, in the first of several selected buildings that
+         // takes it (a selection of buildings is this version's).
+         if accepted > 0
+-            && (actual == "build" || (actual.starts_with("spell ") && !actual.strip_prefix("spell ").is_some_and(creature_order)) || actual == "technology")
++            && (actual == "build" || (actual.starts_with("spell ") && !actual.strip_prefix("spell ").is_some_and(|k| creature_order(k.trim()) || k.trim()=="sl_perun")) || actual == "technology")
+         {
+             break;
+         }
+@@ -11720,6 +11730,21 @@ fn creature_order(key:&str)->bool {
+ pub fn channeling_creature(a:&Actor)->bool {
+     matches!(&a.intent,Some(Intent::Cast{key,..}) if charges_summon(key) || key=="spell_raisedead")
+ }
++// Do not retain the raised pool after a cast, STOP, movement or an old save.
++// Only the active order can raise the limit. Queued casts do not precharge.
++fn sync_mana_limit(sim: &mut Simulation, m: &MissionWorld, c: &Catalog, i: usize) {
++    let o = &m.objects[i];
++    if !matches!(o.class, class::MAGE | class::LESZY) { return; }
++    let actor = &sim.gameplay.actors[i];
++    let limit = match &actor.intent {
++        Some(Intent::Cast { key, .. }) if actor.pose_until.is_none() && charges_summon(key) =>
++            spell_parameters(c, m, o, key).1.max(100),
++        _ => 100,
++    };
++    let state = &mut sim.objects[i];
++    state.max_mana = limit;
++    state.mana = state.mana.min(limit);
++}
+ fn charges_summon(key: &str) -> bool {
+     key=="sl_forest" || creature_order(key)
+ }
+@@ -11727,7 +11752,7 @@ fn charges_summon(key: &str) -> bool {
+ /// Native 0x4721e0 range dispatch and 0x4723e0 mana dispatch. Summoning
+ /// costs are supplied by the civilization's creature row, not a flat spell price.
+ fn spell_parameters(c: &Catalog, m: &MissionWorld, o: &MapObject, key: &str) -> (u32, u16) {
+-    match key {"sl_forest"=>return (10,300),"sl_rite"=>return (8,100),"sl_reaction"=>return (4,100),"sl_leszy"=>return (4,LESZY_MANA),"sl_perun"=>return (10,50),"sl_mist"=>return (8,40),"sl_roots"=>return (8,100),_=>{}}
++    match key {"sl_forest"=>return (10,300),"sl_rite"=>return (8,100),"sl_reaction"=>return (u32::from(REACTION_RANGE),100),"sl_leszy"=>return (4,LESZY_MANA),"sl_perun"=>return (10,50),"sl_mist"=>return (8,40),"sl_roots"=>return (8,100),_=>{}}
+     let range = match key {
+         "spell_firerain" => 14,
+         "spell_lightning" | "spell_freeze" | "spell_berserk" => 12,
+@@ -12404,7 +12429,7 @@ fn pagan_reaction(sim:&mut Simulation,m:&mut MissionWorld,g:&MapGrid,lib:&Object
+     let Some(j)=target.filter(|&j|reaction_target(sim,m,owner,j)) else {finish(sim,i);return};
+     let dest=[m.objects[j].x,m.objects[j].y];
+     let active=sim.gameplay.actors[i].action_image=="image_reaction";
+-    let range=4;
++    let range=REACTION_RANGE;
+     if m.objects[i].x.abs_diff(dest[0]).max(m.objects[i].y.abs_diff(dest[1]))>range {
+         if active || (!approach(sim,m,g,lib,i,dest,u32::from(range)) && unreachable(sim,i)) {finish(sim,i);}
+         return;
+@@ -13498,11 +13523,7 @@ fn step(
+         if !alive(&m.objects[i]) {
+             continue;
+         }
+-        if m.objects[i].class == class::LESZY && sim.objects[i].max_mana > 100
+-            && !matches!(&sim.gameplay.actors[i].intent,Some(Intent::Cast{key,..}) if key=="sl_forest") {
+-            sim.objects[i].max_mana = 100;
+-            sim.objects[i].mana = sim.objects[i].mana.min(100);
+-        }
++        sync_mana_limit(sim, m, c, i);
+         // 0x4ebba9: a ninja hidden on its own mana pays 1 when its
+         // invisibility's timer comes and stays hidden 2000 ms more; without
+         // mana, or once revealed, it is seen again.
+@@ -13643,6 +13664,10 @@ fn step(
+         {
+             sim.objects[i].order = OrderState::Idle;
+         }
++        if sim.objects[i].max_mana > 100 && (sim.gameplay.actors[i].pose_until.is_some()
++            || !channeling_creature(&sim.gameplay.actors[i])) {
++            sync_mana_limit(sim, m, c, i);
++        }
+         // A unit whose program ended runs the default program at once.
+         if crate::selection::unit(&m.objects[i]) && alive(&m.objects[i]) {
+             let a = &sim.gameplay.actors[i];
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 5d7d0fa..ca44279 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -403,3 +403,28 @@ fn patch173_legacy_duplicate_and_localized_names() {
+     assert!(!crate::chram::research_hint("te_cannontower").unwrap().contains("artyleryjsk"));
+     crate::lang::set(original_language);
+ }
++
++#[test]
++fn review174_mana_and_reaction() {
++    for civ in 1..=4 {
++        let (c,_,m,_,mut sim) = magic165_fixture(civ,class::MAGE);
++        sim.objects[0].mana = 240;
++        sim.objects[0].max_mana = 800;
++        sync_mana_limit(&mut sim,&m,&c,0);
++        assert_eq!((sim.objects[0].mana,sim.objects[0].max_mana),(100,100));
++        assert_eq!(spell_parameters(&c,&m,&m.objects[0],"sl_reaction"),(8,100));
++        if civ == 3 || civ == 4 {
++            let summon = if civ == 3 { "spell_spawndragon" } else { "sl_leszy" };
++            sim.gameplay.actors[0].intent = Some(Intent::Cast {
++                key: summon.to_owned(), cell:[13,10], target:None,
++            });
++            sync_mana_limit(&mut sim,&m,&c,0);
++            assert_eq!(sim.objects[0].max_mana,800);
++            sim.objects[0].mana = 640;
++            sim.gameplay.actors[0].intent = Some(Intent::Move([10,11]));
++            sync_mana_limit(&mut sim,&m,&c,0);
++            assert_eq!((sim.objects[0].mana,sim.objects[0].max_mana),(100,100));
++        }
++    }
++    assert_eq!(EYE_WAIT*TICK_MS,10_000);
++}
+diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
+index d126f1c..d12988c 100644
+--- a/src/gameplay/movement.rs
++++ b/src/gameplay/movement.rs
+@@ -1445,7 +1445,12 @@ fn step(
+         None => step_ms(sim, lib, &m.objects[i], i),
+     };
+     let step_ms = rite_step_ms(sim, i, step_ms);
+-    if sim.gameplay.actors[i].watching {let a=&mut sim.gameplay.actors[i];a.watching=false;a.eye_ready=sim.ticks+60000/TICK_MS;}
++    if m.objects[i].class == class::WATCHER {
++        // Each actual step pushes readiness to ten seconds after arrival.
++        let a = &mut sim.gameplay.actors[i];
++        a.watching = false;
++        a.eye_ready = (t + 32 * step_ms as u64).div_ceil(TICK_MS) + EYE_WAIT;
++    }
+     position(&mut m.objects[i], next);
+     // 0x500da0: into another sector, the head of its list at once, as it
+     // takes the cell.
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index 29b2077..5ad8799 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -1703,7 +1703,7 @@ fn slavic_test17_scout_and_bonuses() {
+     issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("sl_eye",vec![i])).unwrap();
+     sim.refresh_visibility(&m,None);assert!(sim.fog.at(56,33).1);
+     issue(&mut sim,&mut m,&g,&lib,&c,&request("move",vec![i],[39,33],None)).unwrap();
+-    ticks(&mut sim,&mut m,&mut g,&lib,&c,25);assert!(!sim.gameplay.actors[i].watching);assert!(sim.gameplay.actors[i].eye_ready>sim.ticks+1100);
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,25);assert!(!sim.gameplay.actors[i].watching);assert!(sim.gameplay.actors[i].eye_ready > sim.ticks);
+     let mut o=m.objects[i].clone();
+     for typ in [class::SLINGER,class::JAVELIN,class::WATCHER,39,40,41,25,42,43,19,20,21,23,24,class::MAGE,class::TRIBAL] {
+         o.class=typ;assert_eq!(ObjectState::live_bonus(&o,&["te_sl_tips".into()])[0],u32::from(matches!(typ,class::SLINGER|class::JAVELIN|class::WATCHER|39..=42|25)));
+@@ -2731,13 +2731,13 @@ fn hf2_all_orders(){
+         ticks(&mut sim,&mut m,&mut g,&lib,&c,2);
+         for &i in &ids {assert!(channeling_creature(&sim.gameplay.actors[i]),"{key}");}
+         issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("stop",ids.clone())).unwrap();
+-        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"stop {key}");}
++        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"stop {key}"); assert_eq!(sim.objects[i].max_mana,100);}
+         let wood=m.kingdoms[0].resources[3];
+         for &i in &ids {sim.objects[i].mana=100.min(cost);sim.objects[i].max_mana=100;}
+         issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
+         for &i in &ids {assert!(channeling_creature(&sim.gameplay.actors[i]));assert_eq!(sim.objects[i].max_mana,100.max(cost));}
+         ticks(&mut sim,&mut m,&mut g,&lib,&c,(cost.saturating_sub(100) as u64)*10+180);
+-        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"end {key}");}
++        for &i in &ids {assert!(!channeling_creature(&sim.gameplay.actors[i]),"end {key}"); assert_eq!(sim.objects[i].max_mana,100);}
+         if tree {assert!(tree_at(&g,&lib,p));assert!(sim.gameplay.planted_trees.contains(&(24*g.side+26)));}
+         else {
+             let locations=m.objects.iter().filter(|o|o.class==kind && o.owner==1).map(|o|(o.x,o.y)).collect::<Vec<_>>();
+@@ -2778,3 +2778,64 @@ fn hf2_summoning_books(){
+     }
+     assert_eq!(checked,5);
+ }
++
++#[test]
++#[ignore = "Requires the installed original game archives"]
++fn review174_eye_rest_after_each_move() {
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    let i=new_unit(&mut sim,&mut m,&lib,class::WATCHER,1,4,[33,33]).unwrap();
++    let eye=Request::command("sl_eye",vec![i]);
++    issue(&mut sim,&mut m,&g,&lib,&c,&eye).unwrap();
++    for dest in [[34,33],[33,33]] {
++        issue(&mut sim,&mut m,&g,&lib,&c,&request("move",vec![i],dest,None)).unwrap();
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,30);
++        assert_eq!([m.objects[i].x,m.objects[i].y],dest);
++        assert!(!sim.gameplay.actors[i].watching);
++        let deadline=sim.gameplay.actors[i].eye_ready;
++        assert_eq!(EYE_WAIT,200);
++        assert!(deadline>sim.ticks && deadline<=sim.ticks+EYE_WAIT);
++        let wait=deadline-sim.ticks-1;
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,wait);
++        assert!(issue(&mut sim,&mut m,&g,&lib,&c,&eye).is_err());
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,1);
++        issue(&mut sim,&mut m,&g,&lib,&c,&eye).unwrap();
++        assert!(sim.gameplay.actors[i].watching);
++    }
++}
++
++#[test]
++#[ignore = "Requires the installed original game archives"]
++fn review174_perun_and_wood() {
++    let (c,lib,mut m,g,mut sim)=setup(4);
++    m.game_rules.no_fog=true;
++    m.rules[0].initial_researches.push("te_sl_perun".into());
++    let a=new_unit(&mut sim,&mut m,&lib,class::MAGE,1,4,[16,30]).unwrap();
++    let b=new_unit(&mut sim,&mut m,&lib,class::MAGE,1,4,[16,31]).unwrap();
++    let target=new_unit(&mut sim,&mut m,&lib,class::FARM,2,1,[22,30]).unwrap();
++    for i in [a,b] { sim.objects[i].mana=100; }
++    issue(&mut sim,&mut m,&g,&lib,&c,&request("sl_perun",vec![a,b],[22,30],Some(target))).unwrap();
++    for i in [a,b] {
++        assert!(matches!(&sim.gameplay.actors[i].intent,Some(Intent::Cast{key,..}) if key=="sl_perun"));
++    }
++    let j=spawn_resources(&mut sim,&mut m,&g,&lib,[27,30],3,100,"item_wood").unwrap();
++    assert_eq!(lib.icon_for(&m.objects[j]),Some("wood"));
++}
++
++#[test]
++#[ignore = "Requires the installed original game archives"]
++fn review174_mana_limit_for_every_civilization() {
++    for (civ,key) in [(1,"spell_spawnstonegolem"),(2,"spell_spawnjin"),(3,"spell_spawndragon"),(4,"sl_leszy")] {
++        let (c,lib,mut m,mut g,mut sim)=setup(civ);
++        m.cheats.no_tech=true;
++        let i=new_unit(&mut sim,&mut m,&lib,class::MAGE,1,civ,[24,24]).unwrap();
++        sim.objects[i].max_mana=800;
++        sim.objects[i].mana=240;
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,1);
++        assert_eq!((sim.objects[i].max_mana,sim.objects[i].mana),(100,100));
++        issue(&mut sim,&mut m,&g,&lib,&c,&request(key,vec![i],[26,24],None)).unwrap();
++        ticks(&mut sim,&mut m,&mut g,&lib,&c,100);
++        assert!(sim.objects[i].mana>100,"{key}");
++        issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("stop",vec![i])).unwrap();
++        assert_eq!((sim.objects[i].max_mana,sim.objects[i].mana),(100,100));
++    }
++}
+diff --git a/src/hud.rs b/src/hud.rs
+index cdb9c02..669003e 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -37,6 +37,66 @@ pub struct ClassStats {
+     pub resistance: Option<u32>,
+ }
+ 
++const SLAVIC_PORTRAITS: [&str; 25] = [
++    "ballista","bear","boar","catapult","cow","fishing_boat","heavyhorse","hen",
++    "hulk","javelin","lancer","leszy","mage","peon","priest","raven","retainer",
++    "rider","shieldman","slinger","trader","tribal","watcher","wolf","xebec",
++];
++
++// The right column is an alpha-gated shade number. Never recolor by hue.
++fn install_slavic_portraits(icons: &mut BTreeMap<String, Bitmap>, palette: &[u8]) -> Result<()> {
++    let sheet = Bitmap::decode_png(include_bytes!("portraits174.png"))?;
++    if (sheet.width, sheet.height) != (96, 48 * SLAVIC_PORTRAITS.len() as u32) {
++        return Err(invalid("Invalid Slavic portrait atlas"));
++    }
++    let base = 14 + crate::u32_at(palette, 14)? as usize + 112 * 4;
++    let ramps = palette.get(base..base + 8 * 64).ok_or("Missing player shades")?;
++    for (row, name) in SLAVIC_PORTRAITS.iter().enumerate() {
++        let face = sheet.crop(0, 48 * row as u32, 48, 48)?;
++        let mask = sheet.crop(48, 48 * row as u32, 48, 48)?;
++        for (slot, ramp) in ramps.chunks_exact(64).enumerate() {
++            let mut image = face.clone();
++            for (p, m) in image.rgba.chunks_exact_mut(4).zip(mask.rgba.chunks_exact(4)) {
++                if m[3] != 0 {
++                    let j = 4 * usize::from(m[0] / 17);
++                    p[..3].copy_from_slice(&[ramp[j+2], ramp[j+1], ramp[j]]);
++                }
++            }
++            icons.insert(format!("portrait_{name}_{slot}"), image);
++        }
++    }
++    Ok(())
++}
++
++#[test]
++fn review174_portraits_all_colors() {
++    let mut pal = vec![0u8; 54 + 256*4];
++    pal[14] = 40;
++    for i in 0..128 {
++        let j = 54 + (112+i)*4;
++        pal[j..j+3].copy_from_slice(&[23, i as u8, 201]);
++    }
++    let mut icons = BTreeMap::new();
++    install_slavic_portraits(&mut icons, &pal).unwrap();
++    assert_eq!(icons.len(), 200);
++    let mut colored = 0;
++    for name in SLAVIC_PORTRAITS {
++        assert!(CLASSES.contains(&name), "{name}");
++        let a = &icons[&format!("portrait_{name}_0")];
++        let b = &icons[&format!("portrait_{name}_7")];
++        let mut changed = false;
++        for (l,r) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
++            if l != r {
++                changed = true;
++                assert_eq!(r, &[201,l[1]+112,23,l[3]]);
++            }
++        }
++        if changed { colored += 1; }
++        if name == "trader" || name == "peon" { assert!(changed); }
++    }
++    assert_eq!(colored, 19);
++}
++
+ /// The source artwork and coordinates are the original LAYOUT800L/R.
+ pub struct HudSkin {
+     left: Bitmap,
+@@ -431,40 +491,7 @@ impl HudSkin {
+                 slavic_buildings.insert(format!("detail_{name}_{slot}"),icon);
+             }
+         }
+-        for name in ["boar","raven","wolf","bear"] {
+-            let path = if name == "bear" { "IMAGES/UNIT/BEAR IDLE.RLE".to_owned() }
+-                       else { format!("IMAGES/CHRAM/{name}_IDLE.RLE") };
+-            let bytes = a.get(&path)?;
+-            let colored = matches!(name, "mage" | "priest" | "leszy");
+-            for slot in 0..if colored { 8 } else { 1 } {
+-                let sheet = crate::sprite::SpriteSheet::decode_for(&bytes, colored.then_some(slot))?;
+-                let frame = sheet.frame(1.min(sheet.columns-1), 0)?;
+-                slavic_buildings.insert(format!("portrait_{name}_{slot}"),
+-                    if colored || matches!(name, "wolf" | "boar") { closeup_portrait(&frame, 60)? } else { fitted_portrait(&frame)? });
+-            }
+-        }
+-        for name in crate::army::UNITS.iter().map(|x|x.0).chain(["peon","mage","priest","leszy"]) {
+-            let path=match name{
+-                "peon"=>"IMAGES/SL_PEON/IDLE.RLE".into(),
+-                "mage"|"priest"|"leszy"=>format!("IMAGES/CHRAM/{name}_IDLE.RLE"),
+-                _=>format!("IMAGES/ARMY/{name}_IDLE.RLE")};
+-            let data=a.get(&path)?;
+-            for slot in 0..8 {
+-                let mut sheet=crate::infantry::load(&path,&data,Some(slot),a)?;
+-                if !crate::sprite::SpriteSheet::is_indexed(&data) && let Some(kind)=crate::chram::cloth_kind(&path){
+-                    crate::chram::tint_cloth(&mut sheet,kind,slot,&palette)?;
+-                }
+-                let mut frame=sheet.frame(0,0)?;
+-                frame.slavic_body(&path.to_ascii_lowercase());
+-                for pixel in frame.rgba.chunks_exact_mut(4){if pixel[3]<128 {pixel.fill(0);}}
+-                let height=match name{
+-                    "heavyhorse"|"lancer"|"retainer"|"rider"=>42,
+-                    "peon"|"mage"|"priest"|"leszy"=>55,
+-                    _=>58,
+-                };
+-                slavic_buildings.insert(format!("portrait_{name}_{slot}"),closeup_portrait(&frame,height)?);
+-            }
+-        }
++        install_slavic_portraits(&mut slavic_buildings, &palette)?;
+         if crate::world::slavic_fortifications_enabled(){
+             for slot in 0..8 {
+                 let gate=crate::slavic_art::fortification_picture("gate0_anim",a,Some(slot))?.frame(0,8)?;
+@@ -473,8 +500,6 @@ impl HudSkin {
+                 slavic_buildings.insert(format!("detail_wall_stone_{slot}"),building_portrait(&wall)?);
+             }
+         }
+-        let hen = Bitmap::decode_png(crate::runtime_art::bytes("art/slavs/hen_walk.png"))?.crop(24,0,24,23)?;
+-        slavic_buildings.insert("portrait_hen_0".into(), fitted_portrait(&hen)?);
+         let meat = Bitmap::decode(&a.get("IMAGES/ITEMS/ITEM_MEAT.BMP")?, true)?;
+         slavic_buildings.insert("item_meat".into(), fitted_portrait(&meat)?);
+         slavic_buildings.insert("sl_chicken_meat".into(), Bitmap::decode_png(crate::runtime_art::bytes("art/chram/drumstick.png"))?);
+@@ -692,7 +717,7 @@ impl HudSkin {
+         }
+         if o.civilization == crate::world::SLAVS {
+             let name = o.class_name();
+-            let slot = if matches!(name, "mage" | "priest" | "leszy" | "peon") || crate::army::family(o.class).is_some() {view.mission.color_slot(o.owner).unwrap_or(0)} else {0};
++            let slot = view.mission.color_slot(o.owner).unwrap_or(0).min(7);
+             let key = if o.building() && (crate::world::ot_indexed(name).is_some() || matches!(name,"wall_stone"|"gate_stone")){
+                 format!("detail_{name}_{}",view.mission.color_slot(o.owner).unwrap_or(0))
+             } else if o.building(){ name.to_owned() } else {format!("portrait_{name}_{slot}")};
+@@ -2348,12 +2373,12 @@ pub fn commands(
+                 if let Some(sim) = &mission.simulation {
+                     for &i in &state.selected {
+                         if let Some(a) = sim.gameplay.actors.get(i) {
+-                            if a.eye_ready > sim.ticks {
+-                                requirements.push(format!("{}: {} s", crate::chram::text("Odnowienie"), (a.eye_ready - sim.ticks).div_ceil(20)));
++                            if a.walk.as_ref().is_some_and(|w| w.due_ms > sim.ticks*crate::gameplay::TICK_MS) {
++                                requirements.push(crate::chram::text("Zwiadowca musi stać w miejscu").into());
+                                 break;
+                             }
+-                            if a.walk.is_some() || sim.objects[i].order == crate::simulation::OrderState::Moving {
+-                                requirements.push(crate::chram::text("Zwiadowca musi stać w miejscu").into());
++                            if a.eye_ready > sim.ticks {
++                                requirements.push(format!("{}: {} s", crate::chram::text("Odnowienie"), (a.eye_ready - sim.ticks).div_ceil(20)));
+                                 break;
+                             }
+                         }
+@@ -3929,7 +3954,7 @@ pub fn object_statistics(
+     }
+     if o.class==class::WATCHER && let Some(sim)=&mission.simulation {
+         let a=&sim.gameplay.actors[index];let left=a.eye_ready.saturating_sub(sim.ticks).div_ceil(20);
+-        rows.insert(0,("sl_eye",if a.watching{crate::chram::text("Czuwa").into()}else if left>0{format!("{left} s")}else{crate::chram::text("Gotowe").into()}));
++        rows.insert(0,("sl_eye",if a.watching{crate::chram::text("Czuwa").into()}else if a.walk.as_ref().is_some_and(|w| w.due_ms>sim.ticks*crate::gameplay::TICK_MS){"—".into()}else if left>0{format!("{left} s")}else{crate::chram::text("Gotowe").into()}));
+     }
+     if state.max_mana > 0 {
+         rows.push(("mannaicon", format!("{}/{}", state.mana, state.max_mana)));
+@@ -4128,7 +4153,18 @@ pub fn render(skin: &MenuSkin, classic: &HudSkin, base: Bitmap, v: HudView<'_>)
+         let key = if order=="magicworkshop" && v.state.selected.first().is_some_and(|&i|v.mission.objects[i].civilization==crate::world::SLAVS) { "sl_grove" } else if order == "cathedral" && v.state.selected.first().is_some_and(|&i| v.mission.objects[i].civilization == crate::world::SLAVS) {
+             "sl_cathedral"
+         } else { order.strip_prefix("te_").unwrap_or(order) };
+-        let (image, source) = if let Some(icon)=classic.slavic_buildings.get(key).filter(|_|key=="hen" || key.starts_with("sl_") || key.starts_with("ot_formation")) {
++        let recruitment = v.state.selected.first().and_then(|&id| {
++            let building = v.mission.objects.get(id)?;
++            if building.civilization != crate::world::SLAVS || !building.building() { return None; }
++            let mut action = classic.orders.get(order, "action")?.split_whitespace();
++            if !action.next()?.eq_ignore_ascii_case("create") { return None; }
++            let name = action.next()?.to_ascii_lowercase();
++            let slot = v.mission.color_slot(building.owner).unwrap_or(0).min(7);
++            classic.slavic_buildings.get(&format!("portrait_{name}_{slot}"))
++        });
++        let (image, source) = if let Some(icon) = recruitment {
++            (icon, whole(icon))
++        } else if let Some(icon)=classic.slavic_buildings.get(key).filter(|_|key=="hen" || key.starts_with("sl_") || key.starts_with("ot_formation")) {
+             (icon, whole(icon))
+         } else { (image, column(image, icons, list[index].icon as i32)) };
+         blit(
+@@ -4317,8 +4353,6 @@ fn hints(
+             w: play.w - 20,
+             h: line_height * lines,
+         };
+-        let ink=hint_lines.iter().take(lines as usize).map(|s|skin.small.measure(s)).max().unwrap_or(0) as i32;
+-        shade(b,Rect{x:r.x-4,y:r.y-2,w:ink.min(r.w)+8,h:r.h+4},192);
+         for (i, line) in hint_lines.iter().take(lines as usize).enumerate() {
+             let at = Rect {
+                 y: r.y + i as i32 * line_height,
+diff --git a/src/infantry.rs b/src/infantry.rs
+index b1ff3cf..25f3e65 100644
+--- a/src/infantry.rs
++++ b/src/infantry.rs
+@@ -38,6 +38,38 @@ pub(crate) fn load(
+             dress(p, w, unit, act, i % sheet.columns);
+         }
+         Ok(sheet)
++    } else if let Some(owner) = slot && SpriteSheet::is_indexed(data)
++        && ["images/army/", "images/chram/", "images/sl_peon/", "images/sl_pack/"]
++            .iter().any(|prefix| lower.starts_with(*prefix))
++    {
++        // Indices 112..239 of these custom sheets store materials, not team ramps.
++        let pal = assets.get("IMAGES/PALETTE.BMP")?;
++        let mut sheet = SpriteSheet::army_frame_colors(data, owner, &pal)?;
++        let w = sheet.image.width as usize;
++        let base = 14 + crate::u32_at(&pal,14)? as usize + 4*(112+16*owner.min(7));
++        let ramp = &pal[base..base+64];
++        let heavy = lower.starts_with("images/army/heavyhorse_");
++        for (frame_no,frame) in sheet.image.rgba.chunks_exact_mut(4*w*sheet.frame_height).enumerate() {
++            let dir = frame_no % sheet.columns;
++            if heavy && (2..=6).contains(&dir) && !lower.contains("_die") {
++                // Modulate the existing cloth only. Wide masked rows on the back
++                // taper towards the neck. Use the local centre to follow the gait.
++                for (y,row) in frame.chunks_exact_mut(4*w).enumerate() {
++                    let mut xs = row.chunks_exact(4).enumerate().filter(|(_,p)| p[3]==254).map(|(x,_)|x);
++                    let Some(l) = xs.next() else {continue};
++                    let r = xs.next_back().unwrap_or(l);
++                    if r-l < 5 {continue;}
++                    for (x,p) in row.chunks_exact_mut(4).enumerate() {
++                        if p[3]!=254 {continue;}
++                        let shade = ramp.chunks_exact(4).position(|q| [q[2],q[1],q[0]] == p[..3]).unwrap_or(7);
++                        let fold = [0,2,3,1,-1,-3,-2][(x+w-(l+r)/2+y/7)%7];
++                        let j = 4*(shade as i32+fold).clamp(1,15) as usize;
++                        p[..3].copy_from_slice(&[ramp[j+2],ramp[j+1],ramp[j]]);
++                    }
++                }
++            }
++        }
++        Ok(sheet)
+     } else {
+         SpriteSheet::decode_for(data, slot)
+     }
+@@ -57,7 +89,7 @@ fn dress(bytes: &mut [u8], width: usize, unit: &str, act: &str, dir: usize) {
+         let (x, y) = (i as i32 % w, i as i32 / w);
+         if p[3] == 254 {
+             mask.push((x, y));
+-            p[3] = 255;
++            // Keep the marker until the world material pass has finished.
+         }
+         count[x as usize] += 1;
+         loc.push((x, y));
+@@ -117,7 +149,7 @@ fn dress(bytes: &mut [u8], width: usize, unit: &str, act: &str, dir: usize) {
+             return;
+         }
+         let i = pixel(x, y);
+-        if unit == "shieldman" && mask.contains(&(x, y)) { return; }
++        if mask.contains(&(x, y)) { return; }
+         if empty && bytes[i + 3] != 0 {
+             return;
+         }
+@@ -221,7 +253,7 @@ fn dress(bytes: &mut [u8], width: usize, unit: &str, act: &str, dir: usize) {
+     for (x, y) in loc {
+         let dy = y - top;
+         let dx = (x - cx).abs();
+-        if dy < 9 || dy > 33 {
++        if dy < 9 || dy > 33 || mask.contains(&(x,y)) {
+             continue;
+         }
+         let i = pixel(x, y);
+diff --git a/src/selection.rs b/src/selection.rs
+index 9c8e15e..651aed6 100644
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -140,7 +140,20 @@ pub fn click(
+         return Some(Pick::Object(i));
+     }
+     let cell = cy as usize * grid.side + cx as usize;
+-    standing_tree(lib, grid, cell).then_some(Pick::Tree(cell))
++    if standing_tree(lib, grid, cell) { return Some(Pick::Tree(cell)); }
++    // A visible crown may extend over the cell above the trunk. Keep the
++    // priority of units, buildings and direct trunk hits. Never pick shadows.
++    visuals.iter().filter(|v| v.tree && v.layer == Layer::Body && v.object == usize::MAX)
++        .filter(|v| v.building_hit.as_ref().is_some_and(|mask|
++            mask.contains(p[0]-v.top_left[0], v.top_left[1]-p[1])))
++        .filter_map(|v| {
++            let x = (v.footprint[0]/32.) as usize;
++            let y = (-(v.footprint[1]+32.)/32.) as usize;
++            let k = y*grid.side+x;
++            (x < grid.side && y < grid.side && standing_tree(lib, grid, k) &&
++             sim.is_none_or(|s| [[0,0],[1,0],[0,1],[1,1]].iter()
++                .all(|d| s.fog.vertex(x+d[0], y+d[1]).1))).then_some(k)
++        }).max().map(Pick::Tree)
+ }
+ /// The object at the world point `p` as the original finds it for a click
+ /// and for the target of a right click or an order (0x4e4280 and 0x4533b0
+diff --git a/src/simulation.rs b/src/simulation.rs
+index cad2777..e3b302c 100644
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -344,7 +344,7 @@ impl ObjectState {
+             } else {
+                 (mana, max_mana)
+             };
+-        let (mana, max_mana) = if o.class == class::LESZY {
++        let (mana, max_mana) = if matches!(o.class, class::LESZY | class::MAGE) {
+             (if max_mana == 0 { 100 } else { mana.min(100) }, 100)
+         } else { (mana, max_mana) };
+         // 0x494f66: `fog_range` of the INI seeds the record's sight; the
+diff --git a/src/world.rs b/src/world.rs
+index 4f815d4..95bdc7f 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -1474,7 +1474,7 @@ pub struct BuildingHit {
+     height: usize,
+ }
+ impl BuildingHit {
+-    fn new(b:&Bitmap)->Self {
++    pub fn new(b:&Bitmap)->Self {
+         let mut bits=vec![0u64; (b.rgba.len()/4).div_ceil(64)];
+         for (i,p) in b.rgba.chunks_exact(4).enumerate() {
+             if p[3]>=128 {bits[i/64]|=1u64<<(i%64);}
+@@ -1886,6 +1886,9 @@ impl ObjectLibrary {
+     }
+     /// The class name alone, even for heroes with their own name.
+     pub fn class_label(&self, o: &MapObject) -> String {
++        if o.class == class::RESITEM && o.custom_image.eq_ignore_ascii_case("item_wood") {
++            return self.locale.label("viewmsg", "Wood");
++        }
+         if o.civilization == SLAVS && slavic_fortifications_enabled() && crate::lang::current() == crate::lang::Language::Polish {
+             match o.class {
+                 class::TOWER_STONE => return "Stołp".into(),
+@@ -2049,6 +2052,9 @@ impl ObjectLibrary {
+             .find(|s| self.images.get(s, "image").is_some())
+     }
+     pub fn icon_for<'a>(&'a self, o: &'a MapObject) -> Option<&'a str> {
++        if o.class == class::RESITEM && o.custom_image.eq_ignore_ascii_case("item_wood") {
++            return Some("wood");
++        }
+         if o.item() {
+             // ITEM_MAGIC's native virtual icon getter (0x464320) resolves
+             // the contained spell through 0x4722c0, independently of the
+@@ -2792,7 +2798,48 @@ pub struct EffectPicture {
+     pub fps: u32,
+     pub anchor: [i32; 2],
+ }
++// Project each opaque vertical slice from its own ground contact. The
++// original Euro shadows fall to the right. Transparent margins, holes and
++// painted soft ground are not part of the caster. No hit mask is generated.
++fn slavic_shadow(body: &Bitmap) -> Bitmap {
++    let (w,h) = (body.width as usize,body.height as usize);
++    let stride = w + h*3/5 + 6;
++    let mut image = Bitmap { width: stride as u32, height: body.height,
++        rgba: vec![0;4*stride*h] };
++    let solid = |x:usize,y:usize| body.rgba[4*(y*w+x)+3] >= 180;
++    for x in 0..w {
++        let Some(base)=(0..h).rev().find(|&y|solid(x,y)) else {continue};
++        for y in 0..=base {
++            if !solid(x,y) {continue;}
++            let lift = base-y;
++            let col = x + 3 + lift*3/5;
++            let row = base - lift*3/5;
++            for k in 0..3 {
++                let at=4*(row*stride+col+k)+3;
++                image.rgba[at]=image.rgba[at].max(if k==1 {116} else {78});
++            }
++        }
++    }
++    image
++}
++
+ impl Builder<'_> {
++    fn cast_shadow(&mut self, body: &ObjectVisual) {
++        let cache = (("slavic-shadow".to_owned(),None),body.image,0);
++        let id = *self.frames.entry(cache).or_insert_with(|| {
++            let frame = slavic_shadow(&self.out.images[body.image]);
++            let id = self.out.images.len();
++            self.out.images.push(frame);
++            id
++        });
++        let mut shade = body.clone();
++        shade.layer = Layer::Shadow;
++        shade.image = id;
++        shade.animation = None;
++        shade.building_hit = None;
++        self.out.visuals.push(shade);
++    }
++
+     /// One object drawn from its class picture: body, shadow and the
+     /// kingdom overlay, each with the class's animation rule.
+     fn object(
+@@ -2827,6 +2874,7 @@ impl Builder<'_> {
+                 v.footprint=[at[0],at[1]-gh,gw,gh];
+                 v.top_left=[x,bottom+h];
+                 v.bounds=[x,bottom,w,h];
++                self.cast_shadow(&v);
+                 self.out.visuals.push(v);
+                 return Ok(());
+             }
+@@ -2999,7 +3047,8 @@ impl Builder<'_> {
+             body.bounds[2] += dx;
+             body.bounds[3] += dy;
+         }
+-        let worker = o.class == class::PEON && o.civilization == SLAVS && rows > 1;
++        let worker = o.civilization == SLAVS && rows > 1
++            && (o.class == class::PEON || section == "sl_pack");
+         if let Some(timeline) = lib.timeline(o, section, columns, rows) {
+             // Scenery animations share one ticker per pace and all start
+             // at their start row (0x4312b0, 0x434640): they run in step.
+@@ -3030,7 +3079,9 @@ impl Builder<'_> {
+         }) {
+             if let Some(native) = section.strip_prefix("eu_base_") { shadow_section = format!("{native}_s"); }
+         }
+-        if !(o.class == class::CASTLE && o.civilization == SLAVS && !site) && lib.images.get(&shadow_section, "image").is_some() {
++        if fort.is_some() && !site && o.flags & (FLAG_DEAD | FLAG_DYING) == 0 {
++            self.cast_shadow(&body);
++        } else if !(o.class == class::CASTLE && o.civilization == SLAVS && !site) && lib.images.get(&shadow_section, "image").is_some() {
+             let shadow = self.sheet(&shadow_section, None)?;
+             let (s_columns, s_rows) = (self.sheets[&shadow].columns, self.sheets[&shadow].rows);
+             let same_grid = s_rows == rows;
+@@ -3213,7 +3264,7 @@ impl Builder<'_> {
+         }
+         let body = lib.place(index, o, &section, o.location());
+         let shadow_section = format!("{section}_s");
+-        let shadow = if lib.images.get(&shadow_section, "image").is_some() {
++        let shadow = if replacement.is_none() && lib.images.get(&shadow_section, "image").is_some() {
+             Some(self.sheet(&shadow_section, None)?)
+         } else {
+             None
+@@ -3233,7 +3284,9 @@ impl Builder<'_> {
+                     });
+                 }
+                 let image = self.frame(&key, col, row);
+-                self.out.visuals.push(ObjectVisual { image, ..body.clone() });
++                let part = ObjectVisual { image, ..body.clone() };
++                if replacement.is_some() { self.cast_shadow(&part); }
++                self.out.visuals.push(part);
+             }
+         }
+         // Flag column by orientation (1, 0, 3, 2 → 0, 2, 4, 6), plus one for stone.
+@@ -3517,15 +3570,18 @@ impl Builder<'_> {
+         let mut frame = self.sheets[key].frame(col, row).unwrap();
+         let path = key.0.to_ascii_lowercase();
+         frame.slavic_body(&path);
++        if path.starts_with("images/army/watcher_") && !path.contains("_s.") && !path.contains("die") {
++            frame = frame.scale_at_feet(107, 111, 66);
++        }
+         if path.starts_with("slavs:fort:native_wall_") {
+             frame = crate::slavic_art::palisade(&frame, path.ends_with("_dest"));
+         }
+         if path == "slavs:fort:stolp" {
+             frame = frame.nearest((frame.width * 118 + 50) / 100, (frame.height * 115 + 50) / 100);
+         }
+-        if path.starts_with("images/chram/mage_") || path.starts_with("images/chram/priest_") {
+-            let (w,h) = ((frame.width*122+50)/100, (frame.height*113+50)/100);
+-            frame = if path.contains("_s.") {frame.resample(w,h)} else {frame.nearest(w,h)};
++        // The mage is already infantry-sized. Keep the priest's ground anchor.
++        if path.starts_with("images/chram/priest_") {
++            frame = frame.scale_at_feet(95, 92, 91);
+         }
+         if (path.starts_with("images/army/") || path.starts_with("images/chram/"))
+             && !path.contains("_s.") && !path.ends_with("_s.rle") && !path.contains("projectile") {
+@@ -3538,6 +3594,12 @@ impl Builder<'_> {
+                 }
+             }
+         }
++        if ["images/army/","images/chram/","images/sl_peon/","images/sl_pack/"]
++            .iter().any(|prefix|path.starts_with(*prefix)) {
++            for p in frame.rgba.chunks_exact_mut(4) {
++                if p[3]==254 {p[3]=255;}
++            }
++        }
+         self.out.images.push(frame);
+         if let Some(Ok(hd)) = self.hd_sheets.get(key).map(|h| h.frame(col, row)) {
+             self.out.hd.insert(id, hd);
+@@ -3796,6 +3858,7 @@ pub fn add_trees(
+     let atlas = TreeAtlas::load(a, biome)?;
+     let [ox, oy] = atlas.anchor;
+     let [sx, sy] = atlas.shadow_anchor;
++    let mut tree_hits = BTreeMap::new();
+     let mut frames = BTreeMap::new();
+     let mut count = 0;
+     for (i, &cell) in grid.cells.iter().enumerate() {
+@@ -3835,7 +3898,8 @@ pub fn add_trees(
+         });
+         out.visuals.push(ObjectVisual {
+             animation_bounds: None,
+-            building_hit: None,
++            building_hit: Some(tree_hits.entry(value).or_insert_with(||
++                std::sync::Arc::new(BuildingHit::new(&out.images[image]))).clone()),
+             object: usize::MAX,
+             image,
+             top_left: [x - ox, y + oy],
+@@ -4312,3 +4376,16 @@ mod tests {
+         assert!(ys.windows(2).all(|w| w[1] <= w[0]));
+     }
+ }
++
++#[test]
++fn review174_shadow_excludes_transparent_pixels() {
++    let mut b=Bitmap { width:3, height:6, rgba:vec![0;72] };
++    b.rgba[3]=90;
++    assert!(slavic_shadow(&b).rgba.iter().all(|&channel|channel==0));
++    for y in 0..6 { b.rgba[4*(3*y+1)+3]=255; }
++    let s=slavic_shadow(&b);
++    let alpha=|x:usize,y:usize| s.rgba[4*(y*s.width as usize+x)+3];
++    assert_eq!(alpha(5,5),116);
++    assert_eq!(alpha(8,2),116);
++    assert_eq!(alpha(1,5),0);
++}

@@ -1,4 +1,4 @@
-name: OpenTzar WMP-1.7.3 recruitment, research and orders
+name: OpenTzar WMP-1.7.4 portraits, scouting and magic
 on:
   push:
     branches: [release/slavs-1-0]
@@ -185,7 +185,9 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib patch173_ -- --test-threads=1 | Tee-Object -FilePath tests173.log
           if ($LASTEXITCODE -or !(Select-String -Path tests173.log -SimpleMatch '4 passed; 0 failed' -Quiet)) {throw '1.7.3 gameplay regressions'}
-          foreach ($case in @('detail172_contour','hf2_tint','slavic_release_display','magic165_', 'magic164_', 'simulation::tests::','formation','editor_catalog::','editor_mod_wmp_roundtrip','editor_wmp_compat_manifest','editor_system_font_polish','editor_ambient_birds_native_zero_health_records','editor_original_resource_module_fixture')) {
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib review174_ -- --test-threads=1 | Tee-Object -FilePath tests174.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests174.log -SimpleMatch '3 passed; 0 failed' -Quiet)) {throw '1.7.4 portraits, shadows or magic regression'}
+          foreach ($case in @('patch172_group_dragons_and_genies','detail172_contour','hf2_tint','slavic_release_display','magic165_', 'magic164_', 'simulation::tests::','formation','editor_catalog::','editor_mod_wmp_roundtrip','editor_wmp_compat_manifest','editor_system_font_polish','editor_ambient_birds_native_zero_health_records','editor_original_resource_module_fixture')) {
             cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release $case | Tee-Object -FilePath tests.log
             if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '... ok' -Quiet)) {throw "Regression: $case"}
           }
@@ -205,16 +207,16 @@ jobs:
           if($launcher.version -notin @('0.18','0.19')){throw 'Public launcher changed; no publication'}
           $launcherDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/launcher-v$($launcher.version)" --jq '.assets[] | select(.name|endswith(".zip")) | .digest'
           if($LASTEXITCODE -or $launcherDigest -ne ("sha256:"+$launcher.sha256)){throw 'Public launcher payload digest mismatch'}
-          gh release download wmp-public-1-7-2 -p OpenTzar_WMP_1_7_2_Windows_x64.zip -O previous.zip
+          gh release download wmp-public-1-7-3 -p OpenTzar_WMP_1_7_3_Windows_x64.zip -O previous.zip
           if($LASTEXITCODE){throw 'Could not fetch previous ZIP'}
           $prior=Get-Content previous.json -Raw | ConvertFrom-Json
-          $priorDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/wmp-public-1-7-2" --jq '.assets[] | select(.name=="OpenTzar_WMP_1_7_2_Windows_x64.zip") | .digest'
+          $priorDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/wmp-public-1-7-3" --jq '.assets[] | select(.name=="OpenTzar_WMP_1_7_3_Windows_x64.zip") | .digest'
           if($LASTEXITCODE -or $priorDigest -ne ("sha256:"+$prior.full_sha256)){throw 'Public game payload digest mismatch'}
           python slavs10/pack.py
           if($LASTEXITCODE){throw 'Baseline or payload mismatch'}
-          python slavs10/channel.py --previous previous.json --zip OpenTzar_WMP_1_7_3_Windows_x64.zip --tag wmp-public-1-7-3 --version WMP-1.7.3 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
+          python slavs10/channel.py --previous previous.json --zip OpenTzar_WMP_1_7_4_Windows_x64.zip --tag wmp-public-1-7-4 --version WMP-1.7.4 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
           if($LASTEXITCODE){throw 'Game manifest failed'}
-          Expand-Archive -LiteralPath OpenTzar_WMP_1_7_3_Windows_x64.zip -DestinationPath exact-game
+          Expand-Archive -LiteralPath OpenTzar_WMP_1_7_4_Windows_x64.zip -DestinationPath exact-game
           $exe=(Resolve-Path exact-game/OpenTzar.exe).Path
           $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
           if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
@@ -245,7 +247,7 @@ jobs:
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
-          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_7_3_Windows_x64.zip).Path)){
+          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_7_4_Windows_x64.zip).Path)){
             $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
@@ -262,7 +264,7 @@ jobs:
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
           $m=Get-Content channel/update.json -Raw | ConvertFrom-Json
-          if((Get-FileHash OpenTzar_WMP_1_7_3_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
+          if((Get-FileHash OpenTzar_WMP_1_7_4_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
           Copy-Item build-editor/src/Cargo.lock Cargo.lock
           Write-Host "Approved ZIP SHA256 $($m.full_sha256)"
           $m.full_sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-GAME.txt
@@ -270,7 +272,7 @@ jobs:
         with:
           name: opentzar-slavs-10-reviewed
           path: |
-            OpenTzar_WMP_1_7_3_Windows_x64.zip
+            OpenTzar_WMP_1_7_4_Windows_x64.zip
             channel/
             previous.json
             previous-launcher.json

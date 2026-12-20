@@ -70,3 +70,9 @@ with tempfile.TemporaryDirectory() as work:
  for name in expected173:
   (root/name).write_bytes((dest/name).read_bytes())
 print(f"WMP-1.7.3 verified {len(expected173)} sources")
+
+# WMP-1.7.4 follows the verified 1.7.3 layer.
+subprocess.run([sys.executable, str(here / "review174.py"), str(root)], check=True)
+atlas = (here / "portraits174.png").read_bytes()
+assert hashlib.sha256(atlas).hexdigest() == "026263c7eac8b826589b80142f79cb76bfee5aa1bb39a712c4306b0a7b22870a"
+(root / "src/portraits174.png").write_bytes(atlas)

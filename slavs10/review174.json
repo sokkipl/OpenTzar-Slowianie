@@ -1,0 +1,78 @@
+{
+  "base": "1298d3b4278a367ff68600b0175a4e6fb581fd12",
+  "patch": "43426cf386146a1a722b3ab667059a494610992e21460c8433db8ab6ec6c36d8",
+  "sources": {
+    "src/bitmap.rs": [
+      "81ab08ca6de78a5ef52cf05251c0fcef36ded5ce6a5f43caf4485807445047a0",
+      "2cb8eff8083ae5a3c5106262f9b6b89c43f48e54c9a660094e309b80ebb5e822"
+    ],
+    "src/chram.rs": [
+      "b99234b82a4f0a87d7815e2e56c1b51490a91e66659ba06af152996a49f620ae",
+      "c891dc531bade804ce19d1d587fbedafb9b11f92964d9bad6a7b5dca8b778b95"
+    ],
+    "src/font.rs": [
+      "1161a57e088b4ba98552bf4aedd1802d0473affe5337bacf703c4433821acd5e",
+      "f03f7563345d703bb89f073b4f5424365cdff4da05885b168c6cebbc59107d36"
+    ],
+    "src/frontend/effects.rs": [
+      "5995b327b1190942ddd42bd8c1f455479ad634f9d738e3c9e0ba3626852f9da4",
+      "f8f198666d7e48bf1621fed04d36366defb293d3a8128666e19835ea03021bce"
+    ],
+    "src/frontend/gameplay.rs": [
+      "687d436fc8df18004282adf182a201614714f3cc0c373d98d7eeb8b539dea27c",
+      "b7a2e36fb783519ac8e0442f5c1fca9c9f8fb211f287e219b02c622abfbe9000"
+    ],
+    "src/frontend/hd_text.rs": [
+      "b1da0e2224a4815e0b8c3d9b367871be52947a7085448472819a8faa19f8d913",
+      "c0e6a11fc9c03cb55ea245ae1fabb50cb97d8804083c62bbe3eb8fce6f873359"
+    ],
+    "src/frontend/mission.rs": [
+      "5d5010ff24cc07bb17d73c85890addd77c8fa05de84f5a05746f84597a85278d",
+      "a9f3d817ac9d6ea1e5a5d2c562ce0efd4d1f59d5aa24c77c9347bed90f15b2ba"
+    ],
+    "src/frontend/mod.rs": [
+      "4a1a26aab60a86d0bc4d988524cb1cbf7162e47dbc8b254a1e1ac83b39b26af8",
+      "4ade232b3783e58356e0744c4ce8a61ebfef18ca7b147431a58e6b58a27a4cdb"
+    ],
+    "src/frontend/scene.rs": [
+      "0d8c751a3116b49588da825d2079044dfc5ad2a6346d45ef25fd23b2d4cce0df",
+      "6112494fe2ffe567f6a94160c2cc2f3ae381ae98275f6605abc779c9bad5b384"
+    ],
+    "src/gameplay.rs": [
+      "04a4431a2a51b4f482f9b1ec33e645c56d6783c78e73552be260a454a473ecb9",
+      "a46a1eb293755356b8ae315e2a8738859a157712d211bb2d0310ce9bcd199339"
+    ],
+    "src/gameplay/formation_drill_tests.rs": [
+      "90b10fe28ce5eeae98fce320be8b58a5659cbc9aceb531a6f2c1cd803bb96c4d",
+      "da1ec0a9d3daf19d18f788f789c4f5357ecc7e1518912613d944d2a3584e93d1"
+    ],
+    "src/gameplay/movement.rs": [
+      "085cbb38b67384c4bc81948ff0877ad071b277ee06be493827d157b9e4751295",
+      "0b826b3949a354f21b3a632cd4e66d303c1111c8cd8b8f21d62c620634a474f9"
+    ],
+    "src/gameplay/production_tests.rs": [
+      "61c01115fbea69d48319acb830feed813bbc9352ab0c9f150f05b91a414838f3",
+      "af72a936ba59bf0022216ea4db36df8c8d41bee9858a14097d40da0076619634"
+    ],
+    "src/hud.rs": [
+      "c5fb94c0bf96c453080abe1f26c64f5240da03d6cda977aa12d5df0bd4cc1166",
+      "5bedffe67e915f089cbd45f8b2565c44957727835bc680ab6f0e6d3e824ae093"
+    ],
+    "src/infantry.rs": [
+      "f46bf2be1e211c74ed169291f771ebdd96488d63e703151d1c917e73381ef249",
+      "846513803146a001d9214c08fb0c3aa3b6281d85cb9720c3b0b556a81644fd76"
+    ],
+    "src/selection.rs": [
+      "b1c200be2b740c144e9ad7cbefa6d3c3273b7a6e56421d372979c0a0202d00ee",
+      "4f1d40e4b3951d7d9b655146c889bf5da81bc27c0b75d44968d5307db4d0938b"
+    ],
+    "src/simulation.rs": [
+      "dfc24d8482a111e2bea3dca59fae785ea5ad65253228752cac794add642a06e2",
+      "8f0d1be37509e89e09cbe231495aab5607fc1074e66031c462e0883bce7edbe8"
+    ],
+    "src/world.rs": [
+      "3c51b64a21da6d0b2168093acfc7ea683f3f59de8ace84abe2f0b744871583d3",
+      "902b4f3fb97c56c8aa2405703bc2f768ccffd4c9ef7a6f2e565b8cd004dcea8b"
+    ]
+  }
+}
