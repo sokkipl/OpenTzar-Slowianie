@@ -74,5 +74,28 @@ print(f"WMP-1.7.3 verified {len(expected173)} sources")
 # WMP-1.7.4 follows the verified 1.7.3 layer.
 subprocess.run([sys.executable, str(here / "review174.py"), str(root)], check=True)
 atlas = (here / "portraits174.png").read_bytes()
-assert hashlib.sha256(atlas).hexdigest() == "026263c7eac8b826589b80142f79cb76bfee5aa1bb39a712c4306b0a7b22870a"
+assert hashlib.sha256(atlas).hexdigest() == "c66ee990e12e9354cded23860a59a8d0e64e9829f87aa0d40145971e2661f5d1"
 (root / "src/portraits174.png").write_bytes(atlas)
+
+# V13 applies only to the validated 1.7.5 engine. Verify both Rust files
+# before moving them to the assembled source tree.
+world = "src/world.rs"
+light = "src/world/slavic_light.rs"
+with tempfile.TemporaryDirectory() as work:
+    dest = Path(work)
+    prior = (root/world).read_bytes().replace(b"\r\n", b"\n")
+    patch = (here/"units176.patch").read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(prior).hexdigest() != "ce1d66d96425f90f5a5dba856c279592846975525c684862de6448b2f3fcd111":
+        raise SystemExit("Expected 1.7.5 world.rs")
+    if hashlib.sha256(patch).hexdigest() != "e7aa9af1fefa7a44a0c979a62921cc14ac22aa979f8d4b8126a522c39f830e90":
+        raise SystemExit("Unexpected V13 overlay")
+    (dest/light).parent.mkdir(parents=True)
+    (dest/world).write_bytes(prior)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
+                   cwd=dest, input=patch, check=True)
+    for name, digest in [(world, "ecdf3b5fd5aa6a5e5e2883aed5f38b4ed2d25a76ddd292808f4a26a7ed4e04f1"), (light, "dd0acb5c1cac6518610c9c4200e2cd3cb8d5c5c5cfdffb74458077b9fb476f63")]:
+        if hashlib.sha256((dest/name).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"V13 verification failed for {name}")
+    for name in (world, light):
+        (root/name).write_bytes((dest/name).read_bytes())
+print("WMP-1.7.6 portraits and unit detail verified")

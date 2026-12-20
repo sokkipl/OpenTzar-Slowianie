@@ -1,4 +1,4 @@
-name: OpenTzar WMP-1.7.5 movement, cavalry and HUD
+name: OpenTzar WMP-1.7.6 Slavic portraits and unit detail
 on:
   push:
     branches: [release/slavs-1-0]
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   game:
-    if: github.ref == 'refs/heads/release/slavs-1-0'
+    if: github.ref == 'refs/heads/release/slavs-1-0' && github.event.before == '6c346eda677a46177b9de738db3fe493b91345b1' && github.event.forced == false
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -18,137 +18,53 @@ jobs:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
       CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: c51633198911dcb5c1b9e2269718ef1b8c3c79ce
-          path: approved-editor
-          persist-credentials: false
-      - uses: actions/setup-python@v5
+      - name: Require a direct release on top of the published 1.7.5 commit
+        shell: pwsh
+        run: |
+          if ((git show -s --format=%P HEAD) -ne '6c346eda677a46177b9de738db3fe493b91345b1') { throw 'Wrong parent' }
+          $allowed = @('.github/workflows/slavs10.yml','slavs10/units176.patch','slavs10/portraits174.png','slavs10/pack.py','slavs10/install.py','slavs10/public.sh','slavs10/channel.py','slavs10/prepare176.py','slavs10/vendor175.patch')
+          $changes = @(git diff --name-only HEAD~1 HEAD)
+          if ($LASTEXITCODE -or (Compare-Object $allowed $changes)) { throw 'Unexpected release scope' }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Assemble pinned wall clearance source and install toolchain
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          git merge-base --is-ancestor 691b99fe931f9b38d0e42994b6285c90a57e92f1 HEAD
-          if ($LASTEXITCODE) { throw 'Wrong diagnostic base' }
-          # RC1 source overlay only. Retain the current public movement patch,
-          # assembly inputs, launcher/mod install scripts and runtime assets.
-          if ((git -C approved-editor rev-parse HEAD) -ne 'c51633198911dcb5c1b9e2269718ef1b8c3c79ce') { throw 'Wrong editor source' }
-          python -c "from pathlib import Path; import shutil; p=Path('approved-editor'); shutil.copytree(p/'fixes/test20.1/src', 'fixes/test20.1/src', dirs_exist_ok=True); shutil.copytree(p/'editor','editor',dirs_exist_ok=True); [shutil.copy2(p/'scripts'/n,Path('scripts')/n) for n in ('install_native_editor.py','verify_editor_worker.py','editor_original_art_fixture.py')]"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # RC1 appends its inventory code after the old end of gameplay.rs.
-          # Re-anchor only the module declaration hunk; keep every routing change unchanged.
-          @'
-          from pathlib import Path
-          path = Path("fixes/pathfinding/ground-movement.patch")
-          patch = path.read_bytes().replace(b"\r\n", b"\n")
-          old = b"@@ -18348,3 +18349,7 @@ mod tests {\n         );\n     }\n }\n+\n+#[cfg(test)]\n+mod villagers_regression;\n+mod ground_move;\n"
-          if patch.count(old) != 1:
-              raise SystemExit("Unexpected pathfinding module hunk")
-          new = old.replace(b"18348,3 +18349,7", b"18348,5 +18349,9") + b" \n // OpenTzar initial inventory RC1\n"
-          path.write_bytes(patch.replace(old, new))
-          '@ | python -
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # git apply from the nested checkout can silently skip the engine patch.
-          $assembled = Join-Path $env:RUNNER_TEMP 'opentzar-pf-mod-assembled'
-          python diagnostics/pathfinding/assemble_for_trace.py $assembled
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Move-Item -LiteralPath $assembled -Destination 'build-editor'
-          $movement = 'build-editor/src/src/gameplay/movement.rs'
-          if (!(Select-String -Path $movement -SimpleMatch 'super::ground_move::prefer_wall_route(' -Quiet)) { throw 'TEST03 movement patch was not applied' }
-          $ground = 'build-editor/src/src/gameplay/ground_move.rs'
-          if (!(Select-String -Path $ground -SimpleMatch 'fn prefer_clearance_route' -Quiet)) { throw 'Wall clearance code missing from assembled source' }
-          $groundHash = git hash-object --no-filters $ground
-          if ($groundHash -notin @('0ef83731e204aae5990a456183895805923dc320','8fa374d08db30df53644d9be40bf50ee397e3090')) { throw "Assembled wall source hash mismatch: $groundHash" }
-          python diagnostics/pathfinding/install_pf_diag.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/pathfinding/install_pf_mod.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/pathfinding/install_pf_ai.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/formations/install_formations.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/formations/install_formations_02.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/formations/install_formations_03.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/formations/install_musztra.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python diagnostics/formations/install_formation_ai.py build-editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Apply Fluent editor overlay and prepare reproducible assets
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          python diagnostics/editor-public/install_fluent.py build-editor/src
-          if ($LASTEXITCODE) { throw 'Editor overlay failed' }
-          python diagnostics/editor-public/install_editor_corrections.py build-editor/src
-          if ($LASTEXITCODE) { throw 'Editor correction overlay failed' }
-          $assets='build-editor/src/src/frontend/editor'
-          if (!(Test-Path "$assets/ui_font.rs")) { throw 'Wrong editor directory' }
-          Invoke-WebRequest 'https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip' -OutFile inter.zip
-          if ((Get-FileHash inter.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e') { throw 'Inter archive checksum mismatch' }
-          python -c "from pathlib import Path; import zipfile; z=zipfile.ZipFile('inter.zip'); p=Path('build-editor/src/src/frontend/editor'); p.joinpath('Inter-Regular.ttf').write_bytes(z.read('extras/ttf/Inter-Regular.ttf')); Path('Inter-LICENSE.txt').write_bytes(z.read('LICENSE.txt'))"
-          if ($LASTEXITCODE) { throw 'Could not extract licensed static font' }
-          npm install --prefix diagnostics/editor-public --no-save --ignore-scripts --no-audit --no-fund @resvg/resvg-js@2.6.2
-          if ($LASTEXITCODE) { throw 'Pinned SVG renderer installation failed' }
-          node diagnostics/editor-public/render_fluent.cjs $assets
-          if ($LASTEXITCODE -or (Get-Item "$assets/fluent-icons.rgba").Length -ne (16*2*72*72*4)) { throw 'Fluent icon asset generation failed' }
-      - name: Integrate both pinned Legacy branches and check public channels
+      - name: Read the approved 1.7.5 game package
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference='Stop'
-          gh release download launcher-public-channel -p update.json -O live-game.json
+          gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+          if ($LASTEXITCODE) {throw 'Could not fetch previous ZIP'}
+      - name: Verify the prior package and assemble the V13 game from local sources
+        shell: pwsh
+        run: |
+          python slavs10/prepare176.py
+          if ($LASTEXITCODE) {throw '1.7.6 source verification failed'}
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          gh release download launcher-self-channel -p launcher.json -O live-launcher.json
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          foreach ($n in @("live-game.json","live-launcher.json")) {
-            Get-Content $n -Raw | ConvertFrom-Json | Select-Object version,sha256,full_sha256 | Format-List
-          }
-          git checkout 3358b00437a411e3a029eb96640bef5fedb7819a -- fixes/legacy-gpu fixes/legacy-fps-diag fixes/legacy-render-diag fixes/legacy-coast fixes/legacy-idle-uploads
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          git checkout d97690eb1501bb6529ae4321b480245ecea5662a -- fixes/legacy-scenery
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          foreach ($part in @("gpu","fps-diag","render-diag","coast","idle-uploads","scenery")) {
-            python "fixes/legacy-$part/apply.py" build-editor/src
-            if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          }
-          foreach ($test in @("fixes/legacy-scenery/chunk_bounds.rs","fixes/legacy-coast/coast_window.rs","fixes/legacy-idle-uploads/unchanged.rs","build-editor/src/src/fps_diag.rs")) {
-            rustc +1.99.0-x86_64-pc-windows-msvc --edition=2021 --test $test -o check.exe
-            if ($LASTEXITCODE) {exit $LASTEXITCODE}
-            ./check.exe
-            if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          }
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             build-editor/src/target
-          key: turbo-gpu-1-${{ github.run_id }}-${{ hashFiles('build-editor/src/Cargo.lock') }}
-          restore-keys: |
-            turbo-gpu-1-
-            editor-wmp-test03-rc1-public-
-            editor-wmp-test03-pf-formations-03-
-            editor-wmp-test03-pf-formations-02-
-            editor-wmp-test03-pf-public-01-
-            editor-wmp-test03-pf-cad3c03-
-            editor-wmp-test03-pf-a1a7dd5-
-            editor-wmp-test03-
+          key: turbo-gpu-1-50647469202-c10ff8c9bca968f6b008e8579999870fab5175c33d2d64450379ec3046f03914
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c51633198911dcb5c1b9e2269718ef1b8c3c79ce
+          path: test-fixture
+          sparse-checkout: scripts/editor_original_art_fixture.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Build synthetic local TzarEdit resource fixture
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          python scripts/editor_original_art_fixture.py editor-art-fixture
+          python test-fixture/scripts/editor_original_art_fixture.py editor-art-fixture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
           $rc=Get-ChildItem $sdk -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\rc.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -168,18 +84,6 @@ jobs:
         shell: pwsh
         run: |
           $env:OT_WMP_TEST_COPY = Join-Path $env:GITHUB_WORKSPACE "Survey.wmp"
-          python diagnostics/turbo/apply.py build-editor/src
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          foreach ($part in @("late","fish","targets")) {
-            python "diagnostics/turbo/$part.py" build-editor/src
-            if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          }
-          python magic164/install.py build-editor/src
-          if ($LASTEXITCODE) {throw 'Failed to integrate Slavic magic'}
-          python magic165/install.py build-editor/src
-          if ($LASTEXITCODE) {throw 'Failed to integrate spell fix'}
-          python slavs10/install.py build-editor/src
-          if ($LASTEXITCODE) {throw 'Slavic game overlay rejected'}
           cd build-editor/src
           cargo +1.99.0-x86_64-pc-windows-msvc test --release --lib turbo_ -- --nocapture --test-threads=1
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
@@ -189,6 +93,8 @@ jobs:
           if ($LASTEXITCODE -or !(Select-String -Path tests174.log -SimpleMatch '3 passed; 0 failed' -Quiet)) {throw '1.7.4 portraits, shadows or magic regression'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib candidate175_ -- --test-threads=1 | Tee-Object -FilePath tests175.log
           if ($LASTEXITCODE -or !(Select-String -Path tests175.log -SimpleMatch '10 passed; 0 failed' -Quiet)) {throw '1.7.5 movement, art or controls regression'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib world::slavic_light:: -- --test-threads=1 | Tee-Object -FilePath tests176.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests176.log -SimpleMatch '2 passed; 0 failed' -Quiet)) {throw '1.7.6 Slavic unit detail regression'}
           foreach ($case in @('patch172_group_dragons_and_genies','detail172_contour','hf2_tint','slavic_release_display','magic165_', 'magic164_', 'simulation::tests::','formation','editor_catalog::','editor_mod_wmp_roundtrip','editor_wmp_compat_manifest','editor_system_font_polish','editor_ambient_birds_native_zero_health_records','editor_original_resource_module_fixture')) {
             cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release $case | Tee-Object -FilePath tests.log
             if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '... ok' -Quiet)) {throw "Regression: $case"}
@@ -209,16 +115,14 @@ jobs:
           if($launcher.version -notin @('0.18','0.19')){throw 'Public launcher changed; no publication'}
           $launcherDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/launcher-v$($launcher.version)" --jq '.assets[] | select(.name|endswith(".zip")) | .digest'
           if($LASTEXITCODE -or $launcherDigest -ne ("sha256:"+$launcher.sha256)){throw 'Public launcher payload digest mismatch'}
-          gh release download wmp-public-1-7-4 -p OpenTzar_WMP_1_7_4_Windows_x64.zip -O previous.zip
-          if($LASTEXITCODE){throw 'Could not fetch previous ZIP'}
           $prior=Get-Content previous.json -Raw | ConvertFrom-Json
-          $priorDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/wmp-public-1-7-4" --jq '.assets[] | select(.name=="OpenTzar_WMP_1_7_4_Windows_x64.zip") | .digest'
+          $priorDigest=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/wmp-public-1-7-5" --jq '.assets[] | select(.name=="OpenTzar_WMP_1_7_5_Windows_x64.zip") | .digest'
           if($LASTEXITCODE -or $priorDigest -ne ("sha256:"+$prior.full_sha256)){throw 'Public game payload digest mismatch'}
           python slavs10/pack.py
           if($LASTEXITCODE){throw 'Baseline or payload mismatch'}
-          python slavs10/channel.py --previous previous.json --zip OpenTzar_WMP_1_7_5_Windows_x64.zip --tag wmp-public-1-7-5 --version WMP-1.7.5 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
+          python slavs10/channel.py --previous previous.json --zip OpenTzar_WMP_1_7_6_Windows_x64.zip --tag wmp-public-1-7-6 --version WMP-1.7.6 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
           if($LASTEXITCODE){throw 'Game manifest failed'}
-          Expand-Archive -LiteralPath OpenTzar_WMP_1_7_5_Windows_x64.zip -DestinationPath exact-game
+          Expand-Archive -LiteralPath OpenTzar_WMP_1_7_6_Windows_x64.zip -DestinationPath exact-game
           $exe=(Resolve-Path exact-game/OpenTzar.exe).Path
           $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
           if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
@@ -249,7 +153,7 @@ jobs:
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
-          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_7_5_Windows_x64.zip).Path)){
+          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_7_6_Windows_x64.zip).Path)){
             $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
@@ -266,15 +170,15 @@ jobs:
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
           $m=Get-Content channel/update.json -Raw | ConvertFrom-Json
-          if((Get-FileHash OpenTzar_WMP_1_7_5_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
+          if((Get-FileHash OpenTzar_WMP_1_7_6_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
           Copy-Item build-editor/src/Cargo.lock Cargo.lock
           Write-Host "Approved ZIP SHA256 $($m.full_sha256)"
           $m.full_sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-GAME.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: opentzar-slavs-10-reviewed
           path: |
-            OpenTzar_WMP_1_7_5_Windows_x64.zip
+            OpenTzar_WMP_1_7_6_Windows_x64.zip
             channel/
             previous.json
             previous-launcher.json
@@ -283,20 +187,23 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref == 'refs/heads/release/slavs-1-0' && github.event.before == '6c346eda677a46177b9de738db3fe493b91345b1' && github.event.forced == false
+    timeout-minutes: 10
     needs: game
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          sparse-checkout: slavs10/public.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: opentzar-slavs-10-reviewed
           path: approved
-      - name: Publish verified game, update launcher channel and request Discord scan
+      - name: Publish WMP-1.7.6 and verify the launcher channel
         working-directory: approved
         env:
           GH_REPO: ${{ github.repository }}

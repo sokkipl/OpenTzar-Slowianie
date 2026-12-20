@@ -1,0 +1,159 @@
+diff --git a/vendor/bevy_render/src/lib.rs b/vendor/bevy_render/src/lib.rs
+index 04608ac..b79f9a1 100644
+--- a/vendor/bevy_render/src/lib.rs
++++ b/vendor/bevy_render/src/lib.rs
+@@ -37,6 +37,7 @@ extern crate core;
+ extern crate self as bevy_render;
+ 
+ pub mod batching;
++pub mod ot_fps_diag;
+ pub mod camera;
+ pub mod combined_bind_group;
+ pub mod diagnostic;
+@@ -512,6 +513,7 @@ fn renderer_is_ready(state: Res<RenderState>) -> bool {
+ }
+ 
+ fn run_render_schedule(world: &mut World) {
++    let _ot_fps = crate::ot_fps_diag::span(crate::ot_fps_diag::Stage::Schedule);
+     world.resource_scope(|world, order: Mut<RenderScheduleOrder>| {
+         for &label in &order.labels {
+             let _ = world.try_run_schedule(label);
+diff --git a/vendor/bevy_render/src/ot_fps_diag.rs b/vendor/bevy_render/src/ot_fps_diag.rs
+new file mode 100644
+index 0000000..3dc57d8
+--- /dev/null
++++ b/vendor/bevy_render/src/ot_fps_diag.rs
+@@ -0,0 +1,33 @@
++//! Optional CPU-side boundary measurements for OpenTzar's diagnostic build only.
++use std::{sync::OnceLock, time::{Duration, Instant}};
++
++/// Render-side timing IDs; the application maps them to its local counters.
++#[derive(Clone, Copy)]
++pub enum Stage { Schedule, RenderSystem, Graph, Acquire, Submit, Present }
++
++static SINK: OnceLock<fn(Stage, Duration)> = OnceLock::new();
++
++/// Install the opt-in application sink. No probes acquire a timer until it is set.
++pub fn install(sink: fn(Stage, Duration)) {
++    let _ = SINK.set(sink);
++}
++
++pub(crate) struct Span(Option<(fn(Stage, Duration), Stage, Instant)>);
++
++pub(crate) fn span(stage: Stage) -> Span {
++    Span(SINK.get().map(|&sink| (sink, stage, Instant::now())))
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        if let Some((sink, stage, start)) = self.0 {
++            sink(stage, start.elapsed());
++        }
++    }
++}
++
++/// Measure the CPU wall time of an existing call without inserting GPU waits.
++pub(crate) fn measure<T>(stage: Stage, run: impl FnOnce() -> T) -> T {
++    let _span = span(stage);
++    run()
++}
+diff --git a/vendor/bevy_render/src/renderer/mod.rs b/vendor/bevy_render/src/renderer/mod.rs
+index 1173986..2dcc903 100644
+--- a/vendor/bevy_render/src/renderer/mod.rs
++++ b/vendor/bevy_render/src/renderer/mod.rs
+@@ -91,7 +91,8 @@ pub fn render_system(
+     #[cfg(feature = "trace")]
+     let _span = info_span!("main_render_schedule").entered();
+ 
+-    world.run_schedule(RenderGraph);
++    let _ot_fps = crate::ot_fps_diag::span(crate::ot_fps_diag::Stage::RenderSystem);
++    crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Graph, || world.run_schedule(RenderGraph));
+ 
+     {
+         let render_device = world.resource::<RenderDevice>();
+@@ -103,7 +104,7 @@ pub fn render_system(
+         crate::view::screenshot::submit_screenshot_commands(world, screenshot_state, &mut encoder);
+         crate::gpu_readback::submit_readback_commands(world, &mut encoder);
+ 
+-        render_queue.submit([encoder.finish()]);
++        crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Submit, || render_queue.submit([encoder.finish()]));
+     }
+ 
+     {
+diff --git a/vendor/bevy_render/src/renderer/render_context.rs b/vendor/bevy_render/src/renderer/render_context.rs
+index 0603ac8..7473383 100644
+--- a/vendor/bevy_render/src/renderer/render_context.rs
++++ b/vendor/bevy_render/src/renderer/render_context.rs
+@@ -303,7 +303,7 @@ impl<'w> FlushCommands<'w> {
+     pub fn flush(&mut self) {
+         let mut buffers = self.pending.finish().peekable();
+         if buffers.peek().is_some() {
+-            self.queue.submit(buffers);
++            crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Submit, || self.queue.submit(buffers));
+         }
+     }
+ }
+diff --git a/vendor/bevy_render/src/view/mod.rs b/vendor/bevy_render/src/view/mod.rs
+index 0af4c26..8cadd55 100644
+--- a/vendor/bevy_render/src/view/mod.rs
++++ b/vendor/bevy_render/src/view/mod.rs
+@@ -1395,6 +1395,7 @@ pub fn prepare_view_targets(
+     mut commands: Commands,
+     clear_color_global: Res<ClearColor>,
+     render_device: Res<RenderDevice>,
++    render_adapter: Res<crate::renderer::RenderAdapter>,
+     mut texture_cache: ResMut<TextureCache>,
+     cameras: Query<(
+         Entity,
+@@ -1457,10 +1458,16 @@ pub fn prepare_view_targets(
+                 dimension: TextureDimension::D2,
+                 format: main_texture_format,
+                 usage: texture_usage.0,
+-                view_formats: match main_texture_format {
+-                    TextureFormat::Bgra8Unorm => &[TextureFormat::Bgra8UnormSrgb],
+-                    TextureFormat::Rgba8Unorm => &[TextureFormat::Rgba8UnormSrgb],
+-                    _ => &[],
++                view_formats: if render_adapter.get_info().backend == wgpu::Backend::Gl
++                    && !render_adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
++                {
++                    &[]
++                } else {
++                    match main_texture_format {
++                        TextureFormat::Bgra8Unorm => &[TextureFormat::Bgra8UnormSrgb],
++                        TextureFormat::Rgba8Unorm => &[TextureFormat::Rgba8UnormSrgb],
++                        _ => &[],
++                    }
+                 },
+             };
+             let a = texture_cache.get(
+diff --git a/vendor/bevy_render/src/view/window/mod.rs b/vendor/bevy_render/src/view/window/mod.rs
+index 279569f..f419e74 100644
+--- a/vendor/bevy_render/src/view/window/mod.rs
++++ b/vendor/bevy_render/src/view/window/mod.rs
+@@ -111,7 +111,7 @@ impl ExtractedWindow {
+             // though `present()` doesn't present the frame, it schedules it to be presented
+             // by wgpu.
+             // https://docs.rs/winit/0.29.9/wasm32-unknown-unknown/winit/window/struct.Window.html#method.pre_present_notify
+-            surface_texture.present(queue);
++            crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Present, || surface_texture.present(queue));
+         }
+     }
+ }
+@@ -312,7 +312,7 @@ pub fn prepare_windows(
+         };
+ 
+         let surface = &surface_data.surface;
+-        match surface.get_current_texture() {
++        match crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Acquire, || surface.get_current_texture()) {
+             wgpu::CurrentSurfaceTexture::Success(surface_texture)
+             | wgpu::CurrentSurfaceTexture::Suboptimal(surface_texture) => {
+                 window.set_swapchain_texture(surface_texture);
+@@ -326,7 +326,7 @@ pub fn prepare_windows(
+             }
+             wgpu::CurrentSurfaceTexture::Outdated => {
+                 render_device.configure_surface(surface, &surface_data.configuration);
+-                let frame = match surface.get_current_texture() {
++                let frame = match crate::ot_fps_diag::measure(crate::ot_fps_diag::Stage::Acquire, || surface.get_current_texture()) {
+                     wgpu::CurrentSurfaceTexture::Success(surface_texture)
+                     | wgpu::CurrentSurfaceTexture::Suboptimal(surface_texture) => surface_texture,
+                     variant => {
