@@ -1,0 +1,46 @@
+{
+  "base": "5691feb5687ac663f85d33c2a6f441ebbe65ca19",
+  "patch": "751feb8a806fc05175adf18023320ced0de9a1abbdd1fa7ec77a06f6e3d5389e",
+  "sources": {
+    "src/animation.rs": [
+      "ebe400c37b7a236f456e247ebb710dfd043438dad56ac35035a70b8ad0526971",
+      "ab02b9324d983351a16939106fcec098624b59d400bb5adc4212eb65d411d903"
+    ],
+    "src/bitmap.rs": [
+      "2cb8eff8083ae5a3c5106262f9b6b89c43f48e54c9a660094e309b80ebb5e822",
+      "41c611cfc1e4ac71c9a7bb92d31a945851f207abd80d969bb0cf352c4b39de7d"
+    ],
+    "src/frontend/gameplay.rs": [
+      "b7a2e36fb783519ac8e0442f5c1fca9c9f8fb211f287e219b02c622abfbe9000",
+      "f1dc7e32f6713eed2dd7e2749534ba47c34e7dca0cb7c6e744a0bf24efc384e7"
+    ],
+    "src/frontend/scene.rs": [
+      "6112494fe2ffe567f6a94160c2cc2f3ae381ae98275f6605abc779c9bad5b384",
+      "579e695b6ed0dfdb140b7d75fc3de1fefd36f29fe3eed6e11d191b6003fc88b4"
+    ],
+    "src/gameplay/movement.rs": [
+      "0b826b3949a354f21b3a632cd4e66d303c1111c8cd8b8f21d62c620634a474f9",
+      "eaf7abe8bb7bf3dd9dac85bcee5e69650e37e7392572b8d38bcca2a811eceb13"
+    ],
+    "src/gameplay/production_tests.rs": [
+      "af72a936ba59bf0022216ea4db36df8c8d41bee9858a14097d40da0076619634",
+      "5a05f83cd4611fcec3a2c4de5d62f76f2e8aece6756cf494600cfea2c51a1c81"
+    ],
+    "src/hud.rs": [
+      "5bedffe67e915f089cbd45f8b2565c44957727835bc680ab6f0e6d3e824ae093",
+      "61cef87fa43de4b3b988ccf63925ad5eb4dad70e32223e62a3f025a54852d050"
+    ],
+    "src/infantry.rs": [
+      "846513803146a001d9214c08fb0c3aa3b6281d85cb9720c3b0b556a81644fd76",
+      "0715886d1f0f4a4861d36cef071fd4ad2ffa675b2caf7bf0ef487fdbe860473b"
+    ],
+    "src/sprite.rs": [
+      "87d09b89225c2b209d1cd2226e15d1842fc902371d3e9e58975d06bf6dbaecfe",
+      "ba89a3a738e72b93a3dc10d15387b67ceb0a86ff4c010990593686f19594044a"
+    ],
+    "src/world.rs": [
+      "902b4f3fb97c56c8aa2405703bc2f768ccffd4c9ef7a6f2e565b8cd004dcea8b",
+      "ce1d66d96425f90f5a5dba856c279592846975525c684862de6448b2f3fcd111"
+    ]
+  }
+}

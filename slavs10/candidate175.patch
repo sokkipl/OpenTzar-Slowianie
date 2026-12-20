@@ -1,0 +1,1049 @@
+diff --git a/src/animation.rs b/src/animation.rs
+index 9ad240f..093d235 100644
+--- a/src/animation.rs
++++ b/src/animation.rs
+@@ -71,6 +71,14 @@ impl Timeline {
+             .unwrap_or(default_fps);
+         (rows > 1 && fps > 0).then(|| Self::uniform(rows, 1000 / fps))
+     }
++    // Retain every fraction of a stride across terrain cells. Rounding the
++    // distance per pose first can double the cadence for 28-row sheets.
++    pub fn stride_frame(&self, cells:u32, px:u32, speed:u64, start:usize) -> usize {
++        let rows = self.ends.len().max(1) as u64;
++        let distance = u64::from(cells)*32 + u64::from(px);
++        let phase = distance * rows * 1000 / self.duration_ms.saturating_mul(speed).max(1);
++        ((start as u64 + phase) % rows) as usize
++    }
+     /// Where each frame ends, in milliseconds from the start of the cycle.
+     pub fn ends(&self) -> &[u64] {
+         &self.ends
+@@ -144,3 +152,14 @@ mod tests {
+         assert!(Timeline::stepped(&Ini::parse(b"[one]\nfps=5"), "one", 1, 0).is_none());
+     }
+ }
++
++#[test]
++fn candidate175_stride() {
++    for (n,ms,speed) in [(14,53,50),(12,62,85),(48,26,75),(14,71,50)] {
++        let timeline=Timeline::uniform(n,ms);
++        for px in 0..2048 {
++            assert_eq!(timeline.stride_frame(px/32,px%32,speed,2),
++                (2+(px as u64*1000/(ms*speed)) as usize)%n);
++        }
++    }
++}
+diff --git a/src/bitmap.rs b/src/bitmap.rs
+index fae078f..525acab 100644
+--- a/src/bitmap.rs
++++ b/src/bitmap.rs
+@@ -383,25 +383,41 @@ impl Bitmap {
+ 
+     // Keep the frame canvas and the feet fixed. Compress the outer bow tips
+     // around the grip, leaving the scout's face and chest at infantry scale.
+-    pub(crate) fn scale_at_feet(&self, sx:i32, sy:i32, foot:i32) -> Self {
+-        let mut out = self.clone();
+-        out.rgba.fill(0);
+-        let (w,h) = (self.width as i32,self.height as i32);
+-        let div = |x:i32, k:i32| (x*100 + x.signum()*(k/2))/k;
+-        for y in 0..h {
+-            for x in 0..w {
+-                let dx=x-w/2;
+-                let arm = if w==96 { (dx.abs()-10).clamp(0,6) } else {0};
+-                let u=w/2+div(dx,sx)+dx.signum()*(arm*2/3);
+-                let v=foot+div(y-foot,sy)+(y-(foot-18))*arm/23;
+-                if u>=0 && u<w && v>=0 && v<h {
+-                    let d=4*(y*w+x) as usize;
+-                    let s=4*(v*w+u) as usize;
+-                    out.rgba[d..d+4].copy_from_slice(&self.rgba[s..s+4]);
+-                }
++    pub(crate) fn slavic_scale(&self, path:&str) -> Option<Self> {
++        // Percentages from facing-balanced idle/walk comparisons. Use the same
++        // pivot for the shadow, attack and death to avoid pumping on transitions.
++        let (sx,sy,foot) = match path {
++            s if s.starts_with("images/army/tribal_") => (90,100,73),
++            s if s.starts_with("images/army/shieldman_") => (97,100,66),
++            s if s.starts_with("images/army/retainer_") => (88,100,90),
++            s if s.starts_with("images/army/watcher_") => (80,94,66),
++            s if s.starts_with("images/army/heavyhorse_") => (92,100,129),
++            s if s.starts_with("images/chram/mage_") => (82,88,91),
++            s if s.starts_with("images/chram/priest_") => (93,90,91),
++            s if s.starts_with("images/sl_peon/") => (94,91,self.height as i32/2+19),
++            s if s.starts_with("images/sl_pack/") => (86,100,156),
++            _ => return None,
++        };
++        let w=self.width as i32;
++        let h=self.height as i32;
++        let mut out=Self{width:self.width,height:self.height,rgba:vec![0;self.rgba.len()]};
++        // Forward mapping preserves thin bows and spear tips. On overlaps
++        // take the nearest opaque texel without blending player shades.
++        let mut error=vec![u16::MAX;(w*h) as usize];
++        for (i,p) in self.rgba.chunks_exact(4).enumerate() {
++            if p[3]==0 {continue;}
++            let x=(i as i32%w-w/2)*sx+w/2*100;
++            let y=(i as i32/w-foot)*sy+foot*100;
++            let (u,v)=((x+50)/100,(y+50)/100);
++            if !(0..w).contains(&u) || !(0..h).contains(&v) {continue;}
++            let j=(v*w+u) as usize;
++            let d=((u*100-x).pow(2)+(v*100-y).pow(2)) as u16;
++            if d<error[j] {
++                error[j]=d;
++                out.rgba[4*j..4*j+4].copy_from_slice(p);
+             }
+         }
+-        out
++        Some(out)
+     }
+ 
+     pub(crate) fn slavic_body(&mut self, path: &str) {
+@@ -429,3 +445,19 @@ fn detail172_contour() {
+     assert!(b.rgba[8]<old.rgba[8]);
+     assert!(b.rgba.iter().skip(3).step_by(4).eq(old.rgba.iter().skip(3).step_by(4)));
+ }
++
++#[test]
++fn candidate175_scaling() {
++    let mut b=Bitmap{width:144,height:144,rgba:vec![0;144*144*4]};
++    for y in 41..=91 {
++        for x in 56..=88 { b.rgba[(y*144+x)*4+3]=254; }
++    }
++    let a=b.slavic_scale("images/chram/mage_walk.bmp").unwrap();
++    let t=b.slavic_scale("images/chram/mage_idle.bmp").unwrap();
++    assert_eq!(a.rgba,t.rgba);
++    let at=|x:usize,y:usize| a.rgba[(144*y+x)*4+3];
++    assert_eq!((at(72,91),at(72,47),at(72,46),at(86,91)),(254,254,0,0));
++    for n in ["leszy","wolf","boar","raven"] {
++        assert!(b.slavic_scale(&format!("images/chram/{n}_walk.bmp")).is_none());
++    }
++}
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index 00130c4..bd56615 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -168,6 +168,9 @@ fn signature(s: &Scene, i: usize) -> Signature {
+             disguise.class, disguise.civilization, disguise.owner
+         ));
+     }
++    if o.class == world::class::HEN && pose == OrderState::Idle {
++        key.push_str(world::hen_idle_pose(sim,i));
++    }
+     if o.class == world::class::WATCHER && actor.is_some_and(|a| a.watching) {
+         key.push_str(":watching");
+     }
+diff --git a/src/frontend/scene.rs b/src/frontend/scene.rs
+index 6f145f3..1c134b8 100644
+--- a/src/frontend/scene.rs
++++ b/src/frontend/scene.rs
+@@ -763,8 +763,6 @@ pub fn animate(
+         a.last_tick = Some(tick);
+     }
+     for a in &mut scene.sprite_animations {
+-        let slavic_worker = scene.mission.objects.get(a.object).is_some_and(|o|
+-            o.class == retzar::world::class::PEON && o.civilization == retzar::world::SLAVS);
+         let frame = if let Some((i, length)) = a.motion {
+             scene
+                 .mission
+@@ -778,22 +776,12 @@ pub fn animate(
+                     if let Some(k) = retzar::gameplay::jump_frame(sim, i) {
+                         return k as usize % rows;
+                     }
+-                    // A new frame every anim_time·move_len / (rows·1000)
+-                    // pixels, counted again at each cell (0x49893e, 0x4e13b2).
+-                    if slavic_worker && retzar::gameplay::blocked_since(sim, i).is_none() {
+-                        return a.timeline.frame(sim.elapsed.as_millis() as u64, a.timeline.start_of(a.start % rows));
+-                    }
+                     let (cells, px) = retzar::gameplay::walk_progress(sim, i);
+-                    let rows = a.timeline.ends().len().max(1) as u64;
++                    let rows = rows as u64;
+                     if scene.mission.objects.get(i).is_some_and(|o|
+-                        o.civilization == retzar::world::SLAVS && o.class_name() == "trader")
++                        o.civilization == retzar::world::SLAVS && retzar::world::slavic_brackets(o.class).is_some())
+                     {
+-                        // Carry the fractional frame across cell boundaries. At 75 px/s
+-                        // the 24 poses cover 93.6 px, not 24 integer steps of 3 px.
+-                        let distance = u64::from(cells)*32 + u64::from(px);
+-                        let cycle = (a.timeline.duration_ms * length as u64).max(1);
+-                        let frame = distance * rows * 1000 / cycle;
+-                        return ((a.start as u64 + frame) % rows) as usize;
++                        return a.timeline.stride_frame(cells, px, length as u64, a.start as usize);
+                     }
+                     let per = (a.timeline.duration_ms * length as u64 / (rows * 1000)).max(1);
+                     let walked = (cells as u64 * (32 / per) + px as u64 / per) % rows;
+diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
+index d12988c..1f3f519 100644
+--- a/src/gameplay/movement.rs
++++ b/src/gameplay/movement.rs
+@@ -1827,9 +1827,8 @@ pub fn motion_offset(sim: &Simulation, m: &MissionWorld, i: usize) -> [f32; 2] {
+     if ms >= w.due_ms as f64 {
+         return [0., 0.];
+     }
+-    let px = ((ms - w.start_ms as f64).max(0.) / w.step_ms.max(1) as f64)
+-        .floor()
+-        .min(32.);
++    let px = ((ms - w.start_ms as f64).max(0.) / w.step_ms.max(1) as f64).min(32.);
++    let px = if o.civilization == crate::world::SLAVS && w.jump == 0 {px} else {px.floor()};
+     if w.jump > 0 {
+         // 0x4ebaaa: each step covers what is left over the steps left.
+         let mut left = [
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index 5ad8799..690c244 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -1317,6 +1317,18 @@ fn slavic_hen_production_food_and_collection() {
+             }
+         }
+     }
++    for (age,laying,count) in [(0,false,12),(28,false,14),(56,true,16),(88,false,12)] {
++        let s=m.simulation.as_mut().unwrap();
++        s.objects[hen].order=OrderState::Idle;
++        s.ticks=born+age;
++        s.gameplay.actors[hen].egg_pose_until=if laying {s.ticks+32} else {0};
++        let scene=lib.build_indices(&assets,&m,64,Some(&BTreeSet::from([hen]))).unwrap();
++        assert!(scene.missing.is_empty(),"{:?}",scene.missing);
++        let v=scene.visuals.iter().find(|v|v.object==hen && v.layer==world::Layer::Body).unwrap();
++        let [x,y,w,h]=v.bounds;
++        assert_eq!(crate::selection::pointed(&m,&lib,&scene.visuals,[x+w/2.,y+h/2.],|_,o|o.selectable()),Some(hen));
++        assert_eq!(scene.animations[v.animation.unwrap()].frames.len(),count);
++    }
+     m.simulation = None;
+     let food = m.kingdoms[0].resources[2];
+     ticks(&mut sim,&mut m,&mut g,&lib,&c,550);
+@@ -2455,18 +2467,19 @@ fn slavic_release_selection_and_forest() {
+                 count+=1;
+             }
+         };
+-        verify(v.image,v.bounds);
+-        if let (Some(k),Some([dx,dy,w,h]))=(v.animation,v.animation_bounds){
+-            let left=v.bounds[0]+dx-v.top_left[0];
+-            let top=v.top_left[1]-v.bounds[1]-dy-h;
+-            for &id in &scene.animations[k].frames {
+-                let b=&scene.images[id];
+-                for (p,_) in b.rgba.chunks_exact(4).enumerate().filter(|(_,p)|p[3]>=128){
+-                    let x=(p%b.width as usize) as f32;
+-                    let y=(p/b.width as usize) as f32;
+-                    assert!(x>=left && x<left+w && y>=top && y<top+h,"{} {id}",o.class_name());
++        if o.class!=class::HEN { verify(v.image,v.bounds); }
++        if crate::selection::unit(o) {
++            let [dx,dy,w,h]=v.animation_bounds.expect("missing static selection");
++            if let Some([x,y,bw,bh])=world::slavic_brackets(o.class) {
++                let at=o.location();
++                assert_eq!([v.bounds[0]+dx,v.bounds[1]+dy,w,h],[at[0]+x,at[1]+y,bw,bh]);
++            }
++            if let Some(k)=v.animation {
++                for &id in &scene.animations[k].frames {
++                    let b=&scene.images[id];
++                    assert_eq!((b.width,b.height),(scene.images[v.image].width,scene.images[v.image].height));
++                    count+=1;
+                 }
+-                count+=1;
+             }
+         }
+     }
+diff --git a/src/hud.rs b/src/hud.rs
+index 669003e..eb02473 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -37,6 +37,20 @@ pub struct ClassStats {
+     pub resistance: Option<u32>,
+ }
+ 
++fn command_art<'a>(icons: &'a BTreeMap<String, Bitmap>, key: &str) -> Option<&'a Bitmap> {
++    if key == "hen" || key.starts_with("sl_") || key.starts_with("ot_formation") {
++        return icons.get(key);
++    }
++    None // use the yellow order column from COMMANDS
++}
++
++fn missing_javelin_tech(tree: &Ini, mut known: impl FnMut(&str) -> bool) -> Vec<String> {
++    let Some(training) = tree.get("depend", "javelin").map(str::trim) else {return Vec::new()};
++    tree.get("depend",training).into_iter().map(str::trim).chain([training])
++        .filter(|tech| !tech.is_empty() && !known(tech))
++        .map(|tech| crate::chram::label(tech).map(str::to_owned).unwrap_or_else(|| tech.to_owned())).collect()
++}
++
+ const SLAVIC_PORTRAITS: [&str; 25] = [
+     "ballista","bear","boar","catapult","cow","fishing_boat","heavyhorse","hen",
+     "hulk","javelin","lancer","leszy","mage","peon","priest","raven","retainer",
+@@ -516,23 +530,11 @@ impl HudSkin {
+         slavic_buildings.insert("sl_wolf".into(),Bitmap::decode_png(crate::runtime_art::bytes("art/chram/icon_wolf.png"))?);
+         slavic_buildings.insert("sl_raven".into(),Bitmap::decode_png(crate::runtime_art::bytes("art/chram/icon_raven.png"))?);
+         slavic_buildings.insert("sl_boar".into(),Bitmap::decode_png(crate::runtime_art::bytes("art/chram/icon_boar.png"))?);
+-        let mut bear_button = slavic_buildings["portrait_bear_0"].clone();
+-        let gold: Vec<_> = commands.rgba.chunks_exact(4).skip(106*48*48).take(48*48)
+-            .filter(|p| p[3]>0 && p[0] as u16 > p[2] as u16+36 && p[0]>p[1])
+-            .map(|p| [p[0],p[1],p[2]]).collect();
+-        if !gold.is_empty() {
+-            let mut gold=gold;
+-            gold.sort_by_key(|p|p[0] as usize+2*p[1] as usize);
+-            for p in bear_button.rgba.chunks_exact_mut(4).filter(|p|p[3]!=0) {
+-                let light=(p[0] as usize+2*p[1] as usize+p[2] as usize)/4;
+-                p[..3].copy_from_slice(&gold[(light.min(180)*(gold.len()-1))/180]);
+-            }
+-        }
+-        slavic_buildings.insert("sl_bear".into(),bear_button);
++        slavic_buildings.insert("sl_bear".into(),Bitmap::decode_png(include_bytes!("../art/chram/icon_bear.png"))?);
+         slavic_buildings.insert("hen".into(), Bitmap::decode_png(crate::runtime_art::bytes("art/slavs/hen_icon.png"))?);
+         for &(key,path) in crate::army::ICONS {slavic_buildings.insert(key.into(),Bitmap::decode_png(crate::runtime_art::bytes(path))?);}
+-        // Native command pictures for tips, hen and lightning.
+-        for (key, index) in [("sl_tips", 27), ("hen", 102), ("sl_perun", 6)] {
++        // Native command pictures for tips and lightning.
++        for (key, index) in [("sl_tips", 27), ("sl_perun", 6)] {
+             slavic_buildings.insert(key.into(), commands.crop(0, index * 48, 48, 48)?);
+         }
+         for (key, bytes) in [
+@@ -2358,7 +2360,16 @@ pub fn commands(
+                 _ => false,
+             };
+             let mut requirements = Vec::new();
+-            if let Some(r) = missing_research {
++            if !free && civ_code == crate::world::SLAVS && class == "javelin"
++                && let Some(t) = tree {
++                let names = missing_javelin_tech(t, |tech| researches.iter().any(|r| r.eq_ignore_ascii_case(tech)));
++                if !names.is_empty() {
++                    let prefix = if crate::lang::current() == crate::lang::Language::Polish {
++                        "Wymagane badania".to_owned()
++                    } else { locale.label("misc", "req3") };
++                    requirements.push(format!("{prefix}\n{}", names.join(" · ")));
++                }
++            } else if let Some(r) = missing_research {
+                 let name = if civ_code == crate::world::SLAVS { crate::chram::label(r.trim()).map(str::to_owned) } else { None }
+                     .unwrap_or_else(|| locale.label("orders_names", r.trim()));
+                 let prefix = if crate::lang::current() == crate::lang::Language::Polish { "Wymagane badanie:".to_owned() } else { locale.label("misc", "req3") };
+@@ -2884,7 +2895,7 @@ pub fn widgets(
+             label = format!("{label}\n{cost}");
+         }
+         if let Some(reason) = &c.unavailable {
+-            label = format!("{label} · {reason}");
++            label = if c.order == "sl_javelin" {format!("{label}\n{reason}")} else {format!("{label} · {reason}")};
+         }
+         let slavic = state.selected.iter().any(|&i| mission.objects.get(i)
+             .is_some_and(|o| o.civilization == crate::world::SLAVS));
+@@ -3754,6 +3765,31 @@ pub fn story_text(mission: &MissionWorld, title: &str, description: &str) -> Str
+     }
+ }
+ 
++fn stock_dots(b: &mut Bitmap, r: Rect) {
++    for dx in [-9, 0, 9] {
++        let x = r.x + r.w/2 + dx - 2;
++        let y = r.y + r.h/2 - 2;
++        for (inset, tone) in [(1,[32,20,8,255]), (0,[TEXT[0],TEXT[1],TEXT[2],255])] {
++            fill(b,Rect{x:x+inset+1,y:y+inset,w:3,h:5},tone);
++            fill(b,Rect{x:x+inset,y:y+inset+1,w:5,h:3},tone);
++        }
++    }
++}
++
++#[test]
++fn candidate175_hud() {
++    let mut b=Bitmap {width:50,height:18,rgba:vec![0;50*18*4]};
++    stock_dots(&mut b,Rect{x:0,y:0,w:50,h:18});
++    assert_eq!(b.rgba.chunks_exact(4).filter(|p|p[..3]==TEXT).count(),63);
++    let icons=BTreeMap::from([("sl_lancer".to_owned(), b.clone()),("portrait_lancer_0".to_owned(), b)]);
++    assert!(command_art(&icons,"sl_lancer").is_some());
++    assert!(command_art(&icons,"portrait_lancer_0").is_none());
++    let t=Ini::parse(include_bytes!("chram/tree.ini"));
++    assert_eq!(missing_javelin_tech(&t, |_| false).len(),2);
++    assert_eq!(missing_javelin_tech(&t, |tech|tech=="te_sl_tips").len(),1);
++    assert!(missing_javelin_tech(&t, |_|true).is_empty());
++}
++
+ const TEXT: [u8; 3] = [247, 239, 214];
+ const TEXT_DIM: [u8; 3] = [214, 201, 160];
+ const TITLE: [u8; 3] = [247, 219, 140];
+@@ -3986,14 +4022,15 @@ pub fn render(skin: &MenuSkin, classic: &HudSkin, base: Bitmap, v: HudView<'_>)
+     // cost fields 0xda–0xe6); the bar shows gold, wood, food, stone and
+     // «population/limit» (0x480e31: "%d/%d", the limit being the smaller of
+     // the housing and the game's maximum).
+-    let amount = |i: usize| if crate::gameplay::unlimited(v.mission) {
+-        "...".to_owned()
+-    } else { resources[i].to_string() };
+-    for (r, value) in layout.resources().into_iter().zip([
+-        amount(0), amount(3), amount(2), amount(1),
+-        format!("{population}/{}", housing),
+-    ]) {
+-        text(font, &mut b, &value, r, TEXT, true);
++    let unlimited = crate::gameplay::unlimited(v.mission);
++    for (r, index) in layout.resources().into_iter().zip([0usize,3,2,1,4]) {
++        if index == 4 {
++            text(font, &mut b, &format!("{population}/{housing}"), r, TEXT, true);
++        } else if unlimited {
++            stock_dots(&mut b, r);
++        } else {
++            text(font, &mut b, &resources[index].to_string(), r, TEXT, true);
++        }
+     }
+     // The clock shows the hour the mission starts at (10:00, as the original).
+     blit(
+@@ -4153,18 +4190,9 @@ pub fn render(skin: &MenuSkin, classic: &HudSkin, base: Bitmap, v: HudView<'_>)
+         let key = if order=="magicworkshop" && v.state.selected.first().is_some_and(|&i|v.mission.objects[i].civilization==crate::world::SLAVS) { "sl_grove" } else if order == "cathedral" && v.state.selected.first().is_some_and(|&i| v.mission.objects[i].civilization == crate::world::SLAVS) {
+             "sl_cathedral"
+         } else { order.strip_prefix("te_").unwrap_or(order) };
+-        let recruitment = v.state.selected.first().and_then(|&id| {
+-            let building = v.mission.objects.get(id)?;
+-            if building.civilization != crate::world::SLAVS || !building.building() { return None; }
+-            let mut action = classic.orders.get(order, "action")?.split_whitespace();
+-            if !action.next()?.eq_ignore_ascii_case("create") { return None; }
+-            let name = action.next()?.to_ascii_lowercase();
+-            let slot = v.mission.color_slot(building.owner).unwrap_or(0).min(7);
+-            classic.slavic_buildings.get(&format!("portrait_{name}_{slot}"))
+-        });
+-        let (image, source) = if let Some(icon) = recruitment {
+-            (icon, whole(icon))
+-        } else if let Some(icon)=classic.slavic_buildings.get(key).filter(|_|key=="hen" || key.starts_with("sl_") || key.starts_with("ot_formation")) {
++        // Creation, queued orders and the active slot all use command artwork.
++        // selection_icon is the only route to a unit portrait.
++        let (image, source) = if let Some(icon) = command_art(&classic.slavic_buildings,key) {
+             (icon, whole(icon))
+         } else { (image, column(image, icons, list[index].icon as i32)) };
+         blit(
+diff --git a/src/infantry.rs b/src/infantry.rs
+index 25f3e65..d42277d 100644
+--- a/src/infantry.rs
++++ b/src/infantry.rs
+@@ -21,6 +21,9 @@ pub(crate) fn load(
+     assets: &crate::assets::GameAssets,
+ ) -> Result<SpriteSheet> {
+     let lower = path.to_ascii_lowercase();
++    let slot = if lower.starts_with("images/army/lancer_") || lower.starts_with("images/army/heavyhorse_") {
++        slot.or(Some(0))
++    } else {slot};
+     if let (Some((unit, act)), Some(owner)) = (infantry(&lower), slot)
+         && SpriteSheet::is_indexed(data)
+         && crate::army::picture(&format!("IMAGES/ARMY/{unit}_{act}.RLE").to_ascii_uppercase())
+@@ -51,6 +54,9 @@ pub(crate) fn load(
+         let heavy = lower.starts_with("images/army/heavyhorse_");
+         for (frame_no,frame) in sheet.image.rgba.chunks_exact_mut(4*w*sheet.frame_height).enumerate() {
+             let dir = frame_no % sheet.columns;
++            if (heavy || lower.starts_with("images/army/lancer_")) && !lower.contains("_s.") {
++                mount_coat(frame,w,dir,heavy,lower.contains("_die"),ramp);
++            }
+             if heavy && (2..=6).contains(&dir) && !lower.contains("_die") {
+                 // Modulate the existing cloth only. Wide masked rows on the back
+                 // taper towards the neck. Use the local centre to follow the gait.
+@@ -285,3 +291,242 @@ fn dress(bytes: &mut [u8], width: usize, unit: &str, act: &str, dir: usize) {
+         }
+     }
+ }
++
++// Original ASIAN HORSAMURAI WALK highlights, down to its warm shadow greys.
++// Keep the reins, dark contour and steel. 254 marks an owner shade until
++// the last material pass, so all eight players see the same horse.
++fn mount_coat(frame:&mut [u8],w:usize,dir:usize,heavy:bool,dying:bool,ramp:&[u8]) {
++    const IVORY:[[u8;3];12]=[
++        [35,29,25],[57,53,48],[84,86,74],[98,97,91],[125,122,117],[159,157,153],
++        [181,180,174],[198,195,190],[213,211,207],[225,217,204],[242,236,223],[249,244,236]
++    ];
++    let side=match dir { 1..=3=>1i32,5..=7=>-1,_=>0 };
++    let center=w as i32/2;
++    let back=matches!(dir,3..=5);
++    // A broad patch of tack just under the rider follows the mask down
++    // through the walk cycle. Ignore the shield at the side of the rider.
++    let mut saddle_y=97i32;
++    if !heavy && !dying && (2..=6).contains(&dir) && w==192 {
++        for y in (95..=103usize).rev() {
++            if let Some(band)=frame.get((y*w+90)*4..(y*w+102)*4)
++                && band.chunks_exact(4).filter(|p|p[3]==254).count()>=3 {
++                saddle_y=(y as i32-1).clamp(95,100);
++                break;
++            }
++        }
++    }
++    let (begin,end) = if dying {(0,frame.len()/4)} else {
++        ((66*w).min(frame.len()/4),(151*w).min(frame.len()/4))
++    };
++    for (j,p) in frame[4*begin..4*end].chunks_exact_mut(4).enumerate() {
++        if p[3]==0 {continue;}
++        let (x,y)=(((j+begin)%w) as i32-center,((j+begin)/w) as i32);
++        let front=x*side;
++        let dx=x.abs();
++        let mask=p[3]==254;
++        let dy=y-saddle_y;
++        let head=side!=0 && front>=13 && y>=if back {72} else {84};
++        let horse=dy>=0 || head || (dy >= -5 && front < -10) || (dir==0 && dx<8 && y>=91);
++        let shield=match dir {
++            0|7=>x< -7, 1=>x< -3 && y>89, 2=>x>0 && y>=88, 3|4=>x>7 && y<93, _=>false
++        };
++        if !heavy && !dying {
++            let lateral=if dir==4 {x} else {front+3};
++            let span=lateral.abs();
++            let top=(lateral*lateral)/40;
++            let hem=match dir {
++                4=>7-span/4,
++                3|5=>8-span/4-front/6,
++                2|6=>10-span/3-front/5,
++                _=>-1,
++            };
++            let cloth=span<=10 && (top..=hem).contains(&dy);
++            if cloth && !shield && (mask || p[0]>13) {
++                let light=if mask {
++                    ramp.chunks_exact(4).position(|q|p[..3]==[q[2],q[1],q[0]]).unwrap_or(6)*2/3
++                } else {(p[0] as usize + p[1] as usize)/28};
++                let fold=[1,3,2,0,-1,0][((lateral+15+dy/3) as usize)%6];
++                let shade=if dy==hem || dy==top {4} else if dy==hem-1 {10} else {
++                    (3+light as i32+fold).clamp(2,13)
++                };
++                let k=4*shade as usize;
++                p.copy_from_slice(&[ramp[k+2],ramp[k+1],ramp[k],254]);
++                continue;
++            }
++            if mask && !shield && dy<3 {
++                let k=ramp.chunks_exact(4).position(|q|p[..3]==[q[2],q[1],q[0]]).unwrap_or(6) as u8;
++                p.copy_from_slice(&[28+k*6,20+k*4,15+k*3,255]);
++                continue;
++            }
++        }
++        if mask || (!horse && !dying) {continue;}
++        let [r,g,b]=[p[0] as i32,p[1] as i32,p[2] as i32];
++        let l=(r+2*g+b)/4;
++        if r<g+5 || g+4<b || l<12 || l>166 {continue;}
++        if heavy {
++            let k=(l*53/100).clamp(10,91) as u8;
++            p[..3].copy_from_slice(&[k-3,k,k+4]);
++        } else {
++            let k=((l-10)/10).clamp(0,11) as usize;
++            p[..3].copy_from_slice(&IVORY[k]);
++        }
++    }
++}
++
++#[test]
++fn candidate175_horses() {
++    let mut a=vec![0;192*192*4];
++    let at=|x:usize,y:usize|4*(192*y+x);
++    for &(x,y) in &[(96,110),(96,100),(96,86),(96,76)] {
++        let i=at(x,y);
++        a[i..i+4].copy_from_slice(&[129,82,50,if y==86 {254} else {255}]);
++    }
++    let mut b=a.clone();
++    mount_coat(&mut a,192,4,false,false,&[21;64]);
++    mount_coat(&mut b,192,4,true,false,&[21;64]);
++    assert!(a[at(96,110)]>180 && b[at(96,110)]<55);
++    assert_eq!((a[at(96,100)+3],a[at(96,86)+3]),(254,255));
++    assert_eq!(b[at(96,86)+3],254);
++    assert_eq!(a[at(96,76)],129);
++}
++
++// Tagged player texels are still alpha 254 here, after the last resize.
++// Components must be classified by mask geometry, never by the owner's hue.
++pub(crate) fn tidy_mask(frame:&mut crate::bitmap::Bitmap, path:&str, row:usize) {
++    if path.contains("_s.") || !["images/army/","images/chram/","images/sl_peon/","images/sl_pack/"]
++        .iter().any(|prefix|path.starts_with(*prefix)) {return;}
++    let w=frame.width as usize;
++    let h=frame.height as usize;
++    if w==0 || h==0 {return;}
++    let heavy=path.starts_with("images/army/heavyhorse_");
++    let mounted=heavy || path.starts_with("images/army/lancer_") || path.starts_with("images/army/rider_");
++    // Falling riders move below the saddle after pose six. Do not cut
++    // through their shields on the ground.
++    let upright=mounted && h==192 && (!path.contains("_die") || row<6);
++    let bytes=&mut frame.rgba;
++    let mut marked=Vec::new();
++    for (i,p) in bytes.chunks_exact_mut(4).enumerate() {
++        if p[3]!=254 {continue;}
++        if upright && i/w>=112 {
++            p.copy_from_slice(if heavy {&[22,24,27,255]} else {&[41,28,21,255]});
++        } else {
++            marked.push(i);
++        }
++    }
++    if marked.is_empty() {return;}
++    let mut seen=vec![false;w*h];
++    let mut group=Vec::new();
++    let mut remove=Vec::new();
++    let mut largest=0..0;
++    let total_mask=marked.len();
++    for first in marked {
++        if seen[first] {continue;}
++        seen[first]=true;
++        group.clear();
++        group.push(first);
++        let mut k=0;
++        while k<group.len() {
++            let (x,y)=(group[k]%w,group[k]/w);
++            k+=1;
++            for ty in y.saturating_sub(1)..=(y+1).min(h-1) {
++                for tx in x.saturating_sub(1)..=(x+1).min(w-1) {
++                    let i=ty*w+tx;
++                    if !seen[i] && bytes[4*i+3]==254 {
++                        seen[i]=true;
++                        group.push(i);
++                    }
++                }
++            }
++        }
++        let min=if heavy {10} else if mounted {6} else {3};
++        if group.len()<min {
++            let start=remove.len();
++            remove.extend_from_slice(&group);
++            if group.len()>largest.len() { largest=start..remove.len(); }
++        }
++    }
++    // A shield seen edge-on may be only a short connected stripe.
++    if remove.len()==total_mask && largest.len()>=2 && !path.contains("_die") {
++        remove.drain(largest);
++    }
++    // Sample only the surrounding non-team material. Keep the outline opaque.
++    for i in remove {
++        let (x,y)=(i%w,i/w);
++        let mut rgb=[0usize;3];
++        let mut total=0usize;
++        for ty in y.saturating_sub(2)..=(y+2).min(h-1) {
++            for tx in x.saturating_sub(2)..=(x+2).min(w-1) {
++                let j=4*(ty*w+tx);
++                if bytes[j+3]!=255 {continue;}
++                let weight=if tx.abs_diff(x)+ty.abs_diff(y)==1 {6} else {1};
++                for c in 0..3 {rgb[c]+=weight*bytes[j+c] as usize;}
++                total+=weight;
++            }
++        }
++        let colour=if total>0 {rgb.map(|c|(c/total) as u8)} else {[44,34,26]};
++        bytes[i*4..i*4+3].copy_from_slice(&colour);
++        bytes[i*4+3]=255;
++    }
++}
++
++#[test]
++fn candidate175_mask_geometry() {
++    use crate::bitmap::Bitmap;
++    let mut b=Bitmap{width:192,height:192,rgba:vec![0;192*192*4]};
++    let at=|x:usize,y:usize|4*(192*y+x);
++    for &(x,y) in &[(92,124),(109,104)] {
++        let i=at(x,y);
++        b.rgba[i..i+4].copy_from_slice(&[0,0,240,254]);
++    }
++    for y in 80..84 {
++        for x in 90..94 {
++            let i=at(x,y);
++            b.rgba[i..i+4].copy_from_slice(&[0,0,240,254]);
++        }
++    }
++    let mut other=b.clone();
++    for p in other.rgba.chunks_exact_mut(4).filter(|p|p[3]==254) {p.swap(0,2);}
++    for f in [&mut b,&mut other] {tidy_mask(f,"images/army/heavyhorse_walk.bmp",3);}
++    for (p,q) in b.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)) {
++        if p[3]!=254 {assert_eq!(p,q);}
++    }
++    assert_eq!(b.rgba.chunks_exact(4).filter(|p|p[3]==254).count(),16);
++    assert_eq!(b.rgba[at(92,124)+3],255);
++    assert_eq!(b.rgba[at(109,104)+3],255);
++}
++
++#[test]
++fn candidate175_mount_frames() {
++    let mut palette=vec![0u8;54+4*256];
++    palette[14]=40;
++    for i in 0..16 { palette[54+4*(112+i)]=(i*12+30) as u8; }
++    for name in ["rider","lancer","heavyhorse"] {
++        for action in ["walk","idle","attack","die"] {
++            let path=format!("images/army/{name}_{action}.rle");
++            let data=crate::army::picture(&path.to_ascii_uppercase()).unwrap();
++            let sheet=SpriteSheet::army_frame_colors(data,0,&palette).unwrap();
++            for col in 0..sheet.columns {
++                let mut visible=0;
++                for row in 0..sheet.rows {
++                    let mut b=sheet.frame(col,row).unwrap();
++                    let width=b.width as usize;
++                    if name!="rider" {
++                        mount_coat(&mut b.rgba,width,col,name=="heavyhorse",action=="die",
++                            &palette[54+4*112..54+4*128]);
++                    }
++                    if let Some(scaled)=b.slavic_scale(&path) { b=scaled; }
++                    let opaque=b.rgba.chunks_exact(4).filter(|p|p[3]!=0).count();
++                    tidy_mask(&mut b,&path,row);
++                    assert_eq!(opaque,b.rgba.chunks_exact(4).filter(|p|p[3]!=0).count());
++                    if action!="die" || row<6 {
++                        assert!(b.rgba.chunks_exact(4).skip(width*112).all(|p|p[3]!=254));
++                    }
++                    let area=b.rgba.chunks_exact(4).filter(|p|p[3]==254).count();
++                    if action!="die" {assert!(area>=2,"{name}/{action}/{col}/{row}");}
++                    visible+=area;
++                }
++                if action!="die" { assert!(visible>0,"{name}/{action}/{col}"); }
++            }
++        }
++    }
++}
+diff --git a/src/sprite.rs b/src/sprite.rs
+index 5a78a7a..8b2e358 100644
+--- a/src/sprite.rs
++++ b/src/sprite.rs
+@@ -78,7 +78,14 @@ fn header(data: &[u8]) -> Result<Header> {
+ }
+ /// Visit every opaque pixel as (x, y, value), validating every run.
+ fn pixels(data: &[u8], h: &Header, mut put: impl FnMut(usize, usize, Px)) -> Result<()> {
++    let fh=h.height/(h.columns*h.rows);
+     for y in 0..h.height {
++        // RLE is direction-major. Translate a scanline just once, without
++        // allocating and copying a second RGBA sheet. Validate spare rows too.
++        let frame=y/fh;
++        let dst=if h.columns>1 && h.rows>1 {
++            (frame<h.rows*h.columns).then(|| ((frame%h.rows)*h.columns + frame/h.rows)*fh + y%fh)
++        } else {Some(y)};
+         let offset = u32_at(data, h.base + y * 4)? as usize;
+         if offset < h.height * 4 {
+             return Err(invalid("Sprite row overlaps directory"));
+@@ -117,7 +124,7 @@ fn pixels(data: &[u8], h: &Header, mut put: impl FnMut(usize, usize, Px)) -> Res
+                     at += 2;
+                     Px::Rgb555(v)
+                 };
+-                put(x, y, px);
++                if let Some(line)=dst {put(x,line,px);}
+                 x += 1;
+             }
+         }
+@@ -165,6 +172,7 @@ impl SpriteSheet {
+         }
+         let mut rgba = vec![0; width * height * 4];
+         let expand = |v: u16| ((v << 3) | (v >> 2)) as u8;
++        let frame_height = height / (columns * rows);
+         pixels(data, &h, |x, y, px| {
+             let color = match px {
+                 Px::Index(i) => palette[i],
+@@ -178,24 +186,6 @@ impl SpriteSheet {
+             };
+             rgba[(y * width + x) * 4..(y * width + x + 1) * 4].copy_from_slice(&color);
+         })?;
+-        // A few sheets (ANIMS/BRIBE.RLE: 17 frames of 40 rows in 681) carry
+-        // spare rows after the last frame; the frames themselves are whole.
+-        // Original RLE packs every temporal frame of one direction before
+-        // advancing to the next direction. Normalize to the same row-major
+-        // layout used by uncompressed BMP sheets and frame(column, row).
+-        let frame_height = height / (columns * rows);
+-        if columns > 1 && rows > 1 {
+-            let frame_len = width * frame_height * 4;
+-            let mut normalized = vec![0; rgba.len()];
+-            for column in 0..columns {
+-                for row in 0..rows {
+-                    let src = (column * rows + row) * frame_len;
+-                    let dst = (row * columns + column) * frame_len;
+-                    normalized[dst..dst + frame_len].copy_from_slice(&rgba[src..src + frame_len]);
+-                }
+-            }
+-            rgba = normalized;
+-        }
+         Ok(Self {
+             columns,
+             rows,
+@@ -274,6 +264,23 @@ mod tests {
+         d
+     }
+ 
++    #[test]
++    fn candidate175_rle_directions() {
++        let lines:Vec<[u8;3]>=(0..13u8).map(|i|[0,1,i]).collect();
++        let data:Vec<&[u8]>=lines.iter().map(|line|line.as_slice()).collect();
++        let mut d=sheet(1,16,1,13,&data);
++        d[4..8].copy_from_slice(&2u32.to_le_bytes());
++        d[8..12].copy_from_slice(&3u32.to_le_bytes());
++        let s=SpriteSheet::decode(&d).unwrap();
++        for col in 0..2 {
++            for row in 0..3 {
++                let b=s.frame(col,row).unwrap();
++                assert_eq!((b.rgba[0],b.rgba[4]),((6*col+2*row) as u8,(6*col+2*row+1) as u8));
++            }
++        }
++        assert_eq!(&s.image.rgba[48..52],&[0,0,0,0]);
++    }
++
+     #[test]
+     fn kingdom_shades_move_to_the_owner_ramp_and_shadows_darken() {
+         // Keep already coloured pixels; only the sixteen reserved light
+diff --git a/src/world.rs b/src/world.rs
+index 95bdc7f..dbaf9c6 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -1489,8 +1489,9 @@ impl BuildingHit {
+ }
+ #[derive(Clone, Debug)]
+ pub struct ObjectVisual {
+-    // Opaque pixels of the rendered building, shared by copies of a frame.
++    // Static outline relative to translated hit bounds, independent of animation.
+     pub animation_bounds: Option<[f32;4]>,
++    // Opaque pixels of the rendered building, shared by copies of a frame.
+     pub building_hit: Option<std::sync::Arc<BuildingHit>>,
+     pub object: usize,
+     pub image: usize,
+@@ -2341,10 +2342,8 @@ impl ObjectLibrary {
+                 section = image.to_owned();
+             }
+             if o.class == class::HEN && pose == Some(crate::simulation::OrderState::Idle)
+-                && let Some(s) = &mission.simulation
+-                && let Some(a) = s.gameplay.actors.get(index) {
+-                if a.egg_pose_until > s.ticks { section = "hen_egg".into(); }
+-                else if (s.ticks.saturating_sub(a.born) / 28) % 4 == 1 { section = "hen_peck".into(); }
++                && let Some(s) = &mission.simulation {
++                section = hen_idle_pose(s,index).to_owned();
+             }
+             // The scout uses the existing sight state. Moving or fighting takes precedence.
+             if o.class == class::WATCHER
+@@ -2424,6 +2423,12 @@ impl ObjectLibrary {
+                     section = image.to_owned();
+                 }
+             }
++            // PNG-backed hens never have IMAGES.INI entries for pecking or laying.
++            if o.class == class::HEN {
++                if let Some(d) = direction { drawn.variant = 0x8000 | d as u16; }
++                b.object(index, &drawn, &section, slot)?;
++                continue;
++            }
+             let Some(file) = self.images.get(&section, "image") else {
+                 b.out
+                     .missing
+@@ -2452,25 +2457,30 @@ impl ObjectLibrary {
+                 }
+             }
+         }
+-        // Fit selection to the painted body. Do not shift the ground anchor,
+-        // change pathing, or enlarge the frame with the transparent canvas.
++        // Preserve painted hit areas independently of the visible selection.
++        // Never fit an outline to an animation, its weapon, or its direction.
+         let mut extents=BTreeMap::new();
+         let mut masks = BTreeMap::new();
+         for v in &mut b.out.visuals {
+             if v.layer==Layer::Body && let Some(o)=mission.objects.get(v.object)
+                 && o.civilization==SLAVS && (o.building() || crate::selection::unit(o))
+                 && !matches!(o.class,class::GATE_WOOD|class::GATE_STONE|class::BRIDGE)
+-                && let Some([l,t,w,h])=*extents.entry(v.image).or_insert_with(||painted_extent(&b.out.images[v.image])) {
+-                v.bounds=[v.top_left[0]+l,v.top_left[1]-t-h,w,h];
+-                if crate::selection::unit(o) && let Some(a)=v.animation {
+-                    // Fixed envelope in sprite-local coordinates. World translation remains continuous.
+-                    let (mut left,mut top,mut right,mut bottom)=(l,t,l+w,t+h);
+-                    for &id in &b.out.animations[a].frames {
+-                        if let Some([x,y,fw,fh])=*extents.entry(id).or_insert_with(||painted_extent(&b.out.images[id])){
+-                            left=left.min(x);top=top.min(y);right=right.max(x+fw);bottom=bottom.max(y+fh);
+-                        }
+-                    }
+-                    v.animation_bounds=Some([left-l,t+h-bottom,right-left,bottom-top]);
++            {
++                if o.class!=class::HEN && let Some([l,t,w,h])=*extents.entry(v.image)
++                    .or_insert_with(||painted_extent(&b.out.images[v.image])) {
++                    v.bounds=[v.top_left[0]+l,v.top_left[1]-t-h,w,h];
++                }
++                if crate::selection::unit(o) {
++                    let at=o.location();
++                    let [x,y,w,h]=if let Some([x,y,w,h])=slavic_brackets(o.class) {
++                        [at[0]+x,at[1]+y,w,h]
++                    } else if o.class==class::HEN {
++                        [at[0]+3.,at[1]-22.,25.,25.]
++                    } else if let Some(idle)=self.runtime_image(o,Some(crate::simulation::OrderState::Idle)) {
++                        // Shared ships, engines and animals keep their own idle selection.
++                        self.place(v.object,o,&idle,at).bounds
++                    } else {v.footprint};
++                    v.animation_bounds=Some([x-v.bounds[0],y-v.bounds[1],w,h]);
+                 }
+             }
+             if v.layer==Layer::Body && mission.objects.get(v.object).is_some_and(|o|o.building()) {
+@@ -2798,29 +2808,90 @@ pub struct EffectPicture {
+     pub fps: u32,
+     pub anchor: [i32; 2],
+ }
+-// Project each opaque vertical slice from its own ground contact. The
+-// original Euro shadows fall to the right. Transparent margins, holes and
+-// painted soft ground are not part of the caster. No hit mask is generated.
++// Native e_footman and e_knight selection relative to their object origins.
++pub fn slavic_brackets(class: usize) -> Option<[f32;4]> {
++    match class {
++        class::RIDER | class::LANCER | class::HEAVYHORSE => Some([-1.,-32.,35.,34.]),
++        class::PEON | class::MAGE | class::PRIEST | class::TRIBAL..=class::WATCHER
++            => Some([3.,-29.,25.,25.]),
++        2 => Some([0.,-64.,64.,64.]), // native caravan
++        _ => None,
++    }
++}
++
++#[test]
++fn candidate175_brackets() {
++    for c in class::TRIBAL..=class::WATCHER {
++        let b=slavic_brackets(c).unwrap();
++        assert_eq!(b[2..],if matches!(c,class::RIDER|class::LANCER|class::HEAVYHORSE){[35.,34.]}else{[25.,25.]});
++    }
++    assert!(slavic_brackets(class::BARRACK).is_none());
++}
++
++pub fn hen_idle_pose(sim: &crate::simulation::Simulation, i: usize) -> &'static str {
++    if let Some(a) = sim.gameplay.actors.get(i) {
++        if a.egg_pose_until > sim.ticks { return "hen_egg"; }
++        if (sim.ticks.saturating_sub(a.born)/28)%4 == 1 { return "hen_peck"; }
++    }
++    "hen_idle"
++}
++
++// The contact follows the bottom contour on a neighbourhood, not a
++// separate ground plane per column. Leave room for the penumbra on all sides.
++const SHADOW_PAD:usize=8;
+ fn slavic_shadow(body: &Bitmap) -> Bitmap {
+-    let (w,h) = (body.width as usize,body.height as usize);
+-    let stride = w + h*3/5 + 6;
+-    let mut image = Bitmap { width: stride as u32, height: body.height,
+-        rgba: vec![0;4*stride*h] };
+-    let solid = |x:usize,y:usize| body.rgba[4*(y*w+x)+3] >= 180;
++    let (w,h)=(body.width as usize,body.height as usize);
++    let pad=SHADOW_PAD;
++    let (stride,height)=(w+2*pad+h*3/5,h+2*pad);
++    let mut out=Bitmap{width:stride as u32,height:height as u32,rgba:vec![0;4*stride*height]};
++    let alpha=|x:usize,y:usize| body.rgba[4*(y*w+x)+3] as usize;
++    let feet:Vec<_>=(0..w).map(|x|(0..h).rev().find(|&y|alpha(x,y)>=180)).collect();
++    let Some(low)=feet.iter().flatten().copied().max() else { return out };
++    let radius=(w/12).clamp(3,18);
++    let mut mask=vec![0u16;stride*height];
+     for x in 0..w {
+-        let Some(base)=(0..h).rev().find(|&y|solid(x,y)) else {continue};
+-        for y in 0..=base {
+-            if !solid(x,y) {continue;}
+-            let lift = base-y;
+-            let col = x + 3 + lift*3/5;
+-            let row = base - lift*3/5;
+-            for k in 0..3 {
+-                let at=4*(row*stride+col+k)+3;
+-                image.rgba[at]=image.rgba[at].max(if k==1 {116} else {78});
++        let Some(bottom)=feet[x] else {continue};
++        let mut weighted=0;
++        let mut total=0;
++        for i in x.saturating_sub(radius)..(x+radius+1).min(w) {
++            if let Some(y)=feet[i] {
++                let k=radius+1-x.abs_diff(i);
++                weighted+=k*y;
++                total+=k;
++            }
++        }
++        let base=(3*weighted/total+low+2)/4;
++        for y in 0..=bottom {
++            let a=alpha(x,y);
++            if a<112 {continue;}
++            let lift=base.saturating_sub(y);
++            let col=pad+x+(lift*54+50)/100;
++            let row=pad+y+(lift*63+50)/100;
++            let weight=if lift<=5 {110} else {101-(lift*30/h.max(1))};
++            let v=(a*weight/255) as u16;
++            for k in 0..2 {
++                let i=row*stride+col+k;
++                mask[i]=mask[i].max(v);
++            }
++        }
++    }
++    let mut tmp=vec![0u16;mask.len()];
++    let r=(h/65+1).min(3);
++    for _ in 0..2 {
++        for step in [1,stride] {
++            for y in r..height-r {
++                for x in r..stride-r {
++                    let i=y*stride+x;
++                    let mut sum=mask[i];
++                    for d in 1..=r {sum+=mask[i-d*step]+mask[i+d*step];}
++                    tmp[i]=(sum+r as u16)/(2*r+1) as u16;
++                }
+             }
++            std::mem::swap(&mut tmp,&mut mask);
+         }
+     }
+-    image
++    for (p,a) in out.rgba.chunks_exact_mut(4).zip(mask) { p[3]=a as u8; }
++    out
+ }
+ 
+ impl Builder<'_> {
+@@ -2834,6 +2905,8 @@ impl Builder<'_> {
+         });
+         let mut shade = body.clone();
+         shade.layer = Layer::Shadow;
++        shade.top_left[0]-=SHADOW_PAD as f32;
++        shade.top_left[1]+=SHADOW_PAD as f32;
+         shade.image = id;
+         shade.animation = None;
+         shade.building_hit = None;
+@@ -2891,6 +2964,7 @@ impl Builder<'_> {
+             v.image=image;
+             v.top_left=at;
+             v.bounds=[at[0],at[1]-128.,128.,128.];
++            self.cast_shadow(&v);
+             self.out.visuals.push(v);
+             return Ok(());
+         }
+@@ -2975,6 +3049,7 @@ impl Builder<'_> {
+             visual.top_left = [x, bottom + h];
+             visual.bounds = [x, bottom, width as f32, h];
+             visual.image = id;
++            self.cast_shadow(&visual);
+             self.out.visuals.push(visual);
+             return Ok(());
+         }
+@@ -3541,7 +3616,9 @@ impl Builder<'_> {
+             if house && sheet.columns == 1 && sheet.rows == 1 && sheet.frame_height >= 2*sheet.image.width as usize && sheet.frame_height % 3 == 0 {
+                 sheet.rows=3; sheet.frame_height/=3;
+             }
+-            let hd = if !recolor {
++            let hd = if crate::hd::dir().is_none() {
++                None // No HD mask to reconstruct. Avoid decoding the entire sheet twice on turns.
++            } else if !recolor {
+                 hd_picture(&data_name, sheet.image.width, sheet.image.height)
+             } else {
+                 SpriteSheet::decode_for(&data, None)
+@@ -3570,19 +3647,14 @@ impl Builder<'_> {
+         let mut frame = self.sheets[key].frame(col, row).unwrap();
+         let path = key.0.to_ascii_lowercase();
+         frame.slavic_body(&path);
+-        if path.starts_with("images/army/watcher_") && !path.contains("_s.") && !path.contains("die") {
+-            frame = frame.scale_at_feet(107, 111, 66);
+-        }
++        if let Some(scaled)=frame.slavic_scale(&path) { frame=scaled; }
++        crate::infantry::tidy_mask(&mut frame,&path,row);
+         if path.starts_with("slavs:fort:native_wall_") {
+             frame = crate::slavic_art::palisade(&frame, path.ends_with("_dest"));
+         }
+         if path == "slavs:fort:stolp" {
+             frame = frame.nearest((frame.width * 118 + 50) / 100, (frame.height * 115 + 50) / 100);
+         }
+-        // The mage is already infantry-sized. Keep the priest's ground anchor.
+-        if path.starts_with("images/chram/priest_") {
+-            frame = frame.scale_at_feet(95, 92, 91);
+-        }
+         if (path.starts_with("images/army/") || path.starts_with("images/chram/"))
+             && !path.contains("_s.") && !path.ends_with("_s.rle") && !path.contains("projectile") {
+             for p in frame.rgba.chunks_exact_mut(4) {
+@@ -4385,7 +4457,45 @@ fn review174_shadow_excludes_transparent_pixels() {
+     for y in 0..6 { b.rgba[4*(3*y+1)+3]=255; }
+     let s=slavic_shadow(&b);
+     let alpha=|x:usize,y:usize| s.rgba[4*(y*s.width as usize+x)+3];
+-    assert_eq!(alpha(5,5),116);
+-    assert_eq!(alpha(8,2),116);
++    let p=SHADOW_PAD;
++    assert!(alpha(p+1,p+5)>0 && alpha(p+4,p+2)>0);
++    assert!(alpha(p+1,p+5)<110);
+     assert_eq!(alpha(1,5),0);
++    for x in 0..s.width as usize {
++        assert_eq!((alpha(x,0),alpha(x,s.height as usize-1)),(0,0));
++    }
++    for y in 0..s.height as usize {
++        assert_eq!((alpha(0,y),alpha(s.width as usize-1,y)),(0,0));
++    }
++}
++
++#[test]
++fn candidate175_hen_sheets() {
++    for (key,n) in [("idle",12),("walk",4),("peck",14),("egg",16),("die",14)] {
++        let b=Bitmap::decode_png(crate::runtime_art::bytes(&format!("art/slavs/hen_{key}.png"))).unwrap();
++        assert_eq!((b.width,b.height),(24*8,23*n));
++        for col in 0..8 {
++            for row in 0..n {
++                let frame=b.crop(col*24,row*23,24,23).unwrap();
++                if key!="die" {assert!(frame.rgba.chunks_exact(4).any(|p|p[3]>127));}
++            }
++        }
++    }
++}
++
++#[test]
++fn candidate175_shadow_padding() {
++    for name in CLASSES.iter().copied().filter(|n|ot_indexed(n).is_some()) {
++        let b=Bitmap::decode_png(crate::runtime_art::bytes(&format!("art/slavs/ot/{name}.png"))).unwrap();
++        let s=slavic_shadow(&b);
++        let (w,h)=(s.width as usize,s.height as usize);
++        let mut soft=false;
++        for (i,p) in s.rgba.chunks_exact(4).enumerate() {
++            if p[3]==0 {continue;}
++            let (x,y)=(i%w,i/w);
++            assert!(x>0 && y>0 && x<w-1 && y<h-1,"{name}");
++            soft |= p[3]<45;
++        }
++        assert!(soft,"{name}");
++    }
+ }

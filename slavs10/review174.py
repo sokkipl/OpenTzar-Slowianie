@@ -14,9 +14,9 @@ def read(path):
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
-def apply(root):
-    manifest = json.loads((HERE / "review174.json").read_text(encoding="utf-8"))
-    patch = read(HERE / "review174.patch")
+def apply(root, layer="review174"):
+    manifest = json.loads((HERE / f"{layer}.json").read_text(encoding="utf-8"))
+    patch = read(HERE / f"{layer}.patch")
     if digest(patch) != manifest["patch"]:
         raise SystemExit("Incorrect review patch checksum")
     files = manifest["sources"]
@@ -35,7 +35,7 @@ def apply(root):
         dest = Path(work)
         for n, hashes in files.items():
             if digest(inputs[n]) != hashes[0]:
-                raise SystemExit(f"Expected clean WMP-1.7.3 source: {n}")
+                raise SystemExit(f"Expected clean input for {layer}: {n}")
             (dest/n).parent.mkdir(exist_ok=True, parents=True)
             (dest/n).write_bytes(inputs[n])
         subprocess.run(["git", "-c", "core.autocrlf=false", "apply",
@@ -45,9 +45,13 @@ def apply(root):
                 raise SystemExit(f"Source verification failed: {n}")
         for n in files:
             (root/n).write_bytes(read(dest/n))
-    print(f"WMP-1.7.4 verified {len(files)} updated sources")
+    print(f"{layer} verified {len(files)} updated sources")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python slavs10/review174.py build-editor/src")
-    apply(Path(sys.argv[1]).resolve())
+    root = Path(sys.argv[1]).resolve()
+    final = json.loads((HERE / "candidate175.json").read_text(encoding="utf-8"))
+    if not all(digest(read(root / n)) == sig[1] for n, sig in final["sources"].items()):
+        apply(root)
+    apply(root, "candidate175")
