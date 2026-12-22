@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   game:
-    if: github.ref == 'refs/heads/release/wrota-177' && github.event.before == '66ae767737151db06cefed8f3bab710fadb3506f' && github.event.forced == false
+    if: github.ref == 'refs/heads/release/wrota-177' && github.event.before == '9ac0e2f07b6614d36bd2ce3cb1ce19b3a2b9b580' && github.event.forced == false
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -22,10 +22,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Require a direct release on top of the published 1.7.6 commit
+      - name: Require verified release parent and file scope
         shell: pwsh
         run: |
-          if ((git show -s --format=%P HEAD) -ne '66ae767737151db06cefed8f3bab710fadb3506f') { throw 'Wrong parent' }
+          if ((git show -s --format=%P HEAD) -ne '9ac0e2f07b6614d36bd2ce3cb1ce19b3a2b9b580') { throw 'Wrong parent' }
           $changes = @(git diff --name-only HEAD~1 HEAD)
           if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/wrota177[.]yml|wrota/[^/]+)$'}).Count -gt 0) {throw 'Unexpected scope'}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -259,7 +259,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref == 'refs/heads/release/wrota-177' && github.event.before == '66ae767737151db06cefed8f3bab710fadb3506f' && github.event.forced == false
+    if: github.ref == 'refs/heads/release/wrota-177' && github.event.before == '9ac0e2f07b6614d36bd2ce3cb1ce19b3a2b9b580' && github.event.forced == false
     timeout-minutes: 10
     needs: game
     runs-on: ubuntu-latest

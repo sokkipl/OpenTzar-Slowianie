@@ -208,10 +208,9 @@ Umm as-Saaf +2 drewna co 15 s. Domownik w zależności od wybranego trybu zbiera
 Kobold wyrusza z 5 złota po 150 s pracy. Domownik w trybie złota zbiera 5 sztuk w 225 s.
 Pozostałe ładunki mieszczą 10 sztuk. Czas transportu wydłuża odstęp między dostawami.
 
-Próby walki
+Walka
 Po wyjściu z wody po co najmniej 3 sekundach Kelpie ma 5 sekund na zasadzkę.
 Gargulec i Kinnari walczą po wylądowaniu. Zauba i Żarptak walczą także w locie.
-Użyj przycisków zamku, by porównać Wilkołaka, Wampira i Południcę.
 Strzyga po pierwszym śmiertelnym ciosie czeka 4 s i wraca z 31 HP.
 Bies uderza z siłą 60 po rozbiegu lub 45 bez niego przeciw budynkom, przed
 obroną. Odnowienie rozbiegu trwa 15 s. Szał zaczyna się poniżej 120 HP.

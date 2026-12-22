@@ -765,11 +765,11 @@ class StoneLauncher : Form {
   SetGameModEnvironment(p,invalid,true,true);
   if(p.EnvironmentVariables.ContainsKey("OT_PF_MOD")||p.EnvironmentVariables.ContainsKey("OT_FORMATIONS"))throw new IOException("Unsupported game must not inherit mod switches");
   string probe=Path.Combine(folder,"synthetic-launchers");
-  string newer=Path.Combine(probe,"0.20","OpenTzarLauncher.exe");
+  string newer=Path.Combine(probe,"0.21","OpenTzarLauncher.exe");
   Directory.CreateDirectory(Path.GetDirectoryName(newer));
   File.WriteAllText(newer,"test placeholder, not launched");
   if(!IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,LauncherVersion)||
-     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.20")||
+     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.21")||
      IsNewerInstalledShortcut(Path.GetFullPath(newer),folder,LauncherVersion))
    throw new IOException("Incorrect versioned shortcut protection");
   var restart=RestartInfo(Path.GetFullPath(newer));
@@ -810,7 +810,7 @@ class StoneLauncher : Form {
    // original CTA pixels and retain separate click handlers and labels.
    form.tab=1;form.ClientSize=new Size(960,720);
    form.remote=new ReleaseInfo{version="WMP-99.0",full_sha256=new string('c',64),notes="Test",files=new Dictionary<string,string>()};
-   form.launcherRemote=new LauncherRelease{version="0.20"};
+   form.launcherRemote=new LauncherRelease{version="0.21"};
    using(var gameCta=new Bitmap(960,720))using(var launcherCta=new Bitmap(960,720)){
     foreach(bool lp in new[]{false,true}){
      form.launcherPage=lp;var b=lp?launcherCta:gameCta;
