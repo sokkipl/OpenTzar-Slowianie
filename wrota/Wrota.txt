@@ -1,0 +1,217 @@
+﻿Mitologiczne Wrota są już w OpenTzarze! Zaktualizujcie launcher do 0.20 i grę do WMP-1.7.7 na kanale publicznym. W zakładce Mody włączcie „Mitologiczne Wrota”. W ustawieniach mapy losowej kliknijcie „Rodzaje Wrót”. Do wyboru macie Magiczne Wrota oraz Wrota Otchłani, Smoka, Dżinów i Nawii. Możecie zaznaczyć kilka rodzajów. W grze czeka 36 nowych jednostek z własnymi odgłosami, złote ikony rekrutacji oraz mniejsze animacje zdolności, w tym gradobicie. Mod jest domyślnie wyłączony i działa niezależnie od szyków oraz pathfindingu. Wymaga oryginalnej instalacji Tzara.
+
+Lista określa dozwolone rodzaje. Każde miejsce losuje niezależnie, rodzaje mogą się powtarzać. Odznaczenie wszystkich wyłącza Wrota. Zapis z modem otwieraj z tym samym modem.
+
+WMP-1.7.7 • Jednostki i zdolności
+Wartości bazowe przed efektami. Koszt w kolejności żywność, złoto, drewno, kamień.
+Lot oraz pływanie nie wyczerpują many i nie mają limitu czasu. Ponowny start po 4 s.
+Pływają Jaszczuroczłek, Kelpie, Kim Quy, Marid i Wodnik. Na wodzie nie da się lądować.
+Gargulec w powietrzu traci 4 obrony, Kinnari i Zauba tracą po 1 obrony.
+W locie Gargulec ma szybkość 6, pozostałe trzy jednostki latające mają 7.
+Czary wskazywane na mapie kosztują po 100 many.
+
+MAGICZNE WROTA
+Krasnolud, ork, duch i szkielet zachowują parametry oryginalnej gry.
+
+Goblin  [mw_goblin]
+  45 HP   Atak 5   Obrona 0   Zasięg 10   Wzrok 8   Szybkość 5
+  Koszt 30 / 40 / 0 / 0   Czas 10 s
+  Jad zadaje 2 obrażenia na sekundę przez 5 s. Kolejna strzała odnawia efekt, zachowując rytm dawek.
+
+Troll jaskiniowy  [mw_troll]
+  250 HP   Atak 22   Obrona 4   Zasięg 0   Wzrok 5   Szybkość 3
+  Koszt 200 / 180 / 0 / 0   Czas 30 s
+  Co czwarty cios razi też sąsiadów celu.
+
+Jaszczuroczłek  [mw_lizard]
+  90 HP   Atak 11   Obrona 3   Zasięg 9   Wzrok 9   Szybkość 5
+  Koszt 50 / 80 / 0 / 0   Czas 18 s
+  Pływa i zadaje większe obrażenia statkom.
+
+Kobold  [mw_kobold]
+  45 HP   Atak 2   Obrona 0   Zasięg 0   Wzrok 5   Szybkość 4
+  Koszt 100 / 0 / 50 / 0   Czas 25 s
+  Wydobywa złoto i oddaje pełen worek.
+
+WROTA OTCHŁANI
+
+Wilkołak  [mw_wolf]
+  105 HP   Atak 12   Obrona 2   Zasięg 0   Wzrok 8   Szybkość 6
+  Koszt 85 / 45 / 0 / 0   Czas 16 s
+  Nocą zyskuje 4 punkty ataku.
+
+Czarny rycerz  [mw_knight]
+  165 HP   Atak 14   Obrona 6   Zasięg 0   Wzrok 7   Szybkość 3
+  Koszt 120 / 100 / 0 / 0   Czas 25 s
+  Otrzymuje o 30% mniej obrażeń od strzał.
+
+Dullahan  [mw_rider]
+  140 HP   Atak 13   Obrona 4   Zasięg 0   Wzrok 9   Szybkość 7
+  Koszt 120 / 90 / 0 / 0   Czas 24 s
+  Strach osłabia atak wroga na 5 sekund.
+
+Taraska  [mw_shell]
+  285 HP   Atak 18   Obrona 4   Zasięg 0   Wzrok 6   Szybkość 3
+  Koszt 220 / 150 / 0 / 0   Czas 35 s
+  Potrójny atak przeciw budynkom.
+
+Banshee  [mw_wail]
+  65 HP   Atak 8   Obrona 0   Zasięg 10   Wzrok 11   Szybkość 4
+  Koszt 50 / 120 / 0 / 0   Czas 25 s
+  Co czwarte trafienie rani do 4 sąsiadów.
+
+Gargulec  [mw_stone]
+  135 HP   Atak 12   Obrona 6   Zasięg 0   Wzrok 8   Szybkość 3
+  Koszt 0 / 90 / 0 / 100   Czas 25 s
+  Lata ponad przeszkodami. Walczy na ziemi.
+
+Kelpie  [mw_kelpie]
+  115 HP   Atak 12   Obrona 3   Zasięg 0   Wzrok 8   Szybkość 6
+  Koszt 100 / 65 / 0 / 0   Czas 20 s
+  Po wyjściu z wody spowalnia pierwszą ofiarę.
+
+Chochlik  [mw_miner]
+  50 HP   Atak 3   Obrona 1   Zasięg 0   Wzrok 5   Szybkość 4
+  Koszt 100 / 0 / 50 / 0   Czas 25 s
+  Zbiera 2 kamienia co 10 sekund.
+
+WROTA SMOKA
+
+Xiezhi  [mw_xiezhi]
+  115 HP   Atak 12   Obrona 3   Zasięg 0   Wzrok 12   Szybkość 6
+  Koszt 110 / 90 / 0 / 0   Czas 21 s
+  Wykrywa ukrytych wrogów w promieniu 10 pól.
+
+Bulgasari  [mw_bulga]
+  200 HP   Atak 15   Obrona 4   Zasięg 0   Wzrok 7   Szybkość 4
+  Koszt 180 / 140 / 0 / 0   Czas 29 s
+  Atak 21 przeciw ciężkim jednostkom (+40%), 22 przeciw katapultom i balistom (+50% po zaokrągleniu w dół). Za własne zabicie ciężkiego wroga +1 obrony na stałe, najwyżej +2. Machiny nie dają obrony.
+
+Yeti  [mw_yeti]
+  190 HP   Atak 17   Obrona 3   Zasięg 0   Wzrok 7   Szybkość 4
+  Koszt 170 / 110 / 0 / 0   Czas 26 s
+  Co czwarte trafienie w przeciwnika na ziemi mrozi jego i do 2 najbliższych wrogów w promieniu 1,5 pola. Przez 3 s ruch spada o 35%, tempo ataków o 20%. Kolejny mróz odnawia czas. Bez dodatkowych obrażeń. Nie działa na budowle ani cele mechaniczne.
+
+Vanara  [mw_vanara]
+  105 HP   Atak 10   Obrona 2   Zasięg 11   Wzrok 12   Szybkość 5
+  Koszt 110 / 130 / 0 / 0   Czas 25 s
+  Atak 24 przeciw budynkom (+140%), 10 przeciw jednostkom.
+
+Olgoj-chorchoj  [mw_olgoj]
+  95 HP   Atak 8   Obrona 2   Zasięg 8   Wzrok 9   Szybkość 4
+  Koszt 80 / 110 / 0 / 0   Czas 21 s
+  Kwas obniża obronę o 2 na 5 sekund.
+
+Kinnari  [mw_kinnari]
+  80 HP   Atak 7   Obrona 1   Zasięg 8   Wzrok 10   Szybkość 4
+  Koszt 80 / 150 / 0 / 0   Czas 26 s
+  Niebiański taniec po lądowaniu odnawia co sekundę 2 many przez 6 s w promieniu 4 pól. Wybiera do 6 własnych i sojuszniczych jednostek z największym brakiem many w chwili lądowania. Warunkiem kolejnej dawki jest pobyt w zasięgu. Tańce nie sumują się. Odnowienie 20 s, ponowny lot po 4 s.
+
+Kim Quy  [mw_kimquy]
+  175 HP   Atak 13   Obrona 4   Zasięg 7   Wzrok 9   Szybkość 3
+  Koszt 140 / 125 / 0 / 0   Czas 28 s
+  Po 2 sekundach postoju zyskuje 3 obrony.
+
+Tanuki  [mw_tanuki]
+  45 HP   Atak 2   Obrona 0   Zasięg 0   Wzrok 5   Szybkość 4
+  Koszt 100 / 0 / 50 / 0   Czas 25 s
+  Na postoju zbiera 2 żywności co 6 s. Pełne 10 oddaje w zamku lub magazynie właściciela, potem wraca.
+
+WROTA DŻINÓW
+
+Ifryt  [mw_ifryt]
+  130 HP   Atak 12   Obrona 2   Zasięg 10   Wzrok 9   Szybkość 4
+  Koszt 100 / 200 / 0 / 0   Czas 32 s
+  Ogień zadaje 1 obrażenie na sekundę przez 4 s. Trafienia odnawiają efekt. Jad działa równolegle. Śmierć Ifryta zadaje 20 magicznych obrażeń wrogim jednostkom w promieniu 2 pól.
+
+Marid  [mw_marid]
+  210 HP   Atak 20   Obrona 3   Zasięg 0   Wzrok 8   Szybkość 3
+  Koszt 190 / 210 / 0 / 0   Czas 34 s
+  Pływa. Co piąty cios wywołuje falę.
+
+Zauba  [mw_zauba]
+  100 HP   Atak 8   Obrona 1   Zasięg 9   Wzrok 11   Szybkość 5
+  Koszt 80 / 160 / 0 / 0   Czas 27 s
+  Lata. Burza piaskowa utrudnia ostrzał.
+
+Ammit  [mw_ammit]
+  230 HP   Atak 21   Obrona 4   Zasięg 0   Wzrok 7   Szybkość 4
+  Koszt 250 / 160 / 0 / 0   Czas 32 s
+  Atak 42 przeciw budynkom, 31 przeciw żywym celom poniżej 30% zdrowia. Premie nie łączą się. Przy dokładnie 30% pozostaje 21 ataku.
+
+Umm Al-Duwais  [mw_duwais]
+  95 HP   Atak 12   Obrona 2   Zasięg 0   Wzrok 8   Szybkość 6
+  Koszt 100 / 120 / 0 / 0   Czas 20 s
+  Co trzeci cios wyprowadza drugi atak.
+
+Ghul  [mw_ghul]
+  100 HP   Atak 11   Obrona 2   Zasięg 0   Wzrok 7   Szybkość 5
+  Koszt 80 / 60 / 0 / 0   Czas 15 s
+  Po walce zjada zwłoki i odzyskuje do 30 życia.
+
+Aisza Kandisza  [mw_aisza]
+  80 HP   Atak 7   Obrona 1   Zasięg 10   Wzrok 10   Szybkość 4
+  Koszt 80 / 150 / 0 / 0   Czas 25 s
+  Uwodzenie przyciąga przeciwnika na 3 sekundy.
+
+Umm as-Saaf  [mw_saaf]
+  45 HP   Atak 2   Obrona 0   Zasięg 0   Wzrok 5   Szybkość 4
+  Koszt 100 / 50 / 0 / 0   Czas 25 s
+  Zbiera 2 drewna co 15 sekund.
+
+WROTA NAWII
+
+Domownik  [mw_domownik]
+  45 HP   Atak 2   Obrona 0   Zasięg 0   Wzrok 5   Szybkość 4
+  Koszt 100 / 25 / 50 / 0   Czas 30 s
+  Wybierz jeden z czterech surowców.
+
+Strzyga  [mw_strzyga]
+  90 HP   Atak 11   Obrona 1   Zasięg 0   Wzrok 7   Szybkość 6
+  Koszt 90 / 85 / 0 / 0   Czas 18 s
+  Raz wraca do życia po 4 sekundach.
+
+Wodnik  [mw_wodnik]
+  95 HP   Atak 7   Obrona 1   Zasięg 8   Wzrok 9   Szybkość 4
+  Koszt 80 / 115 / 0 / 0   Czas 22 s
+  Pływa, spowalnia i zbiera do 5 dusz.
+
+Żarptak  [mw_zarptak]
+  125 HP   Atak 13   Obrona 2   Zasięg 9   Wzrok 10   Szybkość 5
+  Koszt 120 / 170 / 0 / 0   Czas 30 s
+  W locie ma 9 ataku, 0 obrony, 7 zasięgu i 12 wzroku. Ognisty przelot do 8 pól zostawia ognisty ślad.
+
+Płanetnik  [mw_planetnik]
+  80 HP   Atak 7   Obrona 1   Zasięg 10   Wzrok 11   Szybkość 4
+  Koszt 80 / 165 / 0 / 0   Czas 28 s
+  Gradobicie ma zasięg 11 pól. Przez 4 s co sekundę rani i spowalnia do 6 wrogów w promieniu 3 pól.
+
+Wampir  [mw_wampir]
+  145 HP   Atak 14   Obrona 2   Zasięg 0   Wzrok 8   Szybkość 5
+  Koszt 130 / 145 / 0 / 0   Czas 27 s
+  Leczy się w walce. Nocą zyskuje 2 wzroku i 1 obrony.
+
+Bies  [mw_bies]
+  300 HP   Atak 18   Obrona 5   Zasięg 0   Wzrok 6   Szybkość 3
+  Koszt 250 / 200 / 0 / 0   Czas 40 s
+  Atakuj budynek z rozbiegu. Szał poniżej 40% życia.
+
+Południca  [mw_poludnica]
+  110 HP   Atak 12   Obrona 2   Zasięg 0   Wzrok 8   Szybkość 5
+  Koszt 110 / 120 / 0 / 0   Czas 21 s
+  W dzień zyskuje 3 ataku i 1 szybkości. Co czwarty cios tnie szerzej.
+
+Praca bez rozkazu
+Kobold +1 złota co 30 s, Chochlik +2 kamienia co 10 s, Tanuki +2 żywności co 6 s,
+Umm as-Saaf +2 drewna co 15 s. Domownik w zależności od wybranego trybu zbiera
+2 żywności co 20 s, 2 drewna co 25 s, 1 kamień co 30 s lub 1 złoto co 45 s.
+Kobold wyrusza z 5 złota po 150 s pracy. Domownik w trybie złota zbiera 5 sztuk w 225 s.
+Pozostałe ładunki mieszczą 10 sztuk. Czas transportu wydłuża odstęp między dostawami.
+
+Próby walki
+Po wyjściu z wody po co najmniej 3 sekundach Kelpie ma 5 sekund na zasadzkę.
+Gargulec i Kinnari walczą po wylądowaniu. Zauba i Żarptak walczą także w locie.
+Użyj przycisków zamku, by porównać Wilkołaka, Wampira i Południcę.
+Strzyga po pierwszym śmiertelnym ciosie czeka 4 s i wraca z 31 HP.
+Bies uderza z siłą 60 po rozbiegu lub 45 bez niego przeciw budynkom, przed
+obroną. Odnowienie rozbiegu trwa 15 s. Szał zaczyna się poniżej 120 HP.
