@@ -1,0 +1,57 @@
+name: Verify public WMP-1.7.10 downloads
+on:
+  push:
+    branches: [verify/forest-1710]
+    paths: [.github/workflows/verify-forest-1710.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Check public launcher, full and incremental packages on a clean Windows host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download'
+          $sha='cd33cfd5cb40034b703d0b82e0d8a008b25b5132cb2d1852e377fa513eda9e3f'
+          $name='OpenTzar_WMP_1_7_10_Windows_x64.zip'
+          $m=Invoke-RestMethod "$base/launcher-public-channel/update.json"
+          if($m.channel -ne 'PUBLICZNY' -or $m.version -ne 'WMP-1.7.10' -or $m.full_sha256 -ne $sha -or $m.full_url -ne "$base/wmp-public-1-7-10/$name"){throw 'Unexpected launcher metadata'}
+          New-Item -ItemType Directory -Path full,exe,delta
+          Invoke-WebRequest $m.full_url -OutFile "full/$name"
+          if((Get-FileHash "full/$name").Hash -ne $sha){throw 'Full digest mismatch'}
+          Write-Host "Public ZIP verified $sha"
+          if($m.delta_url){
+            if($m.delta_from -ne 'WMP-1.7.9' -or !$m.delta_url.StartsWith("$base/launcher-public-channel/delta-WMP-1.7.9-to-WMP-1.7.10-")){throw 'Wrong delta'}
+            Invoke-WebRequest $m.delta_url -OutFile delta/change.zip
+            if((Get-FileHash delta/change.zip).Hash -ne $m.delta_sha256){throw 'Delta digest mismatch'}
+            Expand-Archive delta/change.zip -DestinationPath patched
+            $items=@(Get-ChildItem patched -File -Recurse)
+            if($items.Count -ne 2){throw 'Check contents of incremental update'}
+            foreach($n in @('OpenTzar.exe','Testy_1710.txt')){
+              if((Get-FileHash "patched/$n").Hash -ne $m.files.$n){throw 'Change mismatch'}
+            }
+            Write-Host "Incremental upgrade verified $($m.delta_sha256)"
+          }
+          Expand-Archive "full/$name" -DestinationPath game
+          foreach($p in $m.files.psobject.Properties){
+            if((Get-FileHash (Join-Path 'game' $p.Name)).Hash -ne $p.Value){throw 'File mismatch'}
+          }
+          Copy-Item game/OpenTzar.exe exe/
+          Write-Host "All installed file hashes verified"
+          try {Update-MpSignature -ErrorAction Stop} catch {Start-Sleep -Seconds 20; Update-MpSignature -ErrorAction Stop}
+          $s=Get-MpComputerStatus
+          if(!$s.AntivirusEnabled -or !$s.AMServiceEnabled -or $s.AntivirusSignatureAge -gt 2){throw 'Defender not current'}
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $since=Get-Date
+          foreach($dir in @('full','exe','delta','game')){
+            if(!(Get-ChildItem $dir -File)){continue}
+            $where=(Resolve-Path $dir).Path
+            $result=& $scan -Scan -ScanType 3 -File $where
+            $result
+            if($LASTEXITCODE -ne 0 -or ($result -join ' ') -notmatch 'found no threats'){throw "No explicit clean result for $dir"}
+          }
+          if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
