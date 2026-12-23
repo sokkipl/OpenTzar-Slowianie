@@ -1,0 +1,5 @@
+OpenTzar WMP-1.7.11 • Windows x64
+1. Otwórz kopię e1misja.wmp, dodaj Kącinę na wolnym terenie, cofnij i ponów. Zapisz pod nową nazwą. Sprawdź obiekty, królestwa, reguły i dialogi po ponownym otwarciu.
+2. Przejdź w prawo do Karissy. Po rozmowie nie wydawaj rozkazu ataku. Sprawdź pierwsze cele obu wekierników oraz dołączenie Karissy po walce. Powtórz na zapisanej kopii.
+3. Porównaj z oryginalnym Tzarem na niezmienionej mapie. W symulacji obaj najpierw zaatakowali Karissę. Prosimy o nagrania z Windows i inne misje ze zmianą dyplomacji.
+4. Sprawdź ochronę obiektów używanych w regułach. Usuwanie takich obiektów oraz czyszczenie scenariusza pozostają zablokowane.

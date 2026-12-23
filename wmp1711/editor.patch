@@ -1,0 +1,354 @@
+diff --git a/src/gameplay/scripting.rs b/src/gameplay/scripting.rs
+index 180d8e0..aefbb36 100644
+--- a/src/gameplay/scripting.rs
++++ b/src/gameplay/scripting.rs
+@@ -675,7 +675,13 @@ impl Ctx<'_> {
+             }
+             Action::Diplomacy { from, to, flags } => {
+                 if (1..=8).contains(&from) && (1..=8).contains(&to) && from != to {
+-                    let new = flags | relation(self.m, from, to) & 0x70;
++                    // Native type-2 war may use the low attitude bit. Combining
++                    // that with alliance would produce 0x50 and leave the
++                    // other kingdom friendly. Use the existing war request.
++                    let desired = if flags & 0x7000_0070 == 0x10 {
++                        (flags & !0x70) | 0x1000_0000
++                    } else { flags };
++                    let new = desired | (relation(self.m, from, to) & 0x70);
+                     merge_relation(self.m, from, to, new);
+                     self.st.end_due = true;
+                     self.notify_relation(from, to, new);
+diff --git a/src/world/editor_catalog/triggers.rs b/src/world/editor_catalog/triggers.rs
+index 34a95e7..eb41db6 100644
+--- a/src/world/editor_catalog/triggers.rs
++++ b/src/world/editor_catalog/triggers.rs
+@@ -139,6 +139,23 @@ fn spawn_record(class:u16,count:u16,owner:u8,nation:u8,rect:[u16;4])->Res<(Vec<u
+     body.push(0);for v in rect{body.extend((v as u32).to_le_bytes());}body.extend([0,0,0]);body.push(nation);
+     Ok((body,Action::Spawn{class,count:count.to_string(),owner,area:Area{rect:rect.map(|v|v as i16),..Default::default()},civilization:nation}))
+ }
++// A rule and an action may legitimately have the same legacy name.
++fn script_names(script:&Script)->Res<BTreeSet<String>> {
++    let mut all=BTreeSet::new();
++    let mut local=BTreeSet::new();
++    for names in [script.events.iter().map(|e|&e.name).collect::<Vec<_>>(),
++                  script.actions.iter().map(|a|&a.name).collect(),
++                  script.rules.iter().map(|r|&r.name).collect()] {
++        local.clear();
++        for name in names {
++            if name.is_empty() || !local.insert(name.to_ascii_lowercase()){
++                return Err("Niejednoznaczne nazwy w jednej sekcji skryptu".into());
++            }
++        }
++        all.append(&mut local);
++    }
++    Ok(all)
++}
+ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigger)->Res<Members>{
+     if header.len()<20{return Err("Niepełny nagłówek mapy".into());}
+     let repeat=matches!(trigger.when,TriggerWhen::Every(_));
+@@ -148,10 +165,7 @@ pub fn append(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8],trigger:&Trigg
+     let old=Script::parse([nr,na,ne,max],events,actions,rules)?;
+     // The historical parser tolerates malformed rule tails. Do not append
+     // if references are empty or unresolved, or identifiers are ambiguous.
+-    let mut used=BTreeSet::new();
+-    for name in old.events.iter().map(|n|&n.name).chain(old.actions.iter().map(|n|&n.name)).chain(old.rules.iter().map(|n|&n.name)){
+-        if name.is_empty()||!used.insert(name.to_ascii_lowercase()){return Err("Niejednoznaczne nazwy skryptu".into());}
+-    }
++    let used=script_names(&old)?;
+     if old.rules.iter().any(|r|r.actions.iter().any(|a|old.action(a).is_none())){return Err("Reguła odwołuje się do brakującej akcji".into());}
+     let serial=(1..=65535).find(|i|["event","action","rule","delay","keep"].iter().all(|tag|!used.contains(&format!("ot_{tag}_{i}")))).ok_or("Brak wolnych nazw")?;
+     let en=format!("ot_event_{serial}");let an=format!("ot_action_{serial}");let rn=format!("ot_rule_{serial}");
+@@ -292,10 +306,7 @@ fn parsed_members(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<Scri
+     let counts=script::counts(header);
+     strict_lengths(events,counts[2])?;strict_lengths(actions,counts[1])?;strict_lengths(rules,counts[0])?;
+     let parsed=Script::parse(counts,events,actions,rules)?;
+-    let mut names=BTreeSet::new();
+-    for n in parsed.events.iter().map(|n|&n.name).chain(parsed.actions.iter().map(|n|&n.name)).chain(parsed.rules.iter().map(|n|&n.name)){
+-        if n.is_empty()||!names.insert(n.to_ascii_lowercase()){return Err("Niejednoznaczne nazwy skryptu".into());}
+-    }
++    script_names(&parsed)?;
+     if parsed.rules.iter().any(|r|r.actions.iter().any(|a|parsed.action(a).is_none())){return Err("Brak akcji reguły".into());}
+     Ok(parsed)
+ }
+@@ -638,22 +649,35 @@ pub fn clipboard_reserved_ids(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8
+     let parsed=parsed_members(header,events,actions,rules)?;
+     Ok(clipboard_ids_from_script(&parsed))
+ }
+-/// Used for the hover preview after the native records have been validated.
++pub(super) fn imported_ids(header:&[u8],events:&[u8],actions:&[u8],rules:&[u8])->Res<BTreeSet<u16>> {
++    let counts=script::counts(header);
++    strict_lengths(events,counts[2])?;
++    strict_lengths(actions,counts[1])?;
++    strict_lengths(rules,counts[0])?;
++    Ok(clipboard_ids_from_script(&Script::parse(counts,events,actions,rules)?))
++}
++/// Reserve absent targets too, including speakers and area anchors.
+ pub(super) fn clipboard_ids_from_script(parsed:&Script)->BTreeSet<u16>{
+     let mut ids=BTreeSet::new();
+-    for ev in &parsed.events{
+-        match &ev.value{
+-            Event::Destroyed(s)|Event::Exists(s)|Event::InArea(s,_)=>ids.extend(s.ids.iter().copied()),
+-            _=>{}
++    for ev in &parsed.events {
++        match &ev.value {
++            Event::Destroyed(s)|Event::Exists(s)|Event::Expression(s,_)=>ids.extend(&s.ids),
++            Event::Entered(s,h)=>{ids.extend(&s.ids);if !h.by_class{ids.insert(h.object);}},
++            Event::InArea(s,a)=>{ids.extend(&s.ids);ids.insert(a.object);},
++            Event::Left|Event::Defeated(_)|Event::Won(_)=>{}
+         }
+     }
+-    for action in &parsed.actions{
+-        match &action.value{
+-            Action::Owner(s,_)|Action::Destroy(s)|Action::Lock(s,_)=>ids.extend(s.ids.iter().copied()),
+-            Action::Order(s,a,_)=>{ids.extend(s.ids.iter().copied());if a.around{ids.insert(a.object);}},
++    for action in &parsed.actions {
++        match &action.value {
++            Action::Owner(s,_)|Action::Destroy(s)|Action::Lock(s,_)|Action::Appear(s)|
++            Action::Erase(s)|Action::SetProperty(s,_)=>ids.extend(&s.ids),
++            Action::Order(s,a,_)=>{ids.extend(&s.ids);ids.insert(a.object);},
++            Action::LockView(_,a)|Action::Explore(a,_)|Action::Spawn{area:a,..}=>{ids.insert(a.object);},
++            Action::ScrollView(a,b)=>{ids.insert(a.object);ids.insert(b.object);},
+             _=>{}
+         }
+     }
++    ids.remove(&0);
+     ids
+ }
+ /// Canonical timers retain their rule names. Imported scripts expose
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 066faf1..22d3f78 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -63,22 +63,66 @@ fn no_scripts(s:&State,a:&hpfs::Archive)->EditResult<()> {
+     }
+     Ok(())
+ }
+-/// Clipboard insertion does not delete or renumber existing records. Only
+-/// independently verified editor-owned rules may coexist with this operation.
+-fn clipboard_script_ids(s:&State,a:&hpfs::Archive)->crate::Result<std::collections::BTreeSet<u16>>{
+-    let identities=known_identity_ids(s,a)?;
+-    if ["sounds"].iter().any(|suffix|a.files.get(&key(&s.grid,suffix)).is_some_and(|m|!m.data.is_empty()))||
+-        s.mission.conversation_error.is_some()||!s.mission.conversations.is_empty()||!s.mission.sounds.is_empty(){
+-        return Err("Wklejanie z nieznanymi odwołaniami obiektów, dialogami lub dźwiękami jest zablokowane".into());
++const EDITABLE_FLAGS:u32=world::wmp_compat::DEFAULT_STATS|world::FLAG_CARRIED|world::FLAG_STORY;
++/// Never bind a new object to a missing target. Deletion uses the same guard.
++fn reserved_ids(s:&State,a:&hpfs::Archive)->crate::Result<std::collections::BTreeSet<u16>>{
++    if s.mission.conversation_error.is_some(){
++        return Err("Nie można odczytać odwołań dialogu. Zmiana listy obiektów zablokowana.".into());
+     }
+-    let h=data(a,&key(&s.grid,"header"))?;
+     let member=|suffix:&str|a.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+-    let mut ids=super::triggers::clipboard_reserved_ids(h,member("events"),member("actions"),member("rules"))?;
+-    ids.extend(identities);
+-    let parsed=crate::script::Script::parse(crate::script::counts(h),member("events"),member("actions"),member("rules"))?;
+-    if parsed!=s.mission.script{return Err("Skrypt różni się od odczytu silnika".into());}
++    let mut ids=super::triggers::imported_ids(member("header"),member("events"),member("actions"),member("rules"))?;
++    ids.extend(known_identity_ids(s,a)?);
++    for conv in &s.mission.conversations {
++        ids.extend(conv.phrases.iter().map(|line|line.speaker));
++    }
++    ids.extend(s.mission.initial_inventory.iter().flatten().copied());
++    let (sounds,tail)=member("sounds").as_chunks::<112>();
++    if !tail.is_empty(){return Err("Niepełny rekord dźwięku".into());}
++    for record in sounds {
++        if record[0x68]!=0 {ids.insert(u16::from_le_bytes([record[0x6e],record[0x6f]]));}
++    }
++    ids.remove(&0);
+     Ok(ids)
+ }
++fn protect_ids(s:&State,a:&hpfs::Archive,ids:&[u16])->crate::Result<()>{
++    let reserved=reserved_ids(s,a)?;
++    if let Some(id)=ids.iter().find(|id|reserved.contains(id)){
++        return Err(format!("Obiekt #{id} jest używany przez scenariusz. Najpierw usuń odwołanie.").into());
++    }
++    Ok(())
++}
++fn append_id(s:&State,a:&hpfs::Archive,o:&mut MapObject,r:&mut records::Record)->crate::Result<()>{
++    let mut used=reserved_ids(s,a)?;
++    if used.contains(&o.id){
++        used.extend(s.mission.objects.iter().map(|o|o.id));
++        let id=(o.id..0xfc17).chain(1..o.id).find(|i|!used.contains(i)).ok_or("Brak wolnych ID")?;
++        o.id=id;
++        put_word(&mut o.data,14,id);
++        put_word(&mut r.payload,14,id);
++    }
++    Ok(())
++}
++/// Positional sounds are synthetic objects appended by the reader.
++fn refresh_sounds(s:&State,a:&hpfs::Archive,expected:&mut MissionWorld,added:usize)->crate::Result<()> {
++    let Some(sounds)=a.files.get(&key(&s.grid,"sounds")) else{return Ok(())};
++    let native=u32::from_le_bytes(data(a,&key(&s.grid,"header"))?[8..12].try_into()?) as usize;
++    let tail=&s.mission.objects[native..];
++    if tail.is_empty(){return Ok(())}
++    let end=expected.objects.len().checked_sub(added).ok_or("Brak rekordów")?;
++    let at=end.checked_sub(tail.len()).ok_or("Brak źródeł dźwięku")?;
++    if !expected.objects[at..end].iter().zip(tail).all(|(x,y)|same_object(x,y)){
++        return Err("Nie można zmieniać obiektów dźwiękowych tym narzędziem".into());
++    }
++    expected.objects.drain(at..end);
++    let offset=expected.objects.len();
++    expected.sounds=world::sound_sources(&sounds.data,&mut expected.objects);
++    let reserved=reserved_ids(s,a)?;
++    if expected.sounds.len()!=s.mission.sounds.len()||expected.objects.len()!=offset+tail.len()||
++        expected.objects[offset..].iter().zip(tail).any(|(x,y)|x.id!=y.id&&(reserved.contains(&x.id)||reserved.contains(&y.id))){
++        return Err("Operacja zmieniłaby powiązanie dźwięku ze scenariuszem".into());
++    }
++    Ok(())
++}
+ fn safe_remove(r:&records::Record)->bool{
+     let Ok(c)=r.class() else{return false};
+     let p=&r.payload;
+@@ -315,6 +359,11 @@ impl Workspace{
+                 bytes=hpfs::set_root_member(&bytes,std::str::from_utf8(k)?,m.data.clone())?;
+             }
+         }
++        let written=hpfs::read(&bytes)?;
++        if a.files.iter().any(|(k,m)|written.files.get(k).map(|r|&r.data)!=Some(changes.get(k).unwrap_or(&m.data)))||
++            changes.iter().any(|(k,v)|written.files.get(k).map(|r|&r.data)!=Some(v)){
++            return Err("Niezgodność danych po edycji mapy".into());
++        }
+         decode(bytes)
+     }
+     /// Cursor preview uses the same constructor and placement test as the
+@@ -341,8 +390,11 @@ impl Workspace{
+     pub fn propose(&self,op:Edit,lib:&ObjectLibrary)->crate::Result<Proposal>{
+         let s=&self.state;
+         let a=hpfs::read(&s.bytes)?;
+-        no_scripts(s,&a)?;
+-        let identity_ids=known_identity_ids(s,&a)?;
++        if matches!(op,Edit::Blank){no_scripts(s,&a)?;}
++        if let Edit::Delete{id}=op{protect_ids(s,&a,&[id])?;}
++        let identity_ids=if matches!(op,Edit::Blank|Edit::Delete{..}|Edit::Duplicate{..}){
++            known_identity_ids(s,&a)?
++        }else{Default::default()};
+         if matches!(op,Edit::Blank)&&!s.mission.initial_inventory.is_empty(){return Err("Najpierw usuń przypisania wyposażenia".into());}
+         if let Edit::Delete{id}|Edit::Duplicate{id,..}=op{
+             if s.mission.initial_inventory.iter().any(|pair|pair.contains(&id)){return Err("Najpierw usuń przypisanie wyposażenia lub użyj schowka".into());}
+@@ -365,7 +417,7 @@ impl Workspace{
+             Edit::Move{id,cell}=>{
+                 let i=object_pos(s,id)?;
+                 let o=&s.mission.objects[i];
+-                if !o.selectable() || o.flags & !world::wmp_compat::DEFAULT_STATS != 0 ||
++                if !o.selectable() || o.flags & !EDITABLE_FLAGS != 0 ||
+                     !crate::gameplay::editor_can_move(&s.grid,&s.mission,lib,i,cell){
+                     return Err("Nieprawidłowe miejsce lub obiekt".into());
+                 }
+@@ -375,7 +427,8 @@ impl Workspace{
+                 selected=Some(id);objects_changed=true;
+             }
+             Edit::Place{owner,nation,class_id,cell,orientation}=>{
+-                let (o,r)=templates::create_oriented_for_nation(lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed)?;
++                let (mut o,mut r)=templates::create_oriented_for_nation(lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed)?;
++                append_id(s,&a,&mut o,&mut r)?;
+                 selected=Some(o.id);
+                 let i=expected.objects.len();
+                 expected.objects.push(o);
+@@ -383,12 +436,13 @@ impl Workspace{
+                 recs.push(r);objects_changed=true;
+             }
+             Edit::Gateway{cell,..}|Edit::Neutral{cell,..}|Edit::Scenery{cell,..}=>{
+-                let (o,r)=match op{
++                let (mut o,mut r)=match op{
+                     Edit::Gateway{owner,nation,kind,..}=>templates::create_gateway(lib,&s.mission,owner,nation,kind,cell)?,
+                     Edit::Scenery{index,..}=>templates::create_scenery(lib,&s.mission,index,cell)?,
+                     Edit::Neutral{class_id,amount,..}=>templates::create_neutral(lib,&s.mission,class_id,cell,amount)?,
+                     _=>unreachable!(),
+                 };
++                append_id(s,&a,&mut o,&mut r)?;
+                 selected=Some(o.id);
+                 let i=expected.objects.len();expected.objects.push(o);
+                 let ambient=matches!(expected.objects[i].class,class::BIRD|class::EAGLE);
+@@ -407,7 +461,8 @@ impl Workspace{
+                 let o=s.mission.objects.get(i).ok_or("Brak obiektu")?;
+                 let mut r=recs.get(i).ok_or("Brak rekordu")?.clone();
+                 if !safe_remove(&r)||!o.selectable(){return Err("Nieznany format kopiowanego obiektu".into());}
+-                let used:std::collections::BTreeSet<_>=s.mission.objects.iter().map(|o|o.id).collect();
++                let mut used=reserved_ids(s,&a)?;
++                used.extend(s.mission.objects.iter().map(|o|o.id));
+                 let first=used.iter().copied().filter(|&v|v<0xfc17).max().unwrap_or(0).saturating_add(1);
+                 let id=(first..0xfc17).chain(1..first.min(0xfc17)).find(|v|!used.contains(v)).ok_or("Brak ID")?;
+                 let mut o=o.clone();o.id=id;o.x=cell[0];o.y=cell[1];
+@@ -473,6 +528,8 @@ impl Workspace{
+             }
+         }
+         if objects_changed{
++            let added=usize::from(matches!(op,Edit::Place{..}|Edit::Neutral{..}|Edit::Gateway{..}|Edit::Scenery{..}|Edit::Duplicate{..}));
++            if added!=0||matches!(op,Edit::Delete{..}){refresh_sounds(s,&a,&mut expected,added)?;}
+             // The game itself computes wall adjacency, not the editor.
+             let is_geometry=|o:&MapObject|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD);
+             let before_geometry=s.mission.objects.iter().filter(|o|is_geometry(o)).map(|o|(o.id,o.x,o.y,o.class,o.byte(56))).collect::<Vec<_>>();
+@@ -1050,19 +1107,20 @@ impl Workspace{
+         self.paste_layout(clip,to,lib).is_ok()
+     }
+     pub fn clipboard_paste_allowed(&self)->crate::Result<()>{
+-        clipboard_script_ids(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
++        reserved_ids(&self.state,&hpfs::read(&self.state.bytes)?)?;Ok(())
+     }
+     pub fn propose_paste(&self,clip:&Clipboard,to:[u16;2],lib:&ObjectLibrary)->crate::Result<(State,Vec<u16>)>{
+         self.propose_paste_checked(clip,to,Some(lib),|o|lib.cell_footprint(o),|g,m,i,c|crate::gameplay::editor_can_move(g,m,lib,i,c))
+     }
+     fn propose_paste_checked(&self,clip:&Clipboard,to:[u16;2],library:Option<&ObjectLibrary>,footprint:impl Fn(&MapObject)->[usize;2],can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<(State,Vec<u16>)>{
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;
+-        let reserved=clipboard_script_ids(s,&a)?;
++        let reserved=reserved_ids(s,&a)?;
+         let (mut expected,grid,new_records,ids)=self.paste_layout_checked(clip,to,&reserved,footprint,can_move)?;
+         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");let tn=key(&s.grid,"tiles");
+         let header=data(&a,&hn)?;
+         let mut recs=records::decode(data(&a,&on)?,header)?;
+         recs.extend(new_records);
++        refresh_sounds(s,&a,&mut expected,ids.len())?;
+         // Keep wall connections consistent with the exact native wall engine.
+         if clip.objects.iter().any(|o|matches!(o.class,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD)){
+             let lib=library.ok_or("Brak biblioteki murów")?;
+@@ -1120,7 +1178,8 @@ impl Workspace{
+     }
+     fn propose_group_checked(&self,ids:&[u16],delta:Option<[i32;2]>,can_move:impl Fn(&MapGrid,&MissionWorld,usize,[u16;2])->bool)->crate::Result<State>{
+         if ids.is_empty()||ids.len()>512{return Err("Wybierz od 1 do 512 obiektów".into());}
+-        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
++        let s=&self.state;let a=hpfs::read(&s.bytes)?;
++        if delta.is_none(){protect_ids(s,&a,ids)?;}
+         if delta.is_none()&&s.mission.initial_inventory.iter().any(|pair|pair.iter().any(|id|ids.contains(id))){
+             return Err("Najpierw usuń przypisania wyposażenia zaznaczonych obiektów".into());
+         }
+@@ -1138,7 +1197,7 @@ impl Workspace{
+             if !o.selectable()||
+                 r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||
+                 r.payload.len()!=56||!templates::supported_layout(o.class)||
+-                !safe_remove(r){
++                (if delta.is_some(){o.flags & !EDITABLE_FLAGS != 0}else{!safe_remove(r)}){
+                 return Err("Grupa zawiera nieobsługiwany rekord; nic nie zmieniono".into());
+             }
+         }
+@@ -1161,6 +1220,7 @@ impl Workspace{
+             // Same reference safety as the existing single-object delete.
+             if recs.iter().any(|r|!safe_remove(r)){return Err("Usuwanie zablokowane: nieznane odwołania".into());}
+             for &i in indices.iter().rev(){recs.remove(i);expected.objects.remove(i);}
++            refresh_sounds(s,&a,&mut expected,0)?;
+         }
+         let (objects,h)=records::encode(&recs,header)?;
+         let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone()),(hn.clone(),h.clone())]))?;
+@@ -1366,7 +1426,7 @@ impl Workspace{
+         Ok(next)
+     }
+     pub fn object_stats(&self,id:u16)->crate::Result<ObjectStats>{
+-        let s=&self.state;let a=hpfs::read(&s.bytes)?;no_scripts(s,&a)?;
++        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+         let i=object_pos(s,id)?;
+         let o=&s.mission.objects[i];
+         let recs=records::decode(data(&a,&key(&s.grid,"objects"))?,data(&a,&key(&s.grid,"header"))?)?;
+@@ -1375,7 +1435,7 @@ impl Workspace{
+             !templates::supported_layout(o.class)||r.class()?!=o.class||r.id()?!=id||
+             r.payload.len()!=56||r.payload!=o.data||
+             r.payload[0..2]!=56u16.to_le_bytes()||
+-            o.flags&!world::wmp_compat::DEFAULT_STATS!=0 {
++            o.flags&!EDITABLE_FLAGS!=0 {
+             return Err("Właściwości tego obiektu są na razie tylko do odczytu".into());
+         }
+         Ok(ObjectStats::read(&r.payload))
+@@ -1412,7 +1472,6 @@ impl Workspace{
+     pub fn propose_resources(&self,values:[[u32;4];8])->crate::Result<State>{
+         let s=&self.state;
+         let a=hpfs::read(&s.bytes)?;
+-        no_scripts(s,&a)?;
+         let kn=key(&s.grid,"kingdominfo");
+         let mut bytes=data(&a,&kn)?.to_vec();
+         if bytes.len()!=8*152{return Err("Nieprawidłowe dane graczy".into());}
