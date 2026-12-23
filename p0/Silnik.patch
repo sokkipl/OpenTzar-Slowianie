@@ -1,0 +1,588 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 8190e23..f7b9af4 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -30,7 +30,7 @@ const SCROLL:i32=16;
+ #[derive(Clone,Copy,PartialEq,Eq)]
+ enum Page{Objects,Terrain,Players,New,Properties,Locator}
+ #[derive(Clone,Copy,PartialEq,Eq)]
+-enum Brush{Select,Place(u8,usize),Scenery(usize),Neutral(usize),Duplicate(u16),Paste,Surface(u8),Tree,Cliff,EraseCliff,Start}
++enum Brush{Select,Place(u8,usize),Gateway(u8,usize,bool),Scenery(usize),Neutral(usize),Duplicate(u16),Paste,Surface(u8),Tree,Cliff,EraseCliff,Start}
+ #[derive(Clone,Copy)]
+ enum Action{
+     Open,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Paste,DuplicateSelection,Select,Page(Page),Owner(i8),Category,
+@@ -130,6 +130,7 @@ fn start_center(state:&State)->Vec2{
+         .unwrap_or(Vec2::new(state.grid.side as f32*16.,-(state.grid.side as f32*16.)))
+ }
+ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
++    retzar::wrota::check()?;
+     let menu=Menu::new(&locations.source,&locations.root)?;
+     let assets=Arc::new(GameAssets::open_in(&locations.source,retzar::lang::current())?);
+     let font=UiFont::new(BitmapFont::decode(&assets.get("LOCAL/FONTS/ARIAL14B_AA.FNT")?)?);
+@@ -1214,6 +1215,7 @@ fn click_map(w:&mut World,e:&mut Editor,p:Vec2,size:Vec2,left:bool,right:bool){
+         e.ui_dirty=true;return;
+     }
+     let op=if left{match e.brush{
++            Brush::Gateway(nation,kind,neutral)=>Some(Edit::Gateway{owner:if neutral{10}else{e.owner},nation,kind,cell}),
+             Brush::Select=>None,Brush::Place(nation,class_id)=>Some(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation}),
+             Brush::Scenery(index)=>Some(Edit::Scenery{index,cell}),
+             Brush::Neutral(class_id)=>Some(Edit::Neutral{class_id,cell,amount:e.amount}),
+@@ -1539,6 +1541,7 @@ impl Canvas<'_>{
+ }
+ fn label_brush(e:&Editor)->String{if e.pan_mode{return "Przesuwanie mapy".into();}match e.brush{
+     Brush::Select=>"Zaznaczanie".into(),
++    Brush::Gateway(_,kind,neutral)=>format!("{} · {}",retzar::wrota::TITLES[kind],if neutral{"neutralne"}else{"gracz"}),
+     Brush::Place(n,c)=>e.palette.iter().find(|(nn,id,_)|*nn==n&&*id==c).map(|(_,_,s)|format!("{}: {s}",race(n))).unwrap_or("Wstaw obiekt".into()),
+     Brush::Scenery(index)=>world::mod_objects::active().objects[index].label.clone(),
+     Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
+@@ -1563,7 +1566,7 @@ fn shared_unit(id:usize)->bool{
+     world::CLASSES.get(id).is_some_and(|key|SHARED_UNIT_KEYS.contains(key))
+ }
+ fn magic_unit(id:usize)->bool{
+-    world::CLASSES.get(id).is_some_and(|key|MAGIC_UNIT_KEYS.iter().any(|(k,_)|k==key))
++    retzar::wrota::index(id) || world::CLASSES.get(id).is_some_and(|key|MAGIC_UNIT_KEYS.iter().any(|(k,_)|k==key))
+ }
+ fn shared_building(id:usize)->bool{
+     world::CLASSES.get(id).is_some_and(|key|SHARED_BUILDING_KEYS.contains(key))
+@@ -1576,6 +1579,9 @@ fn magic_candidate(palette:&[(u8,usize,String)],owner_nation:u8,id:usize,nation:
+     if nation==0{shared_candidate(palette,owner_nation,id)}
+     else{palette.iter().find(|(n,c,_)|*c==id&&*n==nation)}
+ }
++fn national_building(palette:&[(u8,usize,String)],nation:u8,id:usize,label:&str)->bool{
++    nation!=1 && shared_building(id) && palette.iter().any(|(n,c,base)|*n==1 && *c==id && base!=label)
++}
+ fn tree_rows(e:&Editor)->Vec<TreeRow>{
+     let mut rows=Vec::new();
+     if e.category==0{
+@@ -1608,49 +1614,75 @@ fn tree_rows(e:&Editor)->Vec<TreeRow>{
+             rows.push(TreeRow{label:object.label.clone(),level:0,group:None,action:Action::Brush(brush),active:e.brush==brush});
+         }
+     }else{
+-        for nation in world::editor_catalog::selectable_nations(){
+-            let open=e.expanded.get(nation as usize).copied().unwrap_or(false);
+-            rows.push(TreeRow{label:race(nation).into(),level:0,group:Some(open),action:Action::Group(nation),active:false});
+-            if !open{continue;}
+-            for (n,id,label) in &e.palette{
+-                if *n!=nation || world::class::is_unit(*id)!=(e.category==1) || (e.category==1&&(shared_unit(*id)||magic_unit(*id))) || (e.category==2&&shared_building(*id)){continue;}
+-                let brush=Brush::Place(nation,*id);
+-                rows.push(TreeRow{label:label.clone(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
++        let owner_nation=e.edit.state.mission.kingdoms.get(e.owner.saturating_sub(1) as usize).map_or(1,|k|k.civilization);
++        return object_rows(&e.palette,owner_nation,e.category,&e.expanded,e.brush);
++    }
++    rows
++}
++
++// Group only the candidates validated by the active game. An extension
++// outside the historical shared lists stays visible in its nation.
++fn object_rows(palette:&[(u8,usize,String)],owner:u8,category:u8,expanded:&[bool;256],active:Brush)->Vec<TreeRow>{
++    let mut rows=Vec::new();
++    let unit=category==1;
++    let group=|rows:&mut Vec<TreeRow>,id:u8,label:&str|{
++        let open=expanded[id as usize];
++        rows.push(TreeRow{label:label.into(),level:0,group:Some(open),action:Action::Group(id),active:false});
++        open
++    };
++    let add=|rows:&mut Vec<TreeRow>,label:String,brush:Brush|{
++        rows.push(TreeRow{label,level:1,group:None,action:Action::Brush(brush),active:active==brush});
++    };
++    for nation in world::editor_catalog::selectable_nations(){
++        if !group(&mut rows,nation,race(nation)){continue;}
++        for (n,id,label) in palette{
++            if *n!=nation || world::class::is_unit(*id)!=unit {continue;}
++            if unit && (shared_unit(*id)||magic_unit(*id)){continue;}
++            if !unit && shared_building(*id) && !national_building(palette,*n,*id,label){continue;}
++            add(&mut rows,label.clone(),Brush::Place(*n,*id));
++        }
++    }
++    if group(&mut rows,0,"Wspólne"){
++        let keys=if unit{SHARED_UNIT_KEYS}else{SHARED_BUILDING_KEYS};
++        for key in keys{
++            let Some(id)=world::CLASSES.iter().position(|k|k==key)else{continue;};
++            if matches!(id,world::class::BIRD|world::class::EAGLE){
++                let label=if id==world::class::BIRD{"Ptak"}else{"Orzeł"};
++                add(&mut rows,label.into(),Brush::Neutral(id));
++            }else if id!=world::class::MAGIC_GATEWAY && let Some(entry @ (n,_,label))=shared_candidate(palette,owner,id){
++                // Keep classic structures accessible even with a Slavic owner.
++                let (n,_,label)=if national_building(palette,*n,id,label){
++                    shared_candidate(palette,1,id).unwrap()
++                }else{entry};
++                add(&mut rows,label.clone(),Brush::Place(*n,id));
+             }
+         }
+-        if e.category==1||e.category==2{
+-            let open=e.expanded[0];
+-            rows.push(TreeRow{label:"Wspólne".into(),level:0,group:Some(open),action:Action::Group(0),active:false});
+-            let owner_nation=e.edit.state.mission.kingdoms.get(e.owner.saturating_sub(1) as usize).map_or(1,|k|k.civilization);
+-            if open{
+-                let keys=if e.category==1{SHARED_UNIT_KEYS}else{SHARED_BUILDING_KEYS};
+-                for key in keys{
+-                    let Some(id)=world::CLASSES.iter().position(|k|k==key)else{continue;};
+-                    if matches!(id,world::class::BIRD|world::class::EAGLE){
+-                        let label=if id==world::class::BIRD{"Ptak"}else{"Orzeł"};
+-                        let brush=Brush::Neutral(id);
+-                        rows.push(TreeRow{label:label.into(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
+-                    }else if let Some((n,_,label))=shared_candidate(&e.palette,owner_nation,id){
+-                        let brush=Brush::Place(*n,id);
+-                        rows.push(TreeRow{label:label.clone(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
+-                    }
++    }
++    if unit {
++        if group(&mut rows,255,"Magiczne"){
++            for &(key,nation) in MAGIC_UNIT_KEYS{
++                let Some(id)=world::CLASSES.iter().position(|k|*k==key)else{continue;};
++                if let Some((n,_,label))=magic_candidate(palette,owner,id,nation){
++                    add(&mut rows,label.clone(),Brush::Place(*n,id));
+                 }
+             }
+-            if e.category==1{
+-                // 255 is the native reserved sentinel, not a playable nation.
+-                let open=e.expanded[255];
+-                rows.push(TreeRow{label:"Magiczne".into(),level:0,group:Some(open),action:Action::Group(255),active:false});
+-                if open{
+-                    for &(key,nation) in MAGIC_UNIT_KEYS{
+-                        let Some(id)=world::CLASSES.iter().position(|k|*k==key)else{continue;};
+-                        if let Some((n,_,label))=magic_candidate(&e.palette,owner_nation,id,nation){
+-                            let brush=Brush::Place(*n,id);
+-                            rows.push(TreeRow{label:label.clone(),level:1,group:None,action:Action::Brush(brush),active:e.brush==brush});
+-                        }
++            // One entry per live class, grouped by the actual recruitment roster.
++            for (kind,title) in retzar::wrota::gate_types(){
++                for &key in retzar::wrota::roster(kind){
++                    let Some(id)=world::CLASSES.iter().position(|k|*k==key)else{continue;};
++                    if let Some((n,_,label))=shared_candidate(palette,owner,id){
++                        add(&mut rows,format!("{label} · {title}"),Brush::Place(*n,id));
+                     }
+                 }
+             }
+         }
++    }else if let Some((nation,_,_))=shared_candidate(palette,owner,world::class::MAGIC_GATEWAY){
++        if group(&mut rows,255,"Magiczne Wrota"){
++            for (kind,title) in retzar::wrota::gate_types(){
++                add(&mut rows,title.into(),Brush::Gateway(*nation,kind,false));
++                add(&mut rows,format!("{title} · neutralne"),Brush::Gateway(*nation,kind,true));
++            }
++        }
+     }
+     rows
+ }
+@@ -1704,6 +1736,11 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+     let preview=if !e.pan_mode&&e.popup.is_none(){
+         if let (Some(cell),Some(s))=(e.hover_cell,e.opened.as_ref()){
+             match e.brush{
++                Brush::Gateway(nation,kind,neutral)=>{
++                    let owner=if neutral{10}else{e.owner};
++                    let (sz,valid)=e.edit.placement_preview(Edit::Gateway{owner,nation,kind,cell},&s.library);
++                    Some((cell,sz,valid))
++                }
+                 Brush::Place(nation,class_id)=>{
+                     let (sz,valid)=e.edit.placement_preview(Edit::Place{owner:e.owner,nation,class_id,cell,orientation:e.orientation},&s.library);
+                     Some((cell,sz,valid))
+@@ -2066,3 +2103,84 @@ mod group_ui_tests{
+     #[test]
+     fn editor_group_marquee_directions(){let a=Vec2::new(10.,20.);let b=Vec2::new(80.,60.);assert!(inside_rect(Vec2::new(30.,40.),a,b));assert!(inside_rect(Vec2::new(30.,40.),b,a));assert!(!inside_rect(Vec2::new(90.,40.),a,b));}
+ }
++
++#[test]
++#[ignore="Requires installed Tzar archives, run with and without OT_MAGIC_GATEWAYS"]
++fn editor_p0_game_catalog_and_roundtrip(){
++    use retzar::wrota;
++    let assets=GameAssets::open(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let lib=ObjectLibrary::load(&assets,"grass").unwrap();
++    let gates=wrota::check().unwrap().is_some();
++    let mut palette=Vec::new();
++    for nation in world::editor_catalog::selectable_nations(){
++        palette.extend(templates::candidate_palette(&lib,nation,templates::nation_class_allowed)
++            .into_iter().map(|(id,label)|(nation,id,label)));
++    }
++    let mut doc=Workspace::open(newmap::create(128,"grass").unwrap()).unwrap();
++    let buildings=object_rows(&palette,1,2,&[true;256],Brush::Select);
++    let units=object_rows(&palette,1,1,&[true;256],Brush::Select);
++    let brushes:Vec<_>=buildings.iter().chain(&units).filter_map(|row|match row.action{
++        Action::Brush(b)=>Some(b),_=>None,
++    }).collect();
++    for &(_,id,_) in &palette{
++        assert!(brushes.iter().any(|b| match b {
++            Brush::Place(_,c)|Brush::Neutral(c)=>*c==id,
++            Brush::Gateway(..)=>id==world::class::MAGIC_GATEWAY,_=>false,
++        }),"Missing from tree: {}",world::CLASSES[id]);
++    }
++    for key in wrota::NAMES{
++        let id=world::CLASSES.iter().position(|k|*k==key).unwrap();
++        assert_eq!(brushes.iter().filter(|b|matches!(b,Brush::Place(_,c) if *c==id)).count(),usize::from(gates),"{key}");
++    }
++    let mut ops=Vec::new();
++    for id in [39,42,61,68]{
++        assert!(brushes.contains(&Brush::Place(world::SLAVS,id)),"No Slavic variant {id}");
++        let cell=[8+ops.len() as u16*10,8];
++        ops.push(Edit::Place{owner:1,nation:world::SLAVS,class_id:id,cell,orientation:0});
++    }
++    for (kind,_) in wrota::gate_types(){
++        for neutral in [false,true]{
++            assert!(brushes.contains(&Brush::Gateway(1,kind,neutral)));
++            ops.push(Edit::Gateway{owner:if neutral{10}else{1},nation:1,kind,
++                cell:[8+kind as u16*16,if neutral{40}else{24}]});
++        }
++    }
++    if gates{
++        for (i,key) in wrota::NAMES.iter().enumerate(){
++            let id=world::CLASSES.iter().position(|k|k==key).unwrap();
++            ops.push(Edit::Place{owner:1,nation:1,class_id:id,orientation:0,
++                cell:[8+i as u16%9*10,56+i as u16/9*10]});
++        }
++    }else{
++        assert!(!doc.placement_preview(Edit::Gateway{owner:10,nation:1,kind:1,cell:[90,90]},&lib).1);
++    }
++    for op in ops{
++        assert!(doc.placement_preview(op,&lib).1,"preview {op:?}");
++        let change=doc.propose(op,&lib).unwrap_or_else(|e|panic!("{op:?} {e}"));
++        doc.commit(change.state);
++    }
++    let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
++    let redo=doc.redo_preview().unwrap().unwrap();doc.commit_redo(redo);
++    let path=std::env::temp_dir().join(format!("ot-catalog-{}.wmp",std::process::id()));
++    doc.save_as(&path).unwrap();
++    let loaded=Workspace::open(fs::read(&path).unwrap()).unwrap();
++    if let Some(output)=std::env::var_os("OT_P0_MAP_OUT"){fs::copy(&path,output).unwrap();}
++    fs::remove_file(path).unwrap();
++    let m=&loaded.state.mission;
++    assert_eq!(m.objects[0].health,1700);
++    assert_eq!(m.objects[1].health,2000);
++    for (kind,_) in wrota::gate_types(){
++        for j in 0..2 {
++            let o=&m.objects[4+2*kind+j];
++            assert_eq!(o.owner,[1,10][j]);
++            assert_eq!(wrota::gate(o).unwrap_or(0),kind);
++            assert_eq!(o.variant,o.word(16));
++        }
++    }
++    let view=lib.build(&assets,m,128).unwrap();
++    assert!(view.missing.is_empty(),"{:?}",view.missing);
++    for i in 0..m.objects.len(){
++        assert!(view.visuals.iter().any(|v|v.object==i),"invisible {i}");
++    }
++    println!("{} objects validated, {} visuals",m.objects.len(),view.visuals.len());
++}
+diff --git a/src/menu.rs b/src/menu.rs
+index c17fc06..db44406 100644
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -5690,4 +5690,4 @@ fn slavic_release_display(){
+     std::fs::remove_file(path).unwrap();
+ }
+ 
+-const GATE_NAMES: [&str; 5] = ["Magiczne Wrota", "Wrota Otchłani", "Wrota Smoka", "Wrota Dżinów", "Wrota Nawii"];
++use crate::wrota::TITLES as GATE_NAMES;
+diff --git a/src/random_map.rs b/src/random_map.rs
+index 3cfd9d8..b8be387 100644
+--- a/src/random_map.rs
++++ b/src/random_map.rs
+@@ -1237,6 +1237,27 @@ impl Ground<'_> {
+         slots.truncate(placed as usize);
+         slots
+     }
++    // A failed random search does not mean the map has no usable land.
++    // Prefer a clear approach, then try the actual footprint. Never erase
++    // resources, trees, water or occupants to force a placement.
++    fn complete_gate_sites(&mut self, sites: &mut Vec<[usize;2]>, size: [usize;2],
++        target: usize, layer: usize, start: usize) {
++        let side = self.side();
++        if layer != 1 { return; }
++        let width = size[0].max(size[1]);
++        for extra in [2, 0] {
++            for i in 0..side*side {
++                if sites.len() >= target { return; }
++                let pos = (i + start) % (side*side);
++                let at = [pos % side, pos / side];
++                if at.iter().any(|&v| v < 1 || v + width + extra >= side) { continue; }
++                if self.fits(layer, at, width + extra) {
++                    self.mark(at, size, ON_LAND);
++                    sites.push(at);
++                }
++            }
++        }
++    }
+     /// 0x4b1880: up to `count` copies of a picture, each with 7000 random
+     /// corners on the whole map; the first copy that finds none ends the
+     /// series. Every cell of the picture and of the ring around it inside
+@@ -1311,7 +1332,7 @@ fn set_abyss(o: &mut MapObject) {
+     set_gate(o,1);
+ }
+ fn set_gate(o:&mut MapObject,h:usize){
+-    o.variant = crate::wrota::ABYSS_VARIANT+h as u16-1;
++    o.variant = crate::wrota::variant_id(h).expect("registered gate");
+     word(o,16,o.variant);
+ }
+ fn word(o: &mut MapObject, at: usize, n: u16) {
+@@ -1635,7 +1656,12 @@ fn populate(
+         k.resources=[3000;4];mission.game_rules.no_fog=true;
+         mission.population_limit.insert(owner,50);
+     } else if opts.gateways && (opts.gate_mask & 31 != 0 || crate::wrota::config().is_none()) {
+-        // Independent rolls with replacement, leaving terrain and placement RNG intact.
++        // Each requested type gets a slot before any repeats. Keep the
++        // original number and random stream when the extension is off.
++        let enabled = crate::wrota::config().is_some();
++        let mask = opts.gate_mask & 31;
++        let mut pending = if enabled { mask } else { 0 };
++        let target = (players / 2).max(pending.count_ones() as usize);
+         let mut variants = Rng(seed ^ 0x4555_524f_5041_5638);
+         let probe = new_object(
+             &mut BTreeSet::new(),
+@@ -1648,16 +1674,18 @@ fn populate(
+         )?;
+         let size = class_cells(lib, &probe);
+         let layer = lib.layer(&probe);
+-        for at in ground.scatter(
+-            &mut rng,
+-            class::MAGIC_GATEWAY,
+-            layer,
+-            size,
+-            players / 2,
+-            size[0] + 2,
+-        ) {
++        let mut sites = ground.scatter(&mut rng, class::MAGIC_GATEWAY, layer, size,
++            target, size[0] + 2);
++        if enabled && sites.len() < target {
++            ground.complete_gate_sites(&mut sites, size, target, layer, variants.below(side*side));
++        }
++        if enabled && sites.len() < target {
++            eprintln!("Wrota: teren pozwala na {} z {} miejsc", sites.len(), target);
++        }
++        for at in sites {
+             let idx = add(mission, &mut ids, lib, class::MAGIC_GATEWAY, 10, 0, at)?;
+-            let h=crate::wrota::choice_mask(variants.below(100), opts.gate_mask);
++            let h = crate::wrota::choice_mask(variants.below(100), if pending == 0 { mask } else { pending });
++            pending &= !(1 << h);
+             if h!=0 {
+                 set_gate(&mut mission.objects[idx],h);
+             }
+@@ -2350,7 +2378,7 @@ mod tests {
+             // Ruins only in King of the Hill.
+             assert!(!g.mission.objects.iter().any(|o| o.class == class::RUIN));
+             let gates: Vec<_> = g.mission.objects.iter().filter(|o| o.class == 72).collect();
+-            assert_eq!(gates.len(), 2);
++            assert_eq!(gates.len(), if crate::wrota::config().is_some() { crate::wrota::TITLES.len() } else { 2 });
+             let castles: Vec<_> = g
+                 .mission
+                 .objects
+@@ -2582,3 +2610,28 @@ fn exercise(grid:&mut MapGrid,m:&mut MissionWorld,lib:&ObjectLibrary,seed:u64)->
+     }
+     Ok(())
+ }
++
++#[test]
++#[ignore="Requires WDT and OT_MAGIC_GATEWAYS"]
++fn p0_gate_selection_matches_map() {
++    assert!(crate::wrota::check().unwrap().is_some());
++    let a=GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    for (side,players,mask) in [(128,2,31),(512,8,31),(128,8,18),(128,2,4),(128,2,0)] {
++        let setup=GameSetup {
++            players:Some(players),
++            random_generation:Some(Options { gate_mask:mask, ..Default::default() }),
++            ..Default::default()
++        };
++        let m=generate(&a,side,120,Some(&setup)).unwrap().mission;
++        let mut got=0u8;
++        let mut count=0;
++        for o in m.objects.iter().filter(|o|o.class==class::MAGIC_GATEWAY) {
++            assert_eq!(o.owner,10);
++            assert_eq!(o.variant,o.word(16));
++            got |= 1 << crate::wrota::gate(o).unwrap_or(0);
++            count+=1;
++        }
++        assert_eq!(got,mask);
++        assert_eq!(count,if mask==0 {0} else {(players/2).max(mask.count_ones() as usize)});
++    }
++}
+diff --git a/src/world/editor_catalog/templates.rs b/src/world/editor_catalog/templates.rs
+index 684a932..8e4fa83 100644
+--- a/src/world/editor_catalog/templates.rs
++++ b/src/world/editor_catalog/templates.rs
+@@ -78,6 +78,7 @@ fn from_runtime(o: &MapObject) -> EditResult<Record> {
+ fn slavic_catalog_class(c:usize)->bool{
+     if (class::HEN..=class::WATCHER).contains(&c){return true;}
+     let Some(&name)=world::CLASSES.get(c)else{return false;};
++    if crate::chram::label(name).is_some() { return true; }
+     if class::is_unit(c){
+         // Bear and wild animals also appear under Nature.
+         return matches!(name,"peon"|"trader"|"mage"|"priest"|"catapult"|"hcatapult"|
+@@ -113,6 +114,7 @@ fn palette_class(lib:&ObjectLibrary,nation:u8,c:usize)->bool{
+     if let Some(n) = world::mod_objects::active().nations.get(&nation) {
+         return n.classes.contains(&c);
+     }
++    if crate::wrota::index(c) { return crate::wrota::config().is_some(); }
+     if nation==world::SLAVS{slavic_catalog_class(c)}else{original_catalog_class(lib,nation,c)}
+ }
+ /// Constructor-backed candidates, not an unrestricted mod registry.
+@@ -176,6 +178,32 @@ pub fn create_oriented_for_nation(lib:&ObjectLibrary,mission:&MissionWorld,owner
+     if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {world::automatic_gate(&mut o);}
+     Ok((o,r))
+ }
++/// Same owner and civilization as the random generator for capturable gates.
++/// Player-owned gates keep their original, constructor-provided WMP stats.
++pub fn create_gateway(lib: &ObjectLibrary, mission: &MissionWorld, owner: u8,
++    nation: u8, kind: usize, cell: [u16;2]) -> EditResult<(MapObject, Record)> {
++    let variant = crate::wrota::variant_id(kind).ok_or("Nieznany rodzaj Wrót")?;
++    if kind != 0 && crate::wrota::config().is_none() { return Err("Włącz Mitologiczne Wrota"); }
++    let (mut o, mut r) = if owner == 10 {
++        if mission.simulation.is_some() { return Err("Misja jest uruchomiona"); }
++        let mut ids: BTreeSet<_> = mission.objects.iter().map(|o|o.id).collect();
++        let first = ids.iter().copied().filter(|&id| id < 0xfc17).max().unwrap_or(0)+1;
++        let o = world::starting::new_object(&mut ids, first, class::MAGIC_GATEWAY, 10, 0, cell, lib)
++            .map_err(|_|"Nie można utworzyć Wrót")?;
++        if o.health == 0 || !lib.attributes.lists(&o) || lib.final_image(&o).is_none() {
++            return Err("Brak danych Wrót");
++        }
++        let r = Record {marker:0, code:code(o.class)?, payload:o.data.clone()};
++        (o,r)
++    } else {
++        create_oriented_for_nation(lib,mission,owner,nation,class::MAGIC_GATEWAY,cell,0,nation_class_allowed)?
++    };
++    o.variant = variant;
++    o.data[16..18].copy_from_slice(&variant.to_le_bytes());
++    r.payload.clone_from(&o.data);
++    r.validate()?;
++    Ok((o,r))
++}
+ pub const NEUTRAL_CLASSES:&[(usize,&str)]=&[
+     (class::RES_GOLD,"Zloto"),(class::RES_STONE,"Kamien"),(class::FISHPATCH,"Ryby"),
+     (class::COW,"Krowa"),(26,"Niedzwiedz"),(class::BIRD,"Ptak"),(class::EAGLE,"Orzel"),
+@@ -209,7 +237,7 @@ mod tests {
+         for n in ["carpet","jinn","samurai","ninja","crusader","dragon","troll","mosque","shaolinn","xebec","skeleton"]{
+             assert!(!slavic_catalog_class(id(n)),"foreign {n}");
+         }
+-        for n in ["peon","mage","priest","tribal","slinger","shieldman","rider","lancer","retainer","heavyhorse","javelin","watcher","leszy","hen","castle","barrack","magicworkshop","wall_wood","gate_stone"]{
++        for n in ["peon","mage","priest","tribal","slinger","shieldman","rider","lancer","retainer","heavyhorse","javelin","watcher","leszy","hen","castle","barrack","magicworkshop","wall_wood","gate_stone","tower_stone","tower_stone2"]{
+             assert!(slavic_catalog_class(id(n)),"missing {n}");
+         }
+     }
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 02ca5aa..066faf1 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -164,6 +164,7 @@ pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Re
+ pub enum Edit {
+     Move{ id:u16, cell:[u16;2] },
+     Place{ owner:u8, nation:u8, class_id:usize, cell:[u16;2], orientation:u8 },
++    Gateway{owner:u8,nation:u8,kind:usize,cell:[u16;2]},
+     Scenery{index:usize,cell:[u16;2]},
+     Neutral{class_id:usize,cell:[u16;2],amount:u32},
+     Delete{ id:u16 },
+@@ -323,6 +324,7 @@ impl Workspace{
+         let object=match op{
+             Edit::Place{owner,nation,class_id,cell,orientation}=>templates::create_oriented_for_nation(
+                 lib,&s.mission,owner,nation,class_id,cell,orientation,templates::nation_class_allowed),
++            Edit::Gateway{owner,nation,kind,cell}=>templates::create_gateway(lib,&s.mission,owner,nation,kind,cell),
+             Edit::Scenery{index,cell}=>templates::create_scenery(lib,&s.mission,index,cell),
+             Edit::Neutral{class_id,cell,amount}=>templates::create_neutral(lib,&s.mission,class_id,cell,amount),
+             _=>return ([1,1],false),
+@@ -380,8 +382,9 @@ impl Workspace{
+                 if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err("Pole jest zajęte lub teren jest nieodpowiedni.".into());}
+                 recs.push(r);objects_changed=true;
+             }
+-            Edit::Neutral{cell,..}|Edit::Scenery{cell,..}=>{
++            Edit::Gateway{cell,..}|Edit::Neutral{cell,..}|Edit::Scenery{cell,..}=>{
+                 let (o,r)=match op{
++                    Edit::Gateway{owner,nation,kind,..}=>templates::create_gateway(lib,&s.mission,owner,nation,kind,cell)?,
+                     Edit::Scenery{index,..}=>templates::create_scenery(lib,&s.mission,index,cell)?,
+                     Edit::Neutral{class_id,amount,..}=>templates::create_neutral(lib,&s.mission,class_id,cell,amount)?,
+                     _=>unreachable!(),
+diff --git a/src/world/wmp_compat.rs b/src/world/wmp_compat.rs
+index 2267e7c..cfde38f 100644
+--- a/src/world/wmp_compat.rs
++++ b/src/world/wmp_compat.rs
+@@ -32,6 +32,12 @@ impl Requirements {
+             return Err(format!("Nieobsługiwana wersja rozszerzeń WMP: {}", manifest.format).into());
+         }
+         for (id, epoch) in &manifest.required_mods {
++            if id == "opentzar.myth-gates" {
++                if *epoch != 1 || crate::wrota::check()?.is_none() {
++                    return Err("Mapa wymaga moda Mitologiczne Wrota. Włącz go w launcherze.".into());
++                }
++                continue;
++            }
+             match registry.epochs.get(id) {
+                 None => return Err(format!("Brak moda wymaganego przez mapę: {id} (wersja danych {epoch})").into()),
+                 Some(found) if found != epoch => return Err(format!(
+@@ -67,6 +73,11 @@ impl Requirements {
+             })) {
+             self.require_nation(slot, registry)?;
+         }
++        self.required_mods.remove("opentzar.myth-gates");
++        if mission.objects.iter().any(crate::wrota::needs_mod) ||
++           mission.script.actions.iter().any(|a|matches!(&a.value, crate::script::Action::Spawn {class, ..} if crate::wrota::index(*class as usize))) {
++            self.required_mods.insert("opentzar.myth-gates".into(), 1);
++        }
+         for object in &mission.objects {
+             if let Some(key) = object.custom_image.strip_prefix("otm_") {
+                 registry.validate(&object.custom_image)?;
+diff --git a/src/wrota.rs b/src/wrota.rs
+index e4983ee..9c89103 100644
+--- a/src/wrota.rs
++++ b/src/wrota.rs
+@@ -1233,7 +1233,7 @@ pub const ABYSS_VARIANT: u16 = 0x4f38;
+ pub const TITLES: [&str; 5] = [
+     "Magiczne Wrota",
+     "Wrota Otchłani",
+-    "Wrota Smoka",
++    "Jadeitowe Wrota",
+     "Wrota Dżinów",
+     "Wrota Nawii",
+ ];
+@@ -1244,12 +1244,22 @@ pub fn roster(h: usize) -> &'static [&'static str] {
+         &NAMES[h * 8 - 4..h * 8 + 4]
+     }
+ }
++pub fn gate_types() -> impl Iterator<Item = (usize, &'static str)> {
++    TITLES.iter().copied().enumerate().take(if config().is_some() { TITLES.len() } else { 1 })
++}
++pub fn variant_id(h: usize) -> Option<u16> {
++    (h < TITLES.len()).then(|| if h == 0 { 0 } else { ABYSS_VARIANT + (h - 1) as u16 })
++}
++pub fn needs_mod(o: &crate::world::MapObject) -> bool {
++    index(o.class) || (o.class == class::MAGIC_GATEWAY &&
++        usize::from(o.variant.wrapping_sub(ABYSS_VARIANT)) < TITLES.len() - 1)
++}
+ pub fn gate(o: &crate::world::MapObject) -> Option<usize> {
+     if o.class != class::MAGIC_GATEWAY || config().is_none() {
+         return None;
+     }
+     let h = o.variant.wrapping_sub(ABYSS_VARIANT);
+-    (h < 4).then_some(1 + h as usize)
++    ((h as usize) < TITLES.len() - 1).then_some(1 + h as usize)
+ }
+ pub fn abyss(o: &crate::world::MapObject) -> bool {
+     gate(o) == Some(1)
+diff --git a/tests/p0_catalog.rs b/tests/p0_catalog.rs
+new file mode 100644
+index 0000000..78fd312
+--- /dev/null
++++ b/tests/p0_catalog.rs
+@@ -0,0 +1,28 @@
++//! Run once in each mod profile. Old unused classes without a live image
++//! must not be used as substitute units for another nation.
++use retzar::{assets::GameAssets,world::{self,ObjectLibrary,editor_catalog::{class_catalog,selectable_nations,templates}},wrota};
++#[test]
++#[ignore="Requires installed Tzar archives"]
++fn p0_active_catalog_coverage(){
++    let root=std::env::var_os("TZAR_DATA_ROOT").expect("TZAR_DATA_ROOT");
++    let assets=GameAssets::open(std::path::Path::new(&root)).unwrap();
++    let lib=ObjectLibrary::load(&assets,"grass").unwrap();
++    let mut ids=std::collections::BTreeSet::new();
++    for nation in selectable_nations(){
++        let list=templates::candidate_palette(&lib,nation,templates::nation_class_allowed);
++        for (c,_) in list {ids.insert(c);}
++    }
++    ids.extend(templates::NEUTRAL_CLASSES.iter().map(|t|t.0));
++    let active=wrota::check().unwrap().is_some();
++    for e in class_catalog(){
++        if !templates::supported_layout(e.id) {continue;}
++        if wrota::index(e.id)&&!active {assert!(!ids.contains(&e.id));continue;}
++        if world::max_selectable_civilization()<world::SLAVS &&
++           (world::class::HEN..=world::class::WATCHER).contains(&e.id){continue;}
++        // Unused aliases in the original installation. Its samurai and port
++        // live under other IDs. A future valid definition is still allowed.
++        if matches!(e.key,"samurai"|"shipyard"){continue;}
++        assert!(ids.contains(&e.id),"No editor template for {} ({})",e.key,e.id);
++    }
++    println!("{} catalog classes and neutral types",ids.len());
++}

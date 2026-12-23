@@ -1,0 +1,10 @@
+{
+  "src/frontend/editor.rs": "71acfe2e5b3cc5c8d313ea7f72ef97b81c2cb07a04038810b78d04841b1efe1d",
+  "src/menu.rs": "28dd341168dbf6e0f7d1218ef77657f3da076dec551b5be8a51958113cfa1f15",
+  "src/random_map.rs": "60af324c16a5fdc29233fa20a7a23b364833557aeede139ea7a563f1142dfccf",
+  "src/world/editor_catalog/templates.rs": "3543d7e2eb9d0b77643fbb5311a734bc0350ffaa06ddbb83594097927ab533ca",
+  "src/world/editor_catalog/workspace.rs": "4c8715ea13dfbab83a07b26746ca4da9f9b1d1a3828fa17b249f5326f11b94e8",
+  "src/world/wmp_compat.rs": "54e47159492c3a6a0028cc907d19ebf4acb5d281089c5aa64ccb2f47baaba868",
+  "src/wrota.rs": "1b1e0b38843b8d4db9560e148f3eb5b27b4b806c3ba4b045046f36403c7c9121",
+  "tests/p0_catalog.rs": "e09ddba130777c32d54af23bdbfcc632fabeba263bbd0920b758c3ed176d5fbd"
+}

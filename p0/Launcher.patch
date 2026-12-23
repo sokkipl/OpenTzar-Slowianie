@@ -1,0 +1,11 @@
+--- a/wrota/Launcher.cs
++++ b/wrota/Launcher.cs
+@@ -427,7 +427,7 @@
+   if(!Original(prefs.path))throw new IOException("Wskaż folder oryginalnego Tzara w ustawieniach.");
+   if(!HasNativeEditor(ReadState(Game)))throw new IOException("Zaktualizuj grę do wersji z natywnym edytorem map.");
+   VerifyAssets();SaveGameSettings();
+-  var editor=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false};SetGameModEnvironment(editor,ReadState(Game),false,false,false);
++  var editor=new ProcessStartInfo(Path.Combine(Game,"OpenTzar.exe"),NativeEditorArguments(UserData,prefs.path)){WorkingDirectory=Game,UseShellExecute=false};SetGameModEnvironment(editor,ReadState(Game),false,false,ModOn(GateId));
+   editor.EnvironmentVariables.Remove("OT_PF_MOD");
+   SetRenderer(editor,ReadState(Game),prefs.renderer);
+   var p=Process.Start(editor);
