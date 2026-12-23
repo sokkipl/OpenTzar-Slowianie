@@ -1,0 +1,14 @@
+OpenTzar WMP-1.7.10 • Test rozgrywki na Windows x64
+Zaktualizuj grę w launcherze. Zachowaj starsze zapisy i testuj w nowym meczu.
+Przy każdym punkcie zaznacz OK lub NIE i dopisz uwagi.
+
+1. [ ] OK  [ ] NIE   Święty Las. Złota łapa na przycisku rekrutacji. Po zaznaczeniu niedźwiedzia kolorowy portret głowy. W razie pomyłki dołącz zrzut obu miejsc.
+2. [ ] OK  [ ] NIE   Jeden i dwa niedźwiedzie. Sprawdź ruch, atak na widocznego wroga, STOP i powrót z patrolu. Powtórz z wilkiem i dzikiem.
+3. [ ] OK  [ ] NIE   Leszy, wilk, dzik i kruk. Patrol osobno i razem. Kruk lata nad przeszkodą i nie atakuje.
+4. [ ] OK  [ ] NIE   Korzenie. Kliknij raz w środek tłumu oraz w pole pod wystającą sylwetką. Sprawdź rogi 5×5, pole poza obszarem, sojusznika i lotnika. Wrogowie na ziemi stoją przez 10 sekund czasu gry.
+5. [ ] OK  [ ] NIE   Handel. Ustaw trasę pierwszemu kupcowi. Zaznacz dwóch pozostałych i kliknij PPM pierwszego. Obaj mają przejąć trasę.
+6. [ ] OK  [ ] NIE   W koszarach LPM dwa razy na woja i raz na procarza. PPM na woja usuwa jednego. Sprawdź liczniki i STOP osobno na budowie oraz przy badaniu.
+7. [ ] OK  [ ] NIE   Sprawdź wygląd wieśniaka, Wołchwa i piechoty w ruchu oraz ramki. W edytorze sprawdź Jadeitowe Wrota z modem i bez niego. Zapisuj kopie map.
+
+Zgłoszenie powinno zawierać wersję, mapę, język, aktywne mody, kroki i zrzut ekranu.
+Przy kolejce podaj, czy chodzi o szkolenie, kolejne budynki czy rozkazy z Shift.

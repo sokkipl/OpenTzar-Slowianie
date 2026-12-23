@@ -1,0 +1,198 @@
+diff --git a/src/chram/menu.ini b/src/chram/menu.ini
+index d5470e6..d3422b4 100644
+--- a/src/chram/menu.ini
++++ b/src/chram/menu.ini
+@@ -31,6 +31,7 @@ move=M
+ attack=A
+ stop=S
+ sl_roots=K
++patrol=P
+ 
+ [sl_animal]
+ move=M
+@@ -38,11 +39,13 @@ attack=A
+ stop=S
+ guard=G
+ explore=E
++patrol=P
+ 
+ [sl_bird]
+ move=M
+ stop=S
+ explore=E
++patrol=P
+ 
+ [sl_kacina]
+ te_sl_rite=O
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 21551c7..9b909e3 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -4626,8 +4626,13 @@ fn issue_as(
+                         Intent::Cast {
+                             key: key.into(),
+                             cell: p,
+-                            // A summoned creature goes to the clicked ground, even if a unit there dies.
+-                            target: if charges_summon(key) { None } else { req.target },
++                            // Ground casts stay on the clicked cell even when a sprite overlaps it.
++                            // Preserve scripted targeting, including computer players.
++                            target: if charges_summon(key) || (!script && key == "sl_roots") {
++                                None
++                            } else {
++                                req.target
++                            },
+                         },
+                         req.append,
+                     )?;
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index ca44279..1bece97 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -428,3 +428,22 @@ fn review174_mana_and_reaction() {
+     }
+     assert_eq!(EYE_WAIT*TICK_MS,10_000);
+ }
++
++#[test]
++fn forest1710_ground_order_and_patrol() {
++    let (c,lib,mut m,g,mut sim)=magic165_fixture(4,class::LESZY);
++    let req=super::tests::request("sl_roots",vec![0],[12,10],Some(1));
++    issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++    assert!(matches!(sim.gameplay.actors[0].intent,Some(Intent::Cast{cell:[12,10],target:None,..})));
++    for menu in ["sl_animal","sl_bird","sl_leszy_menu"] {
++        assert_eq!(c.menus.get(menu,"patrol"),Some("P"));
++    }
++    assert!(c.menus.get("sl_bird","attack").is_none());
++    let mut bear=MapObject{class:26,owner:1,civilization:4,..Default::default()};
++    assert_eq!(lib.property(&bear,"menu"),Some("sl_animal"));
++    bear.owner=0;
++    assert_ne!(lib.property(&bear,"menu"),Some("sl_animal"));
++    bear.owner=1;
++    bear.civilization=1;
++    assert_ne!(lib.property(&bear,"menu"),Some("sl_animal"));
++}
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index 690c244..bd0c30f 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -2852,3 +2852,86 @@ fn review174_mana_limit_for_every_civilization() {
+         assert_eq!((sim.objects[i].max_mana,sim.objects[i].mana),(100,100));
+     }
+ }
++
++#[test]
++#[ignore="Original archives"]
++fn qa23_forest() {
++    let (c,lib,mut m,mut g,mut sim)=setup(4);
++    m.game_rules.no_fog=true;
++    m.rules[0].initial_researches.push("te_traderoutes".into());
++    let a=GameAssets::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
++    let h=crate::hud::HudSkin::load(&a).unwrap();
++    let locale=crate::assets::Ini::locale(&a).unwrap();
++    let mut add=|cls,x,y,k|new_unit(&mut sim,&mut m,&lib,cls,k,4,[x,y]).unwrap();
++    let b=add(26,20,20,1);
++    let b2=add(26,21,20,1);
++    let wolf=add(class::WOLF,22,20,1);
++    let boar=add(class::BOAR,23,20,1);
++    let r=add(class::RAVEN,24,20,1);
++    let l=add(class::LESZY,25,20,1);
++    let enemy=add(class::PEON,28,20,2);
++    let t=add(2,20,30,1);
++    let u=add(2,22,30,1);
++    let v=add(2,24,30,1);
++    let start=add(class::MARKET,10,40,1);
++    let end=add(class::MARKET,45,40,1);
++    let mut errors=vec![];
++    for ids in [vec![b],vec![b,b2],vec![wolf],vec![boar],vec![r],vec![l],vec![wolf,b,l,boar],vec![r,wolf],vec![t],vec![t,u]] {
++        let state=crate::hud::HudState{selected:ids.clone(),..Default::default()};
++        m.simulation=Some(sim.clone());
++        let keys=crate::hud::commands(&h,&locale,&state,&m,&lib).into_iter().filter(|v|v.unavailable.is_none()).map(|v|v.order).collect::<Vec<_>>();
++        m.simulation=None;
++        println!("QA23 {:?} HUD {:?}",ids.iter().map(|&j|m.objects[j].class_name()).collect::<Vec<_>>(),keys);
++        if ids[0]==t {continue;}
++        for key in ["move","attack","patrol","stop"] {
++            if key=="attack" && ids.contains(&r) {assert!(!keys.iter().any(|k|k==key));continue;}
++            let req=request(key,ids.clone(),[28,20],(key=="attack").then_some(enemy));
++            let res=issue(&mut sim,&mut m,&g,&lib,&c,&req);
++            let accepted=ids.iter().all(|&i|match (&sim.gameplay.actors[i].intent,key){
++                (Some(Intent::Move(_)),"move")|(Some(Intent::Attack(_)),"attack")|(Some(Intent::Patrol(..)),"patrol")|(None,"stop")=>true,_=>false});
++            if !keys.iter().any(|k|k==key)||res.is_err()||!accepted {println!("QA23 failed {key} {res:?}");errors.push((ids.clone(),key));}
++        }
++    }
++    assert_eq!(lib.layer(&m.objects[r]),0);
++    let req=Request{origin:Some(start),target:Some(end),resource:0,resource2:1,amount:300,..Request::command("trade",vec![t])};
++    issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++    issue(&mut sim,&mut m,&g,&lib,&c,&request("context",vec![u,v],[20,30],Some(t))).unwrap();
++    println!("QA23 join {:?}",[u,v].map(|i|sim.gameplay.actors[i].trade_partner));
++    assert!([u,v].into_iter().all(|i|sim.gameplay.actors[i].trade_partner==Some(end)));
++    assert!(errors.is_empty(),"{errors:?}");
++    issue(&mut sim,&mut m,&g,&lib,&c,&request("patrol",vec![b,r],[20,12],None)).unwrap();
++    ticks(&mut sim,&mut m,&mut g,&lib,&c,50);
++    println!("QA23 patrol {:?} ",[b,r].map(|i|(m.objects[i].x,m.objects[i].y)));
++    assert!([b,r].into_iter().all(|i|m.objects[i].y<20));
++}
++
++#[test]
++#[ignore="Original archives"]
++fn qa23_roots() {
++    for picked in [false,true] {
++        let (c,lib,mut m,mut g,mut sim)=setup(4);
++        m.game_rules.no_fog=true;
++        let l=new_unit(&mut sim,&mut m,&lib,class::LESZY,1,4,[20,24]).unwrap();
++        sim.objects[l].mana=100;
++        let mut inside=vec![];
++        for x in 22..=26 {for y in 22..=26 {
++            if [x,y]!=[24,24] {inside.push(new_unit(&mut sim,&mut m,&lib,class::PEON,2,1,[x,y]).unwrap());}
++        }}
++        let outside=new_unit(&mut sim,&mut m,&lib,class::PEON,2,1,[27,24]).unwrap();
++        let air=new_unit(&mut sim,&mut m,&lib,class::RAVEN,2,4,[24,24]).unwrap();
++        let friend=new_unit(&mut sim,&mut m,&lib,class::PEON,1,4,[24,24]).unwrap();
++        let req=request("sl_roots",vec![l],[24,24],picked.then_some(inside[7]));
++        issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++        for _ in 0..60 {
++            sim.ticks+=1;
++            let Some(order)=sim.gameplay.actors[l].intent.clone() else {break};
++            work(&mut sim,&mut m,&mut g,&lib,&c,l,order);
++            if sim.objects[l].mana==0 {break}
++        }
++        let count=inside.iter().filter(|&&i|sim.gameplay.actors[i].rooted_until==sim.ticks+200).count();
++        println!("QA23 roots picked={picked} hits={count}/24 duration={}ms mana={}",200*TICK_MS,sim.objects[l].mana);
++        assert_eq!(count,24);
++        for j in [outside,air,friend]{assert_eq!(sim.gameplay.actors[j].rooted_until,0);}
++        assert_eq!(sim.objects[l].mana,0);
++    }
++}
+diff --git a/src/hud.rs b/src/hud.rs
+index c8502c5..7cc8d19 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -2442,7 +2442,7 @@ pub fn commands(
+                             "sl_perun" => format!("50 {mana}"),
+                             "sl_mist" => format!("40 {mana}"),
+                             "sl_leszy" => format!("{} {mana} • 200 {wood}",crate::gameplay::LESZY_MANA),
+-                            _ => format!("100 {mana} • {range} 8 • 10 s"),
++                            _ => format!("100 {mana} • {range} 8 • 5×5 • 10 s"),
+                         })
+                     }
+                     "sl_mage"=>Some("150 złota • 30 s • +400% przeciw kapłanom".into()),
+@@ -2459,7 +2459,7 @@ pub fn commands(
+                     "sl_perun"=>Some("50 many".into()),
+                     "sl_mist"=>Some("40 many".into()),
+                     "sl_leszy"=>Some(format!("{} many • 200 drewna", crate::gameplay::LESZY_MANA)),
+-                    "sl_roots"=>Some("100 many • zasięg 8 • 10 s".into()),
++                    "sl_roots"=>Some("100 many • zasięg 8 • 5×5 • 10 s".into()),
+                     _=>crate::gameplay::slavic_balance::research(civ_code,key.as_str()).and_then(|(raw,ms)|
+                         HudSkin::format_price(locale,civ,key.as_str(),researches,raw)
+                             .map(|v|format!("{v} • {} s",ms/1000)))
+diff --git a/src/world.rs b/src/world.rs
+index 6fa929c..334636d 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -2696,6 +2696,7 @@ impl ObjectLibrary {
+                 ("menu","priest")=>return Some("sl_priest_menu"),
+                 ("menu","magetower")=>return Some("sl_tower"),
+                 ("menu","mage")=>return Some("sl_mage_menu"),
++                ("menu","bear") if o.owner != 0 => return Some("sl_animal"),
+                 ("menu","magicworkshop")=>return Some("sl_grove_menu"),
+                 ("image","magicworkshop")=>return Some("e_farm"),
+                 ("sound_select"|"sound_command"|"sound_create","bear")=>return Some("slavs/bear.wav"),
