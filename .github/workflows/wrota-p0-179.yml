@@ -30,7 +30,7 @@ jobs:
           if ($LASTEXITCODE) {throw 'Unexpected base'}
           $changes = @(git diff --name-only 70f75f78e7ea4fdacf43bd77a2c81973138a23de HEAD)
           if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/wrota-p0-179[.]yml|p0/[^/]+)$'}).Count -gt 0) {throw 'Unexpected scope'}
-          if ((Get-Content p0/READY -Raw).Trim() -ne 'P0-179-APPROVED-2') {throw 'Missing release marker'}
+          if ((Get-Content p0/READY -Raw).Trim() -ne 'P0-179-APPROVED-3') {throw 'Missing release marker'}
           git apply --check p0/Launcher.patch
           if ($LASTEXITCODE) {throw 'Launcher patch does not match'}
           git apply p0/Launcher.patch
@@ -133,10 +133,8 @@ jobs:
         run: |
           python wrota/prepare.py
           if ($LASTEXITCODE) {throw 'Invalid inputs'}
-          git apply --check --directory=build-editor/src p0/Silnik.patch
-          if ($LASTEXITCODE) {throw 'Engine patch does not match WMP-1.7.7'}
-          git apply --directory=build-editor/src p0/Silnik.patch
-          if ($LASTEXITCODE) {throw 'Engine patch failed'}
+          python p0/apply_sources.py
+          if ($LASTEXITCODE) {throw 'Source overlay does not match verified baseline'}
           python p0/verify_sources.py
           if ($LASTEXITCODE) {throw 'Engine patch differs from tested candidate'}
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
