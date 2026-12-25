@@ -1,0 +1,7 @@
+OpenTzar WMP-1.7.13 • Edytor map i kampanii 2.0
+1. W launcherze wybierz Aktualizacje i pobierz najnowszą grę. Graj > Edytor map.
+2. Wybierz jednostkę, budynek, drzewo, górę i przedmiot; grafika pod kursorem jest zielona, w nieprawidłowym miejscu czerwona. R obraca, Esc/PPM anuluje.
+3. Zakładka Teren: 7 kategorii, polskie nazwy i warianty z oryginalnego katalogu.
+4. Zapisz własną mapę WMP do Maps oraz własną kampanię WCM do Campaign w oryginalnej instalacji Tzara.
+5. Przy aktywnych modach sprawdź Słowian i Wrota, w tym dodawanie jednostek i budynków.
+Zatwierdzona baza FIX6: test użytkownika na Windows, 3485 prób podglądu na prawdziwych zasobach (4 biomy, tryb klasyczny i mody), 362 testy rdzenia, rzeczywiste mapy i kampanie. Mechanika ruchu i pathfinding pozostawione z 1.7.12.
