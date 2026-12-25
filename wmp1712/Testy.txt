@@ -1,0 +1,5 @@
+OpenTzar WMP-1.7.12 • Windows x64
+1. Włącz Pathfinding oraz szyki. Uruchom od początku pierwszą misję głównej kampanii V_00.
+2. Po pierwszej rozmowie poprowadź Sartora do wuja. Poczekaj na uratowanie przez Ghirona i dokończ dialog. Następna scena ma prowadzić do zwycięstwa, bez pozostawienia bohaterów w miejscu.
+3. Powtórz z wyłączonymi modami. W zwykłej mapie sprawdź, czy Pathfinding nadal nie pozwala przecinać zablokowanych narożników.
+4. Zgłoszenie: wersja, edycja gry, aktywne mody i scena, przy której występuje problem.
