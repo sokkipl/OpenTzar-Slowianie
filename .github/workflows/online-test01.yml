@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   engine:
+    if: "!startsWith(github.event.head_commit.message, '[linux-only]')"
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -69,3 +70,36 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           $env:TEST_ARENA=(Resolve-Path build-editor/src/target/release/ot-online-test.exe).Path
           python Online01/tests.py
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read previous editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare Linux build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+          rustup toolchain install 1.99.0 --profile minimal
+          python3 slavs10/prepare176.py
+          python3 Online01/prepare_arena.py build-editor/src
+      - name: Build headless Linux x64 and record checksum
+        working-directory: build-editor/src
+        run: |
+          cargo +1.99.0 build --release --no-default-features --features arena --bin ot-online-test
+          sha256sum target/release/ot-online-test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenTzar-Online-TEST01-Linux-x64
+          path: build-editor/src/target/release/ot-online-test
+          if-no-files-found: error
+          retention-days: 7
