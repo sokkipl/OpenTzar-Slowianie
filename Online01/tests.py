@@ -15,11 +15,11 @@ class TestOnline(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     async def get(self,w,event):
-        async with asyncio.timeout(65 if os.getenv('TEST_ARENA') else 5):
+        async with asyncio.timeout(10 if os.getenv('ONLINE_CI') else 65 if os.getenv('TEST_ARENA') else 5):
             while True:
                 d=await w.receive_json()
                 if d['event']==event: return d
-                if d['event']=='error': self.fail(d)
+                if d['event']=='error' or (event=='frame' and d['event']=='end'): self.fail(d)
 
     async def login(self,i,back=False):
         w=await self.client.ws_connect('/ws')
