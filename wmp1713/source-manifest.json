@@ -1,0 +1,171 @@
+{
+  "base": "6c061f25a3d74a75302f4d8cbacf5b99f880ea66",
+  "private_fix6_sha256": "759ac0091d0b0605816de1728bf46956cad0ee3e586a52d7ea6fa3fc68ecb87d",
+  "files": {
+    "examples/fix6_preview_qa.rs": {
+      "before": null,
+      "after": "5888adc3cb8eadfc8e8c7ba297087e073f2b17c7557a4aba5b107acca53ce61a"
+    },
+    "src/assets.rs": {
+      "before": "680463733d103a91540b21c3bd7c646ff09134aae7538304ff9f3ddf0c323314",
+      "after": "f44d93d8171c6c85636fb7ea4602226753152e8ebaf7ae45af9b66636d7e76a1"
+    },
+    "src/audio.rs": {
+      "before": "198eebc48b35184bfb5d1826cd11b0322a7d0257886bbfcdffabb895815bf0a4",
+      "after": "32cdc7d64835843392d2ee08e31d1789ec074f6f09721a329425c28d65c3d5f0"
+    },
+    "src/dialogue.rs": {
+      "before": "7010c2feb6a992d24af24d50ff630661e82dcb16baee52410cdf69048fc8e7a8",
+      "after": "79b40a964fcdbbd37cdd084fb676a2694ffda3cc5ef69f4273c9381d2ba72301"
+    },
+    "src/frontend/editor/file_dialog.rs": {
+      "before": "9555a208236db7ab5962cb6a414526505a2a4bb4ec19e8939f1696205b805d97",
+      "after": "941decd711dc2bcbb4a0b871f1960ea3478301c38e0acf9fc46949044031f6b9"
+    },
+    "src/frontend/editor/native_dialog.rs": {
+      "before": "2a67976891439325236c897e50f9c0e5695db34f481a873662ddeb7dd08d7b3f",
+      "after": "7e635335f4725e1cc8ac40e252c409ab81a1a00745c93020e83c4cf721a80630"
+    },
+    "src/frontend/editor/placement_ghost.rs": {
+      "before": null,
+      "after": "80ad3f4d7e4be0f04d109016df67067b8ad15f831f28d1a7b538d090c5bd4892"
+    },
+    "src/frontend/editor/script_editor.rs": {
+      "before": null,
+      "after": "ec9753bd8a023a9f619c2f81298869af7e37e2ebe1eabcb8a70fe1469c90528a"
+    },
+    "src/frontend/editor/workbench.rs": {
+      "before": null,
+      "after": "7dcf6fca63864a5aa2689e81c9b106ee566395e505ae9a02b5a429cc1a91a4ef"
+    },
+    "src/frontend/editor.rs": {
+      "before": "71acfe2e5b3cc5c8d313ea7f72ef97b81c2cb07a04038810b78d04841b1efe1d",
+      "after": "57caf0c6cc3a8e445c9eab1554cd6313bcda21d893bf8ead438c913c6cd1b863"
+    },
+    "src/frontend/environment_tests.rs": {
+      "before": "15b66ba4fe39cec91726e2e863e37adb849c945aae13ca69c2543a2b16f6c3ff",
+      "after": "a4e7c3b0db166ce51693eac430b828e95f3fe09039447570474de157cf9e6e4b"
+    },
+    "src/frontend/gameplay.rs": {
+      "before": "88970a57b85acc65040916f3dd223fbc02073bf12ff37dca06e91f823e62ee0d",
+      "after": "02872ffc6adf423d22b4f764a1483c8a2ca860faf8b2cb087413894d73369eb9"
+    },
+    "src/frontend/mod.rs": {
+      "before": "4ade232b3783e58356e0744c4ce8a61ebfef18ca7b147431a58e6b58a27a4cdb",
+      "after": "77c54f14467ba8e9f776366cdb3e3d2138b71ecc19c3504c387f54472cb30aa1"
+    },
+    "src/game.rs": {
+      "before": "67dd601bf3313bc814e550244e8940ffecabd93093b64423eaca16d8d06c9478",
+      "after": "b8f3f1743df553edd73ef20c00a0e6755b70dc1b03bf1f5d4f4fa1f6f32cca1f"
+    },
+    "src/gameplay/production_tests.rs": {
+      "before": "2b25625bb0e92272472c0efdaf2c5322072fa0dfea83c0146e7dd983e290d07f",
+      "after": "ff44202c10588aaf9c12ae2fa2a02c4b41c811cf7cbac76a7d423e225c983777"
+    },
+    "src/gameplay/scripting.rs": {
+      "before": "26bb0ad7f2fa9cf7ed6a67174ebdaee30ead3d5afe89a2eb108959553623e608",
+      "after": "d621da4488531ae63456aa312faa7b878e9037a848448165d2378c809270e942"
+    },
+    "src/gameplay/scripting_tests.rs": {
+      "before": "d865caf2543af1b730c4ae26457e8197f90e5968bb7e71da33e117d2a998476f",
+      "after": "3fe62c2a03412714a144d2dca8b446af59a5ba19a057363e0351d67acd0896b9"
+    },
+    "src/gameplay.rs": {
+      "before": "562f35832162174119e02511100f6f6150dfcd3eb63801d1eeb58321d85135b8",
+      "after": "2d186f142cd05109f43edd285d09abd81640e5e8b308bd4bb3d6a092bf583dfb"
+    },
+    "src/menu.rs": {
+      "before": "28dd341168dbf6e0f7d1218ef77657f3da076dec551b5be8a51958113cfa1f15",
+      "after": "49e7bb9d4e967dc2c1d5f4ea6378ec8ef753c1dd05468f6b599f3b2351633ae0"
+    },
+    "src/random_map.rs": {
+      "before": "60af324c16a5fdc29233fa20a7a23b364833557aeede139ea7a563f1142dfccf",
+      "after": "b7ba3c65f18fa92b86dd1da22d6586e02ea4544aa2b4173b5e65d54b36baad43"
+    },
+    "src/scenario.rs": {
+      "before": "3e860df339d215dee4f95e138075b6a22ced88fe9f3a0af69cfbd293a0b32bff",
+      "after": "e664aadf5c3e2bf7e741a2095f2cb6607fb20e8cf75037d2d4aa56a3a8883a5e"
+    },
+    "src/script/audit.rs": {
+      "before": "a5c614ef3a2151806a0059932c66ec32e89b576b4424b8f2f5ecd958870b3479",
+      "after": "563bae1ee913edd6e694ddd6ba635a08945c23622d7416666b252dd09db32a62"
+    },
+    "src/simulation.rs": {
+      "before": "f66ac34b6327036cebeb11c46ef4584c5e01298d4f1a349ab42b13c48a242189",
+      "after": "ebb9055eca8941d8867f0306dcb1a9405eba583676807356b2ea902d8d3efd8f"
+    },
+    "src/world/editor_catalog/advanced.rs": {
+      "before": null,
+      "after": "a572d8b6ff9dc59bc5bea24a9184975322e97e5a3a44588e4116a3bcaa5733f7"
+    },
+    "src/world/editor_catalog/campaign.rs": {
+      "before": "58f2c444cdc60ec2590ca9dc9df922288e450e8737c7ab7a27a76c82001f5f89",
+      "after": "22d81d2d1595b7bdf14a8609a82d9876a0b8f5e34c283485a824105558fe4cb2"
+    },
+    "src/world/editor_catalog/conversations.rs": {
+      "before": "4eba1a5e8de95fa03ca7b6fd03c2223e2c0e542e7b1194e4dd1c34da509cb3cd",
+      "after": "a358a3c55ff00b182441f7c22ea7552f5c9ff94b3dfadfc1ac0a33dfd1bb08f5"
+    },
+    "src/world/editor_catalog/expression_edit.rs": {
+      "before": null,
+      "after": "5e5761f45d40ffbef25790c609a1c4cae7d3b3bb4dbf8baf73ece218fdd83bc1"
+    },
+    "src/world/editor_catalog/full_edit.rs": {
+      "before": null,
+      "after": "e20924586bcf479edc49e8bf10ecb2b60816851173cb27bd36edd878f23c752b"
+    },
+    "src/world/editor_catalog/hpfs.rs": {
+      "before": "1a6b76c15229023c45f58cb14a729033a16d93c1ff4c81989ecb8497a90094df",
+      "after": "7333376360c4589fae3248136226be3f433a43ed5c7ab72ca171135eded991cb"
+    },
+    "src/world/editor_catalog/map_media.rs": {
+      "before": null,
+      "after": "938f6d217e440ad85297143ac441157dc12f64faa8b6031c4d2540c88a2022e7"
+    },
+    "src/world/editor_catalog/newmap.rs": {
+      "before": "bbd5b688afd8058bb59a745d35e43f791d0593198f513bbf70b5ef51cc23f5bf",
+      "after": "3bd7c0fb3b815e542eb03de40cdc6b903d6c2a01778428c64247fc51300e9e53"
+    },
+    "src/world/editor_catalog/paint.rs": {
+      "before": "9ee8752d7d71bfae88fee57e8be917ad277ae6f971ee4394ceb3a29348fcc081",
+      "after": "a520e9df410ea4d4c4d501e7394c2edc49df807c773009d1a69fdb5bc73d692c"
+    },
+    "src/world/editor_catalog/placement_art.rs": {
+      "before": null,
+      "after": "d3c3e2f02661a1ac6d464584bcd2265cd9120a966e1c4446ed4885eb16d4884f"
+    },
+    "src/world/editor_catalog/save.rs": {
+      "before": "893a834371910be03c5ce64bd773543e5b2558465491561644935b86a1abbc41",
+      "after": "11155907ed8211959d8f1498331f287545cc75fddc80cfdcfe7e870378e581e9"
+    },
+    "src/world/editor_catalog/templates.rs": {
+      "before": "3543d7e2eb9d0b77643fbb5311a734bc0350ffaa06ddbb83594097927ab533ca",
+      "after": "683b020110cac7d6f8098ec7aac419bcd10b1339b249e84e9234b1ce4b5233a0"
+    },
+    "src/world/editor_catalog/triggers.rs": {
+      "before": "b7ed83775cbfcc58f75f8934ffebfe43d96770ab5f276a524280e2e36f31b08e",
+      "after": "5dedc75d8c46bbe69116c3e17725a20d053036fe6a529d8dcb3d43d465f6997f"
+    },
+    "src/world/editor_catalog/workspace.rs": {
+      "before": "0d88d9e375888f90a3f26231220ba818fd7cc03c658d3b600546765b826d0d31",
+      "after": "d96e45c7811facc51d013604b509152f50fe482f4cbf61dbfde2b73afb81cab8"
+    },
+    "src/world/editor_catalog.rs": {
+      "before": "3520333a61ad0cd771cbecf1bbeb19e3d9af5728bddd3cb3492aefc0826fc7c5",
+      "after": "77ff9f7e59d5d7c3f6411ba2e4b0961717bc26a5fcb1bdae93fc619f027b5e54"
+    },
+    "src/world/wmp_compat.rs": {
+      "before": "54e47159492c3a6a0028cc907d19ebf4acb5d281089c5aa64ccb2f47baaba868",
+      "after": "c36f4f7314b8c8a47ac14310edc80c3b3102937199474d65eca1fd8f2e47d868"
+    },
+    "src/world.rs": {
+      "before": "49c25156b909b7b57fd8f43318d8d5f6e3fbf0ccfbf59abf102b1ec8849a16f2",
+      "after": "e8ad6ad178b8342618e6375ef72b33fab7c04f27921e0211452c78140c6af6e5"
+    }
+  },
+  "protected": {
+    "src/gameplay/movement.rs": "166ddedb47e972962a94e563f7a920abe71e48492fb0a68767653f3d0276336c",
+    "src/gameplay/pathing.rs": "280a73ac537c93fa28445c9f335cda67726c31dcbcf3c04ba75cb83338559a89"
+  },
+  "payload_sha256": "4806a8867c22b2f25ea198b80d19d83aa3076cd9f2feddbe3d33479f8a491a22"
+}
