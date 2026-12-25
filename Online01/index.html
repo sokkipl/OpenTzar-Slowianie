@@ -1,0 +1,86 @@
+<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenTzar Online · TEST01</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:4vh 22px;background:#101a19;color:#f6eddc;font:16px/1.5 system-ui}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2{font:normal 32px Georgia;margin:5px 0 16px}h1{font-size:clamp(34px,6vw,57px)}h1 span,b,summary{color:#eac484}small,label{color:#b6c8c0}small{letter-spacing:.07em}section{border:1px solid #45534a;padding:24px;border-radius:8px;background:#182724;margin:14px 0}
+.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:20px}button,input,select{font:inherit;background:#101a19;color:inherit;padding:10px 12px;border:1px solid #62736b;border-radius:5px;max-width:100%}button,select{cursor:pointer}button:hover{border-color:#eac484}button:disabled{opacity:.5;cursor:default}.main{background:#eac484;color:#1a2221;font-weight:650}#search,#practice{width:100%;margin-top:16px}input{width:155px}hr{border:0;border-bottom:1px solid #405249;margin:24px 0}table{width:100%;text-align:right;font-size:15px}td,th{padding:5px 2px}td:first-child,th:first-child{text-align:left}th{color:#bacac2}#info{color:#f5ce92;min-height:26px}canvas{width:100%;display:block;cursor:crosshair;margin:14px 0;touch-action:manipulation}#match{max-width:750px;margin:auto}#login{max-width:510px;margin:9vh auto}#mode{color:#eac484}summary{cursor:pointer}#last{font-size:14px} [hidden]{display:none!important}@media(max-width:750px){.grid{display:block}section{padding:15px}}
+</style>
+<header><div><small>TEST01 &nbsp; / &nbsp; DO 8 GRACZY</small><h1>OpenTzar <span>Online</span></h1></div><div><div id="mode">Lokalna wersja testowa</div><small id="who"></small></div></header>
+<div id="info" role="status"></div>
+<section id="login"><h2>Wejdź do lobby</h2><form class="row"><input id="nick" required pattern="[a-zA-Z0-9_]{2,18}" placeholder="Twój nick" autocomplete="off"><button class="main">Połącz</button></form>
+<p>Po wejściu wybierz trening z botami. Do próby z drugim graczem otwórz drugą kartę i wybierz inny nick. Obie osoby wybierają ten sam format i tryb.</p><small>Klucz profilu zostaje w tej przeglądarce. Wyniki są testowe.</small></section>
+<main id="lobby" class="grid" hidden><section><h2>Znajdź mecz</h2>
+<div class="row"><select id="size" aria-label="Format"><option value="1">1v1</option><option value="2">2v2</option><option value="3">3v3</option><option value="4">4v4</option></select>
+<select id="type" aria-label="Tryb"><option value="0">Normalny</option><option value="1">Rankingowy</option></select></div>
+<button class="main" id="search">Szukaj meczu</button><button id="practice">Trening z botami · bez punktów</button>
+<hr><h2>Twoja grupa</h2><div class="row"><span>Kod &nbsp; <b id="code"></b></span><button id="leave">Opuść grupę</button></div><p id="members"></p>
+<div class="row"><input id="invite" placeholder="Kod znajomego" maxlength="8"><button id="join">Dołącz</button></div>
+<p><small>Lider rozpoczyna wyszukiwanie. Grupa zostaje po tej samej stronie.</small></p></section>
+<section><div class="row"><h2 id="title">Ranking</h2><button id="reload">Odśwież</button></div><table><thead><tr><th>Gracz</th><th>Elo</th><th>W</th><th>P</th></tr></thead><tbody></tbody></table>
+<p id="empty">Brak rozegranych meczów rankingowych.</p><hr><h2>Ostatnie mecze</h2><div id="last"></div></section></main>
+<section id="match" hidden><div class="row"><b id="teams"></b><small id="tick"></small></div><div id="status"></div>
+<canvas width="640" height="640"></canvas>
+<div class="row"><button id="all">Zaznacz swoje</button><button id="stop">Stop</button><button id="resign">Głosuj za poddaniem</button></div><p>Kliknij własną jednostkę, potem cel ruchu lub wroga. Biała obwódka oznacza zaznaczenie. Poddanie wymaga głosów całej drużyny.</p></section>
+<script>
+const $=s=>document.querySelector(s), txt=(s,v)=>$(s).textContent=v, show=(s,b)=>$(s).hidden=!b;
+let sock,name,party,game,units=[],sel=[],online=false,engine=false,interval,grace;
+function send(op,data={}){if(sock?.readyState===1)sock.send(JSON.stringify({op,...data}))}
+const size=()=>Number($('#size').value),board=()=>send('board',{size:size()});
+const key=n=>'ot01.'+n.toLowerCase();
+function connect(n){
+ const ws=sock=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+ ws.onopen=()=>send('hello',{name:n,token:localStorage.getItem(key(n))});
+ ws.onmessage=e=>{
+ const m=JSON.parse(e.data);
+ switch(m.event){
+ case 'hello':
+ name=m.name;engine=m.engine;grace=m.grace;online=true;
+ localStorage.setItem(key(name),m.token);show('#login',false);txt('#info','');txt('#mode',engine?'Silnik Arena · test':'Trening sieciowy · uproszczona symulacja');
+ clearInterval(interval);interval=setInterval(()=>send('ping',{t:performance.now()}),2500);send('ping',{t:performance.now()});board();break;
+ case 'pong':txt('#who',name+'  ·  '+Math.round(performance.now()-m.t)+' ms RTT');break;
+ case 'error':txt('#info',m.msg);if(!online)ws.close();break;
+ case 'party':
+ party=m;show('#practice',!engine&&!m.queue&&m.people.length===1);show('#lobby',true);show('#match',false);game=null;
+ txt('#members',m.people.join('  ·  '));txt('#code',m.code);
+ if(m.queue){$('#size').value=m.queue[0];$('#type').value=+m.queue[1]}
+ txt('#search',m.queue?'Anuluj wyszukiwanie':m.people[0]===name?'Szukaj meczu':'Czekaj na lidera');
+ $('#search').disabled=!m.queue&&m.people[0]!==name;
+ for(const id of ['size','type','join','practice'])$('#'+id).disabled=!!m.queue;
+ $('#leave').disabled=m.people.length===1;
+ board();break;
+ case 'board':
+ txt('#title','Ranking '+m.size+'v'+m.size);$('tbody').replaceChildren();show('#empty',!m.rows.length);
+ m.rows.forEach((row,i)=>{let tr=$('tbody').insertRow();row.forEach((x,j)=>tr.insertCell().textContent=j?x:(i+1)+'. '+x)});
+ $('#last').replaceChildren();for(const [r,w,reason,rank,s] of m.last){const p=document.createElement('p'),arr=JSON.parse(r);
+ p.textContent=s+'v'+s+(rank?' · Elo':' · zwykły')+' · '+(!w?'Bez wyniku':w===1+Math.floor(arr.indexOf(name)/s)?'Wygrana':'Porażka')+' · '+reason;$('#last').append(p)}break;
+ case 'start':
+ game=m;units=[];sel=[];show('#match',true);show('#lobby',false);txt('#info','');txt('#status','Wczytywanie…');$('#resign').disabled=false;
+ const s=m.roster.length/2;txt('#teams',m.roster.slice(0,s).join(', ')+'  ⚔  '+m.roster.slice(s).join(', '));draw();break;
+ case 'frame':units=m.units;txt('#tick','Krok '+m.tick);if($('#status').textContent==='Wczytywanie…')txt('#status','');draw();break;
+ case 'status':txt('#status',m.missing.length?'Pauza do '+grace+' s · '+m.missing.join(', '):'Głosy za poddaniem · '+(m.votes.join(', ')||'—'));$('#resign').disabled=m.votes.includes(name);break;
+ case 'end':txt('#info',(!m.winner?'Bez wyniku':m.winner===Math.ceil(game.slot/(game.roster.length/2))?'Wygrana':'Porażka')+' · '+m.reason);break;
+ }};
+ ws.onclose=()=>{clearInterval(interval);$('#login button').disabled=false;if(online){online=false;txt('#info','Połączenie przerwane. Ponawiam…');setTimeout(()=>connect(name),900)}else{show('#login',true);show('#lobby',false);show('#match',false)}};
+}
+$('form').onsubmit=e=>{e.preventDefault();$('#login button').disabled=true;connect($('#nick').value)};
+$('#practice').onclick=()=>send('practice',{size:size()});
+$('#join').onclick=()=>send('join',{code:$('#invite').value.trim().toUpperCase()});
+$('#leave').onclick=()=>send('leave');$('#reload').onclick=$('#size').onchange=board;
+$('#search').onclick=()=>{txt('#info','');send(party.queue?'cancel':'queue',{size:size(),ranked:!!Number($('#type').value)})};
+const cv=$('canvas'),ctx=cv.getContext('2d'),mine=u=>u[1]===game.slot&&!u[5],team=i=>Math.ceil(i/(game.roster.length/2));
+function draw(){
+ ctx.fillStyle='#0f1b18';ctx.fillRect(0,0,640,640);ctx.strokeStyle='#25382e';ctx.beginPath();
+ for(let i=0;i<641;i+=40){ctx.moveTo(i,0);ctx.lineTo(i,640);ctx.moveTo(0,i);ctx.lineTo(640,i)}ctx.stroke();
+ sel=sel.filter(id=>units.some(u=>u[0]===id&&mine(u)));
+ for(let [id,i,x,y,h,b] of units){x=x*5+2;y=y*5+2;ctx.fillStyle=i===game.slot?'#f7cf71':team(i)===team(game.slot)?'#90dfe4':'#f18476';
+ ctx.beginPath();if(b)ctx.rect(x-8,y-8,16,16);else ctx.arc(x,y,7,0,7);ctx.fill();
+ if(sel.includes(id)){ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=1}
+ ctx.fillStyle='#111';ctx.textAlign='center';ctx.fillText(i,x,y+3);ctx.fillStyle='#ddd';ctx.fillText(h,x,y-11)}
+}
+function order(action,data={}){if(sel.length)send('order',{id:game.id,units:sel,action,...data})}
+cv.onclick=e=>{const r=cv.getBoundingClientRect(),x=Math.floor(128*(e.clientX-r.left)/r.width),y=Math.floor(128*(e.clientY-r.top)/r.height);
+ const dist=u=>Math.hypot(u[2]-x,u[3]-y),u=units.slice().sort((a,b)=>dist(a)-dist(b))[0];
+ if(u&&dist(u)<2.5&&mine(u)){sel=[u[0]];draw()}else if(u&&dist(u)<2.5&&team(u[1])!==team(game.slot))order('attack',{target:u[0],x,y});else order('move',{x,y})};
+$('#all').onclick=()=>{sel=units.filter(mine).slice(0,64).map(u=>u[0]);draw()};
+$('#stop').onclick=()=>order('stop');$('#resign').onclick=()=>{if(confirm('Oddać głos za poddaniem drużyny?'))send('resign',{id:game.id})};
+</script></html>
