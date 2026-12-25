@@ -1,0 +1,150 @@
+--- a/src/gameplay/movement.rs
++++ b/src/gameplay/movement.rs
+@@ -188,7 +188,7 @@
+                 }
+             }
+             let mut path = search_from(sim, lib, o, centre, grown, 0, false)?;
+-            if target.is_none() && pf_mod::enabled() {
++            if target.is_none() && pf_mod::enabled() && o.flags & FLAG_LOCKED == 0 {
+                 let q = query(lib, o, centre, grown, 0, false);
+                 if let Some(improved) = ai_march_route(sim,m,lib,i,&q,path.make_contiguous()) {
+                     path = improved;
+@@ -1073,7 +1073,7 @@
+     sim: &Simulation, m: &MissionWorld, lib: &ObjectLibrary, i: usize,
+     q: &pathing::Query, path: &[[u16; 2]],
+ ) -> Option<VecDeque<[u16; 2]>> {
+-    if !pf_mod::enabled() || q.cost != pathing::Cost::Land
++    if !pf_mod::enabled() || m.objects[i].flags & FLAG_LOCKED != 0 || q.cost != pathing::Cost::Land
+         || !super::ai_managed(sim,m,i)
+         || sim.gameplay.actors[i].move_target.is_some()
+         || !matches!(&sim.gameplay.actors[i].intent,
+@@ -1104,10 +1104,14 @@
+     }
+     let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
+     let p = &mut sim.gameplay.pathing;
+-    let path = pathing::search(&p.cells, &mut p.regions, &q);
++    // A script may lock a hero and wait for an arrival through a diagonal
++    // passage allowed by original Tzar. The optional corner rule can sever it.
++    let locked = o.flags & FLAG_LOCKED != 0;
++    let path = if locked { pathing::search_native(&p.cells, &mut p.regions, &q) }
++        else { pathing::search(&p.cells, &mut p.regions, &q) };
+     // The native single-unit path is still the fallback. Only ordinary point
+     // moves by one-cell ground units may prefer a less wall-adjacent route.
+-    if pf_mod::enabled() && range == 0 && !crate::wrota::wet(o.class) && o.class!=class::NINJA && lib.layer(o)!=0 && lib.layer(o) == 1
++    if pf_mod::enabled() && !locked && range == 0 && !crate::wrota::wet(o.class) && o.class!=class::NINJA && lib.layer(o)!=0 && lib.layer(o) == 1
+         && footprint(lib, o) == [1, 1]
+         && sim.gameplay.actors[i].move_target.is_none()
+         && !super::ai_managed(sim, m, i)
+@@ -1146,7 +1150,8 @@
+     let _profile = pf_perf::route();
+     let q = query(lib, o, start, rect, range, repath);
+     let p = &mut sim.gameplay.pathing;
+-    pathing::search(&p.cells, &mut p.regions, &q).map(VecDeque::from)
++    (if o.flags & FLAG_LOCKED != 0 { pathing::search_native(&p.cells, &mut p.regions, &q) }
++        else { pathing::search(&p.cells, &mut p.regions, &q) }).map(VecDeque::from)
+ }
+ fn query(
+     lib: &ObjectLibrary,
+@@ -1945,6 +1950,35 @@
+     }
+ 
+     #[test]
++    fn campaign1712_locked_actor_uses_native_route_only() {
++        let lib = ObjectLibrary {
++            icons: Ini::default(), sounds: Ini::default(), attributes: Default::default(), images: Ini::default(),
++            locale: Ini::default(), objects: BTreeMap::new(), trunks: 0, shrubs: 0,
++            masks: BTreeMap::new(), frames: BTreeMap::new(), footprints: Default::default(),
++        };
++        let mut m = MissionWorld {
++            kingdoms: vec![world::Kingdom { civilization: 1, active: true, ..Default::default() }],
++            objects: vec![MapObject { id: 1, owner: 1, civilization: 1, class: class::PEON,
++                x: 5, y: 5, health: 100, max_health: 100, flags: FLAG_LOCKED, ..Default::default() }],
++            ..Default::default()
++        };
++        let mut sim = Simulation::new(&m, &lib, 16, "grass");
++        sync(&mut sim, &mut m, &lib);
++        sim.gameplay.actors[0].intent = Some(Intent::Move([6,6]));
++        let mut cells = Cells { side: 16, word: vec![pathing::LAND;16*16], trunks: 0, marks: vec![] };
++        for y in 0..16 { for x in 0..16 {
++            if [x,y] != [5,5] && [x,y] != [6,6] { cells.set([x,y], BLOCKED, true); }
++        }}
++        sim.gameplay.pathing.cells = cells;
++        sim.gameplay.pathing.regions = Regions::default();
++        assert_eq!(request(&mut sim, &m, &lib, 0, [6,6,6,6], 0, false), Some(VecDeque::from([[6,6]])));
++        m.objects[0].flags &= !FLAG_LOCKED;
++        sim.gameplay.pathing.regions = Regions::default();
++        let ordinary = request(&mut sim, &m, &lib, 0, [6,6,6,6], 0, false);
++        assert_eq!(ordinary, if pf_mod::enabled() { None } else { Some(VecDeque::from([[6,6]])) });
++    }
++
++    #[test]
+     fn steps_take_the_time_of_the_walking_picture() {
+         assert_eq!((32000 / 50) >> 5, 20);
+         assert_eq!(direction([5, 5], [5, 6]), 0);
+--- a/src/gameplay/pathing.rs
++++ b/src/gameplay/pathing.rs
+@@ -148,7 +148,17 @@
+         from: Option<[i32; 2]>,
+         to: [i32; 2],
+     ) -> Option<u32> {
+-        if super::pf_mod::enabled() && q.cost == Cost::Land && let Some(p) = from && p[0]!=to[0] && p[1]!=to[1] {
++        self.cost_with_corners(q, before, from, to, super::pf_mod::enabled())
++    }
++    fn cost_with_corners(
++        &self,
++        q: &Query,
++        before: Option<[i32; 2]>,
++        from: Option<[i32; 2]>,
++        to: [i32; 2],
++        strict_corners: bool,
++    ) -> Option<u32> {
++        if strict_corners && q.cost == Cost::Land && let Some(p) = from && p[0]!=to[0] && p[1]!=to[1] {
+             for y in 0..q.size[1] { for x in 0..q.size[0] {
+                 let a=[p[0]+x,p[1]+y]; let b=[to[0]+x,to[1]+y];
+                 if !self.inside(a) || !super::ground_move::step_clear(self,a,b) {return None;}
+@@ -511,6 +521,14 @@
+ /// that runs out of nodes leads to the generated node of least f; `None`
+ /// when that is the start itself.
+ pub(crate) fn search(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<Vec<[u16; 2]>> {
++    search_with_corners(cells, regions, q, super::pf_mod::enabled())
++}
++/// Campaign cutscenes can depend on original diagonal connectivity. Keep this
++/// query local: ordinary player and AI orders still use the selected mod.
++pub(crate) fn search_native(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<Vec<[u16; 2]>> {
++    search_with_corners(cells, regions, q, false)
++}
++fn search_with_corners(cells: &Cells, regions: &mut Regions, q: &Query, strict_corners: bool) -> Option<Vec<[u16; 2]>> {
+     let rect = clamped(cells.side, q.rect);
+     let point = centre(rect);
+     let goal = |p: [i32; 2]| arrives(cells.side, q, p);
+@@ -616,7 +634,7 @@
+                 continue;
+             }
+             let before = nodes[n as usize].parent.map(|k| cell[k as usize]);
+-            let Some(step) = cells.cost(q, before, Some(p), to) else {
++            let Some(step) = cells.cost_with_corners(q, before, Some(p), to, strict_corners) else {
+                 continue;
+             };
+             let g = nodes[n as usize].g.wrapping_add(step);
+@@ -1354,6 +1372,21 @@
+     }
+ 
+     #[test]
++    fn campaign1712_native_diagonal_connectivity_survives_mod() {
++        let mut cells = open(16);
++        for y in 0..16 { for x in 0..16 {
++            if [x,y] != [5,5] && [x,y] != [6,6] { cells.set([x,y], BLOCKED, true); }
++        }}
++        let q = query([5,5], [6,6]);
++        let mut native = Regions::default();
++        let mut strict = Regions::default();
++        assert_eq!(search_native(&cells, &mut native, &q), Some(vec![[6,6]]));
++        assert!(search_with_corners(&cells, &mut strict, &q, true).is_none());
++        let mut public = Regions::default();
++        assert_eq!(search(&cells, &mut public, &q), if super::super::pf_mod::enabled() { None } else { Some(vec![[6,6]]) });
++    }
++
++    #[test]
+     fn a_reached_start_gives_an_empty_path_and_a_blocked_one_none() {
+         let mut cells = open(8);
+         let mut regions = Regions::default();
