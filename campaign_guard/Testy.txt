@@ -1,0 +1,11 @@
+OPENTZAR – P0 KAMPANIA / SI TEST01
+Baza WMP-1.7.13, osobny kandydat, nie publiczny update.
+1. Rozpakować do osobnego katalogu (nie nadpisywać aktualnej instalacji).
+2. Uruchomić jak poprzedni OpenTzar, na tej samej oryginalnej instalacji Tzara.
+3. Uruchomić e1misja.wmp z domyślnymi ustawieniami mapy. Nie zmieniać ustawień startowych.
+4. Odczekać na miejscu przez ok. 30 sekund. Rozproszeni przeciwnicy nie powinni ściągać z całej mapy.
+5. Podejść do przeciwnika – powinien podjąć lokalną walkę.
+6. Podejść do Karissy i zakończyć dialog: wekiernicy mają zaatakować po zmianie dyplomacji.
+7. Powtórzyć z Pathfinding ON i OFF, rozpocząć od nowa.
+8. W zwykłej losowej potyczce AI nadal ma rozwijać gospodarkę i budować armię.
+Poinformować Kruka o wyniku i nazwie misji; testowana kopia nie zastępuje publicznej gry.
