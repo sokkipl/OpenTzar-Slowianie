@@ -17,7 +17,7 @@ verify() {
   test "$sum" = "sha256:$(sha256sum "$2" |cut -d' ' -f1)"
 }
 check_channel "$channel" update.json previous.json
-gh release create "$tag" "$game" Cargo.lock --target "$GITHUB_SHA" --draft --latest=false --title 'OpenTzar WMP-1.7.14 – Poprawka SI w kampanii' --notes "$(jq -r .notes channel/update.json)"
+gh release create "$tag" "$game" Cargo.lock --target "$GITHUB_SHA" --draft --latest=false --title 'OpenTzar WMP-1.7.14 – Poprawka SI kampanii i katalog przedmiotów' --notes "$(jq -r .notes channel/update.json)"
 if jq -e '.delta_url' channel/update.json >/dev/null; then
   delta="channel/$(basename "$(jq -r .delta_url channel/update.json)")"
   test "$(jq -r .delta_sha256 channel/update.json)" = "$(sha256sum "$delta"|cut -d' ' -f1)"
