@@ -1,0 +1,125 @@
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -2054,8 +2054,8 @@
+             }
+         }
+     }else if e.category==3{
+-        for &(id,label) in templates::NATIVE_ITEMS{let brush=Brush::Neutral(id);rows.push(TreeRow{label:label.into(),level:0,group:None,action:Action::Brush(brush),active:e.brush==brush});}
+-        if let Some(scene)=&e.opened{for (index,(_,_,label)) in templates::item_catalog(&scene.library).into_iter().enumerate(){let brush=Brush::ItemVariant(index);rows.push(TreeRow{label,level:0,group:None,action:Action::Brush(brush),active:e.brush==brush});}}
++        let catalog=e.opened.as_ref().map(|scene|templates::item_catalog(&scene.library)).unwrap_or_default();
++        return item_rows(&catalog,&e.expanded,e.brush);
+     }else{
+         let owner_nation=e.edit.state.mission.kingdoms.get(e.owner.saturating_sub(1) as usize).map_or(1,|k|k.civilization);
+         return object_rows(&e.palette,owner_nation,e.category,&e.expanded,e.brush);
+@@ -2063,6 +2063,53 @@
+     rows
+ }
+ 
++// Group presentation only. The original catalogue index is always the
++// ItemVariant brush payload; opening a group never reorders the catalogue.
++const ITEM_GROUPS:[(u8,&str);7]=[(240,"Miecze i łuki"),(241,"Tarcze"),(242,"Mikstury"),
++    (243,"Księgi i zwoje"),(244,"Surowce"),(245,"Flagi"),(246,"Przedmioty domyślne")];
++fn item_group(class_id:usize,key:&str)->u8{
++    match class_id{
++        world::class::ITEM_PLUSPLUS=>if key.to_ascii_lowercase().starts_with("item_shield"){241}else{240},
++        world::class::ITEM_HEALTH=>242,
++        world::class::ITEM_MAGIC|world::class::ITEM_SCROLL=>243,
++        world::class::RESITEM=>244,
++        world::class::ITEM_FLAG=>245,
++        _=>246,
++    }
++}
++fn item_rows(catalog:&[(usize,String,String)],expanded:&[bool;256],active:Brush)->Vec<TreeRow>{
++    let mut rows=Vec::new();
++    for (id,label) in ITEM_GROUPS{
++        let open=expanded[id as usize];
++        rows.push(TreeRow{label:label.into(),level:0,group:Some(open),action:Action::Group(id),active:false});
++        if !open{continue}
++        for (index,(c,key,label)) in catalog.iter().enumerate(){
++            if item_group(*c,key)!=id{continue}
++            let brush=Brush::ItemVariant(index);
++            rows.push(TreeRow{label:label.clone(),level:1,group:None,action:Action::Brush(brush),active:active==brush});
++        }
++        // Keep every existing default constructor accessible (including flags).
++        for &(c,label) in templates::NATIVE_ITEMS{
++            if (if c==world::class::ITEM_FLAG{245}else{246})!=id{continue}
++            let brush=Brush::Neutral(c);
++            rows.push(TreeRow{label:label.into(),level:1,group:None,action:Action::Brush(brush),active:active==brush});
++        }
++    }
++    rows
++}
++#[cfg(test)]
++#[test]
++fn editor_item_tree_keeps_every_brush_and_group_index(){
++    let catalog=[(world::class::ITEM_HEALTH,"item_potion1","Niebieska mikstura"),(world::class::RESITEM,"item_gold","Złoto"),(world::class::ITEM_PLUSPLUS,"item_shield1","Tarcza"),(world::class::ITEM_PLUSPLUS,"item_bow2","Kusza"),(world::class::ITEM_MAGIC,"item_book1","Niebieska księga")]
++        .into_iter().map(|(c,k,l)|(c,k.to_owned(),l.to_owned())).collect::<Vec<_>>();
++    let rows=item_rows(&catalog,&[true;256],Brush::ItemVariant(2));
++    let indices=rows.iter().filter_map(|r|if let Action::Brush(Brush::ItemVariant(i))=r.action{Some(i)}else{None}).collect::<Vec<_>>();
++    assert_eq!(indices,[3,2,0,4,1]);
++    assert_eq!(rows.iter().filter(|r|r.active).map(|r|r.label.as_str()).collect::<Vec<_>>(),["Tarcza"]);
++    assert_eq!(rows.iter().filter(|r|matches!(r.action,Action::Brush(Brush::Neutral(_)))).count(),templates::NATIVE_ITEMS.len());
++    assert_eq!(item_rows(&catalog,&[false;256],Brush::Select).len(),ITEM_GROUPS.len());
++    assert!(!rows.iter().any(|r|r.label.contains("item_")));
++}
+ // Group only the candidates validated by the active game. An extension
+ // outside the historical shared lists stays visible in its nation.
+ fn object_rows(palette:&[(u8,usize,String)],owner:u8,category:u8,expanded:&[bool;256],active:Brush)->Vec<TreeRow>{
+--- a/src/world/editor_catalog/templates.rs
++++ b/src/world/editor_catalog/templates.rs
+@@ -227,12 +227,31 @@
+ }
+ /// Native inventory appearances, from DATA/IMAGES.INI. Index is editor-local.
+ pub fn item_catalog(lib:&ObjectLibrary)->Vec<(usize,String,String)>{
+-    let mut list=Vec::new();for name in lib.images.section_names(){
++    item_catalog_from(&lib.images,&lib.locale)
++}
++/// Separate names from the serialized image keys. The editor uses Polish names
++/// from the original Polish string table even on a non-Polish installation.
++fn item_catalog_from(images:&crate::assets::Ini,locale:&crate::assets::Ini)->Vec<(usize,String,String)>{
++    let mut list=Vec::new();for name in images.section_names(){
+         let n=name.to_ascii_lowercase();let c=if n.starts_with("item_bow")||n.starts_with("item_sword")||n.starts_with("item_shield"){class::ITEM_PLUSPLUS}
+         else if n.starts_with("item_potion"){class::ITEM_HEALTH}else if n.starts_with("item_book"){class::ITEM_MAGIC}else if n.starts_with("item_scroll"){class::ITEM_SCROLL}
+         else if matches!(n.as_str(),"item_gold"|"item_stone"|"item_food"|"item_wood"|"item_meat"|"item_milk"){class::RESITEM}else{continue};
+-        let label=lib.locale.get("images",name).unwrap_or(name);
+-        list.push((c,name.to_string(),format!("{label} [{name}]")));
++        let label=match n.as_str(){
++            "item_book1"=>"Niebieska księga","item_book2"=>"Czerwona księga","item_book3"=>"Rubinowa księga",
++            "item_bow1"=>"Łuk (rodzaj 1)","item_bow2"=>"Kusza","item_bow3"=>"Łuk (rodzaj 2)",
++            "item_sword"=>"Miecz (rodzaj 1)","item_sword1"=>"Miecz (rodzaj 2)","item_sword2"=>"Miecz (rodzaj 3)","item_sword3"=>"Miecz (rodzaj 4)",
++            "item_shield1"=>"Tarcza (rodzaj 1)","item_shield2"=>"Tarcza (rodzaj 2)","item_shield3"=>"Tarcza (rodzaj 3)",
++            "item_potion1"=>"Niebieska mikstura (rodzaj 1)","item_potion2"=>"Czerwona mikstura",
++            "item_potion3"=>"Zielona mikstura","item_potion4"=>"Niebieska mikstura (rodzaj 2)",
++            "item_potion5"=>"Szara mikstura","item_potion6"=>"Żółta mikstura","item_potion7"=>"Fioletowa mikstura","item_potion8"=>"Różowa mikstura",
++            "item_scroll1"=>"Zwój","item_gold"=>"Złoto","item_stone"=>"Kamień","item_food"=>"Żywność",
++            "item_wood"=>"Drewno","item_meat"=>"Mięso","item_milk"=>"Mleko",
++            _=>"",
++        };
++        let label=if !label.is_empty(){label.to_owned()}
++        else if let Some(label)=locale.get("images",name).filter(|v|!v.trim().is_empty()&&!v.eq_ignore_ascii_case(name)&&!v.to_ascii_lowercase().contains("item_")){label.to_owned()}
++        else{let kind=match c{class::ITEM_PLUSPLUS=>"Wyposażenie",class::ITEM_HEALTH=>"Mikstura",class::ITEM_MAGIC=>"Księga magii",class::ITEM_SCROLL=>"Zwój",_=>"Przedmiot"};format!("{kind} (wariant {})",list.len()+1)};
++        list.push((c,name.to_string(),label));
+     }list
+ }
+ pub fn create_item_variant(lib:&ObjectLibrary,mission:&MissionWorld,index:usize,cell:[u16;2],amount:u32)->EditResult<(MapObject,Record)>{
+@@ -292,6 +311,20 @@
+ mod tests {
+     use super::*;
+     #[test]
++    fn editor_item_catalog_keeps_native_order_and_friendly_names(){
++        let keys=["item_book1","item_potion4","item_bow2","item_gold","item_meat","item_milk","item_potion1","item_sword","item_shield3","item_scroll1","item_potion99","item_iron","item_flag"];
++        let ini=crate::assets::Ini::parse(keys.iter().map(|k|format!("[{k}]\nimage=test.rle\n")).collect::<String>().as_bytes());
++        let locale=crate::assets::Ini::parse(b"[images]\nitem_book1=Blue book\nitem_potion99=item_potion99\n");
++        let catalog=item_catalog_from(&ini,&locale);
++        assert_eq!(catalog.iter().map(|(_,key,_)|key.as_str()).collect::<Vec<_>>(),keys[..11]);
++        assert_eq!(catalog[0],(class::ITEM_MAGIC,"item_book1".into(),"Niebieska księga".into()));
++        assert_eq!(catalog[2],(class::ITEM_PLUSPLUS,"item_bow2".into(),"Kusza".into()));
++        assert_eq!(catalog[3].2,"Złoto");assert_eq!(catalog[4].2,"Mięso");assert_eq!(catalog[5].2,"Mleko");
++        assert_ne!(catalog[1].2,catalog[6].2);
++        assert!(catalog[10].2.starts_with("Mikstura (wariant "));
++        assert!(catalog.iter().all(|(_,key,label)|!label.contains(key)&&!label.contains("item_")));
++    }
++    #[test]
+     fn editor_slavic_palette_excludes_foreign_units(){
+         let id=|name:&str|world::CLASSES.iter().position(|&n|n==name).unwrap();
+         for n in ["carpet","jinn","samurai","ninja","crusader","dragon","troll","mosque","shaolinn","xebec","skeleton"]{
