@@ -1,0 +1,82 @@
+from pathlib import Path
+import sys,shutil
+root=Path(sys.argv[1])/'src'
+here=Path(__file__).parent
+def edit(path,a,b):
+ p=root/path
+ s=p.read_text(encoding='utf8')
+ assert s.count(a)==1,(p,a,s.count(a))
+ p.write_text(s.replace(a,b),encoding='utf8')
+shutil.copyfile(here/'online.rs',root/'online.rs')
+shutil.copyfile(here/'probe.rs',root/'bin/ot-probe.rs')
+with (root/'lib.rs').open('a') as f:f.write('\npub mod online;\n')
+edit('gameplay.rs','#[derive(Clone, Debug, Default)]\npub struct Request {','#[derive(Clone, Debug, Default, Serialize, Deserialize)]\npub struct Request {')
+edit('gameplay.rs','    pub cheat: Option<cheats::Cheat>,','    #[serde(skip)]\n    pub cheat: Option<cheats::Cheat>,')
+edit('gameplay/formations.rs','#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum Formation','#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]\npub enum Formation')
+edit('menu.rs','w.enabled = to != Screen::Multiplayer;', 'w.enabled = true;')
+edit('menu.rs','            Screen::Help | Screen::Multiplayer => {','''            Screen::Multiplayer => {
+                let (x,y)=self.dialog_at();
+                if !crate::online::busy() {
+                    for i in 1..=4 {
+                        c.add(r(x+155,y+80+41*(i-1),189,27),format!("{i}v{i}   LAN"),Action::RandomSize(i as i16),Style::Button("D_MSGWND/BTN"));
+                    }
+                }
+                c.add(r(x+155,y+258,189,27),locale.label("general","close"),Action::Back,Style::Button("D_MSGWND/BTN"));
+            }
+            Screen::Help => {''')
+edit('menu.rs','"La modalità multigiocatore non è disponibile in questa versione.".into(),','if crate::online::busy() {String::from("Oczekiwanie na graczy...")} else {String::new()},')
+edit('menu.rs','            Action::Open(s) => {\n                self.open(s);','''            Action::RandomSize(n) if self.screen==Screen::Multiplayer => {
+                if (1..=4).contains(&n) && !crate::online::busy(){crate::online::join(n as usize);}
+                Effect::None
+            }
+            Action::Open(s) => {
+                if s==Screen::Main {crate::online::cancel();}
+                self.open(s);''')
+edit('menu.rs','            Action::Back => {\n                if self.screen == Screen::Random','''            Action::Back => {
+                if self.screen==Screen::Multiplayer {crate::online::cancel();}
+                if self.screen == Screen::Random''')
+p='frontend/menu_ui.rs'
+edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world: &mut World) {
+    if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
+        let start=(|| -> Result<()> {
+            if let Some((seed,count,_))=retzar::online::poll()? {
+                let selection=Selection::Random{side:128,seed};
+                world.resource_mut::<MenuState>().setup=Some(retzar::online::setup(count));
+                start_load(world,selection,None)?;
+            }
+            Ok(())
+        })();
+        if let Err(e)=start {
+            retzar::online::cancel();
+            let mut menu=world.resource_mut::<MenuState>();
+            menu.notice=e.to_string();menu.dirty=true;
+        }
+    }''')
+edit(p,'    let effect = world.resource_mut::<MenuState>().activate(a)?;', '''    if retzar::online::slot()!=0 && matches!(a,Action::QuickSave|Action::QuickLoad|Action::SaveSlot|Action::LoadSlot|Action::Restart|Action::NextMap|Action::Open(retzar::menu::Screen::Save|retzar::menu::Screen::Load)){
+        return Err("Opcja niedostępna w LAN".into())
+    }
+    let effect = world.resource_mut::<MenuState>().activate(a)?;''')
+edit('frontend/scene.rs','    // The mission panel shows the scenario description, as the original.', '''    let slot=retzar::online::slot();
+    if slot!=0 {
+        retzar::online::viewpoint(&mut mission,slot);
+        mission.game_rules.no_fog=true;
+        if let Some(sim)=mission.simulation.as_mut(){sim.fog.explore_all();}
+    }
+    // The mission panel shows the scenario description, as the original.''')
+p='frontend/gameplay.rs'
+edit(p,'            let had_orders = !requests.is_empty();\n            for request in requests {','''            let had_orders = !requests.is_empty();
+            let online=retzar::online::slot()!=0;
+            let mut requests=requests;
+            let before_frame=sim.ticks;
+            if online {
+                if let Err(e)=retzar::online::frame(&mut sim,&mut scene.mission,&mut scene.grid,&scene.library,&game.gameplay,std::mem::take(&mut requests)){
+                    let now=world.resource::<Time>().elapsed_secs();
+                    super::mission::post(&mut world.resource_mut::<MissionUi>(),format!("LAN: {e}. ESC - wyjdź z meczu"),now);
+                }
+            }
+            for request in requests {''')
+edit(p,'            script_reply(world, scene, &mut sim, &game);\n            let old = sim.ticks;\n            if !paused {','''            if !online {script_reply(world, scene, &mut sim, &game);}
+            let old = if online {before_frame} else {sim.ticks};
+            if !paused && !online {''')
+edit(p,'if let Some(relations) = diplomacy.as_ref().filter(|relations| relations.len() == 64) {','if retzar::online::slot()==0 && let Some(relations) = diplomacy.as_ref().filter(|relations| relations.len() == 64) {')
+edit(p,'        for line in &said {\n            retzar::gameplay::ai::chat','        for line in said.iter().filter(|_|retzar::online::slot()==0) {\n            retzar::gameplay::ai::chat')
