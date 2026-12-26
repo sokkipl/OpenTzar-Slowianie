@@ -8,18 +8,33 @@ pub(super) fn enabled() -> bool {
 pub(super) fn active(o: &MapObject) -> bool {
     o.class == 42 && !great_tower(o) && enabled()
 }
-fn lead(range: u32, step_ms: u32, pixel_distance: u32) -> i32 {
-    let cap = match range {
-        0..=3 => 0,
-        4..=7 => 1,
-        _ => 2,
-    };
+pub(super) const SPEED: u32 = 260;
+fn lead(distance: [i32; 2], direction: [i32; 2], step_ms: u32, elapsed_ms: u64) -> i32 {
     if step_ms == 0 {
         return 0;
     }
-    // Intercept along the current step. A round moves 250 px/sec.
-    let speed = 250 * step_ms as u64 + 1000;
-    ((pixel_distance as u64 * 1000 + 16 * speed) / (32 * speed)).min(cap) as i32
+    let [dx, dy] = direction;
+    let [x, y] = distance;
+    let pixels = ((x as i64).pow(2) + (y as i64).pow(2)).isqrt();
+    let cap = if pixels < 192 {
+        0
+    } else if pixels < 320 {
+        1
+    } else {
+        2
+    };
+    let period = step_ms as u64 * 32;
+    // The destination is already occupied during a step. Choose the impact
+    // closest to the middle of a future step, without consulting the path.
+    (0..=cap)
+        .min_by_key(|&z| {
+            let a = (x + 32 * dx * z) as i64;
+            let b = (y + 32 * dy * z) as i64;
+            let flight = (((a * a + b * b) as u64).isqrt() * 1000 / SPEED as u64).div_ceil(TICK_MS)
+                * TICK_MS;
+            (elapsed_ms + flight).abs_diff(z as u64 * period + period / 2)
+        })
+        .unwrap_or(0)
 }
 pub(super) fn predict(
     s: &Simulation,
@@ -40,10 +55,12 @@ pub(super) fn predict(
     if dx.abs() > 1 || dy.abs() > 1 {
         return [0, 0];
     }
-    let d = (end[0] - start[0]).unsigned_abs();
-    let e = (end[1] - start[1]).unsigned_abs();
-    let pixels = ((d as u64).pow(2) + (e as u64).pow(2)).isqrt() as u32;
-    let n = lead((pixels / 32).saturating_sub(2), w.step_ms, pixels);
+    let n = lead(
+        [end[0] - start[0], end[1] - start[1]],
+        [dx, dy],
+        w.step_ms,
+        (s.ticks * TICK_MS).saturating_sub(w.start_ms),
+    );
     let delta = [dx * n, dy * n];
     if [o.x as i32 + delta[0], o.y as i32 + delta[1]]
         .iter()
@@ -122,14 +139,14 @@ mod tests {
     fn artillery_lead_and_scope() {
         assert_eq!(
             [
-                lead(10, 20, 400),
-                lead(6, 20, 272),
-                lead(3, 20, 176),
-                lead(9, 0, 368)
+                lead([400, 0], [-1, 0], 20, 0),
+                lead([272, 0], [-1, 0], 20, 0),
+                lead([176, 0], [-1, 0], 20, 0),
+                lead([368, 0], [-1, 0], 0, 0)
             ],
             [2, 1, 0, 0]
         );
-        assert_eq!(lead(10, 100, 400), 0);
+        assert_eq!(lead([400, 0], [-1, 0], 100, 0), 0);
         assert_eq!(
             enabled(),
             std::env::var("OT_ARTILLERY").as_deref() == Ok("1")

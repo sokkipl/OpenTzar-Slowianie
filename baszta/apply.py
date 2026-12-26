@@ -44,6 +44,7 @@ change('        if o.civilization == world::SLAVS && matches!(name, "tower_stone
 change('Some(if class >= 42 && !great_tower','Some(if artillery::active(&m.objects[i]) { 2700 } else if class >= 42 && !great_tower')
 change('let (start, end) = shot_points(lib, m, i, j, sim.gameplay.actors[i].direction);','''let (start, end) = shot_points(lib, m, i, j, sim.gameplay.actors[i].direction);
             let improved=artillery::active(&m.objects[i]);
+            let speed=if improved {artillery::SPEED} else {speed};
             let delta=if improved {artillery::predict(sim,m,g,j,start,end)} else {[0,0]};
             let cell=[(cell[0] as i32+delta[0]) as u16,(cell[1] as i32+delta[1]) as u16];
             let end=[end[0]+delta[0]*32,end[1]+delta[1]*32];''')
@@ -67,3 +68,8 @@ change('        world.resource_scope(|world, game: Mut<Game>| {\n            wor
             world.resource_scope(|world, mut effects: Mut<Effects>| {
                 if effects.generation != generation {''')
 p.write_text(s,encoding='utf8')
+
+p=root/'gameplay/combat_tests.rs'
+s=p.read_text(encoding="utf8")
+change('assert_eq!((p.amount, p.splash), (base + 10, (base + 10) / 2));','assert_eq!((p.amount, p.splash), (base + 10, (base + 10) / 2 + if artillery::enabled() {2} else {0}));')
+p.write_text(s,encoding="utf8")
