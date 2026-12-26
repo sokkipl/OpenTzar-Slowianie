@@ -223,9 +223,9 @@ jobs:
           except Exception:
               sys.exit('Could not verify the Discord channel.')
           assert target.get('channel_id') == '1576888703664656445', 'Webhook targets a different channel'
-          description = "Publiczna aktualizacja **WMP-1.7.14**! 🐦‍⬛\n\n• P0: scenariusze z domyślnymi ustawieniami zachowują tryby SI autora mapy. Wyłączona SI nie włącza się samoczynnie.\n• Zachowano poprawioną dyplomację, Pathfinding, szyki i edytor 2.0.\n• Testy regresji oraz kontrola plików zaliczone.\n\nUruchomcie launcher i wybierzcie **Aktualizacje**. Dziękujemy za zgłoszenie!\n\n" + links[0]
+          description = "Publiczna aktualizacja **WMP-1.7.14**! 🐦‍⬛\n\n• P0: scenariusze z domyślnymi ustawieniami zachowują tryby SI autora mapy. Wyłączona SI nie włącza się samoczynnie.\n• Zachowano poprawioną dyplomację, Pathfinding i szyki.\n• Edytor: przedmioty w rozwijanych grupach, polskie nazwy bez kodów technicznych.\n• Testy regresji oraz kontrola plików zaliczone.\n\nUruchomcie launcher i wybierzcie **Aktualizacje**. Dziękujemy za zgłoszenie!\n\n" + links[0]
           result = send({'allowed_mentions': {'parse': []},
-                         'embeds': [{'title':'🛠️ OpenTzar • Poprawka SI kampanii', 'description':description, 'color':13937221}]})
+                         'embeds': [{'title':'🛠️ OpenTzar • SI kampanii i przedmioty', 'description':description, 'color':13937221}]})
           assert result.get('id') and result.get('channel_id') == target['channel_id']
           guild = target.get('guild_id')
           if guild:
