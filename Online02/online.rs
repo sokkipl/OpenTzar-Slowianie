@@ -106,9 +106,9 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
     sim.speed=10;
     gameplay::advance(sim,m,g,lib,c,Duration::from_millis(50),10,true);
     // The common simulation steps from seat 1. The end screen is local.
-    if s.count==2 && let Some((_,at))=sim.gameplay.script.over {
+    if let Some((_,at))=sim.gameplay.script.over {
         let standing=&sim.gameplay.script.kingdoms;
-        if standing[1].defeated!=standing[2].defeated {
+        if (1..=s.count).any(|p|standing[p].defeated) {
             sim.gameplay.script.over=Some((!standing[s.slot as usize].defeated,at));
         }
     }

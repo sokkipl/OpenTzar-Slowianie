@@ -1,4 +1,4 @@
-name: TEST05 five minute Windows duel
+name: TEST06 2v2 three alliances and two truces
 on:
   push:
     branches: ['test/online-04-duel']
@@ -55,5 +55,5 @@ jobs:
             server.exe
             Online04/run.py
           retention-days: 7
-      - name: Compare both simulations every tick
+      - name: Compare four simulations every tick
         run: python Online04/run.py

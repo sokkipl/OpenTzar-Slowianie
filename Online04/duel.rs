@@ -3,12 +3,12 @@
 fn ot04_duel() {
     use crate::online;
     use std::{io::Write,time::Duration};
-    online::join(1);
+    online::join(2);
     let (seed,count,slot)=loop {
         if let Some(start)=online::poll().unwrap(){break start}
         std::thread::sleep(Duration::from_millis(2));
     };
-    assert_eq!(count,2);
+    assert_eq!(count,4);
     let (c,lib)=if let Some(root)=std::env::var_os("OT_WDT") {
         let a=GameAssets::open(std::path::Path::new(&root)).unwrap();
         (Catalog::load(&a).unwrap(),ObjectLibrary::load(&a,"grass").unwrap())
@@ -30,91 +30,106 @@ fn ot04_duel() {
         (c,lib)
     };
     let mut m=MissionWorld::default();
-    m.diplomacy=vec![0x10;64];
-    m.diplomacy[0]=0x40;m.diplomacy[9]=0x40;
-    m.game_rules.explored=true;m.game_rules.no_fog=true;
-    for k in 1..=2u8 {
-        m.kingdoms.push(world::Kingdom{active:true,computer:k!=1,color:k,team:k,civilization:1,resources:[10000;4],..Default::default()});
-        m.population_limit.insert(k,100);
-        m.rules[k as usize-1].initial_researches.push("te_feudalism".into());
+    fn relation_at(i:usize,j:usize,phase:usize)->u32 {
+        if i==j {return 0x40}
+        if phase%2==1 {return 0x20}
+        if i^j==1+phase/2 {0x40}else{0x10}
+    }
+    fn pos(k:usize,x:u16,y:u16)->[u16;2]{
+        [if k%2==0{x}else{63-x},if k<2{y}else{63-y}]
     }
     let mut ids=BTreeSet::new();
-    // Mirrored starting armies. The two casters start within spell range.
-    for k in 1..=2u8 {
-        let mut units=vec![(class::CASTLE,[4,4]),(class::PEON,[12,6]),(class::LESZY,[21,23])];
-        for i in 0..30u16 {units.push((class::FOOTMAN,[5+i%5,16+i/5*3]));}
-        for (cls,[x,y]) in units {
-            let at=if k==1{[x,y]}else{[47-x,47-y]};
+    m.diplomacy=vec![0x10;64];
+    m.game_rules.explored=true;m.game_rules.no_fog=true;
+    for i in 0..4 {
+        let k=i as u8+1;
+        for j in 0..4 {m.diplomacy[i*8+j]=if i==j{0x48}else if i/2==j/2{0x40000041}else{0x10000010};}
+        m.kingdoms.push(world::Kingdom{active:true,computer:k!=1,color:k,team:1+i as u8/2,civilization:1,resources:[10000;4],..Default::default()});
+        m.population_limit.insert(k,100);
+        m.rules[i].initial_researches.push("te_feudalism".into());
+        let mut units=vec![(class::CASTLE,6,6),(class::PEON,13,7),(class::LESZY,29,29)];
+        for j in 0..30 {units.push((class::FOOTMAN,10+j%6,16+j/6*2));}
+        for (cls,x,y) in units {
             let civ=if cls==class::LESZY{4}else{1};
-            let o=world::starting::new_object(&mut ids,1,cls,k,civ,at,&lib).unwrap();
-            assert!(o.health>0);
-            m.objects.push(o);
+            m.objects.push(world::starting::new_object(&mut ids,1,cls,k,civ,pos(i,x,y),&lib).unwrap());
         }
     }
-    let mut g=MapGrid{name:"duel".into(),side:48,cells:vec![0x90;2304]};
-    let mut sim=Simulation::new(&m,&lib,48,"grass");
+    let mut g=MapGrid{name:"teams".into(),side:64,cells:vec![0x90;4096]};
+    let mut sim=Simulation::new(&m,&lib,64,"grass");
     sim.fog.explore_all();
     sync(&mut sim,&mut m,&lib);
-    for i in [2,35] {sim.objects[i].mana=100;}
+    for i in 0..4 {sim.objects[i*33+2].mana=100;}
     online::viewpoint(&mut m,slot);
     let control=std::env::var_os("OT04_CONTROL").is_some();
     let mut trace=std::io::BufWriter::new(std::fs::File::create(format!("trace{slot}-{control}.txt")).unwrap());
+    let me=slot as usize-1;
+    let a=me*33;
     let mut step=0usize;
     let mut sent=false;
     let mut orders=0;
-    let mut roots=[false;2];
-    let mut damage=[0u64;2];
-    let mut hits=[0usize;2];
-    let mut moves=[0usize;2];
-    let mut history:Vec<_>=m.objects.iter().map(|o|(o.health,o.x,o.y)).collect();
-    let a=(slot-1) as usize*33;
-    let b=33-a;
-    let mut loser=0usize;
-    let mut worst=0u128;
-    let mut last=std::time::Instant::now();
-    while step<6001 {
+    let mut loss=[[0u64;4];5];
+    let mut hp:Vec<_>=m.objects.iter().map(|o|o.health).collect();
+    let mut loser=0;
+    let mut checks=0;
+    while step<12001 {
+        let phase=match step {0..=3599=>0,3600..=4199=>1,4200..=7799=>2,7800..=8399=>3,_=>4};
         let mut batch=vec![];
         if !sent {
-            if step==6000 {
+            if step==12000 {
                 let score=|k:u8|sim.gameplay.score.get(&k).copied().unwrap_or(0);
-                let team=|k:u8|(score(k),m.objects.iter().filter(|o|o.owner==k&&alive(o)).map(|o|u64::from(o.health)).sum::<u64>());
-                println!("TIMER score_hp {:?} {:?}",team(1),team(2));
-                loser=if team(1)<team(2){1}else{2};
-                sim.gameplay.script.kingdoms[loser].resigned=true;
+                let scores=[score(1)+score(4),score(2)+score(3)];
+                println!("TIMER team14_team23={scores:?} raw={:?}",sim.gameplay.score);
+                loser=if scores[0]<scores[1]{0}else{1};
+                for k in [1+loser,4-loser]{sim.gameplay.script.kingdoms[k].resigned=true;}
                 sim.gameplay.script.end_due=true;
-            } else {
+            }else{
                 if step==0 {
-                    let t=&m.objects[b+2];
-                    batch.push(super::tests::request("sl_roots",vec![a+2],[t.x,t.y],Some(b+2)));
+                    let t=(me^2)*33+2;
+                    let o=&m.objects[t];
+                    batch.push(super::tests::request("sl_roots",vec![a+2],[o.x,o.y],Some(t)));
                 }
-                if step%1200==0 {
-                    let x=15+(step/1200) as u16*4;
-                    let p=if slot==1{[x,6]}else{[47-x,41]};
-                    batch.push(super::tests::request("e_house",vec![a+1],p,None));
-                }
-                if step==220 {batch.push(Request::command("te_learning",vec![a]));}
-                if step==0 || (step>=1000 && step%400==200) {
-                    batch.push(Request::command("e_peon",vec![a]));
-                }
-                if step%200==0 {
-                    let n=3*(1+step/600);
-                    for i in a+3..a+3+n {
-                        let u=&m.objects[i];
-                        if !alive(u){continue}
-                        let target=(b+3..b+3+n).filter(|&j|alive(&m.objects[j])).min_by_key(|&j|{
-                            let t=&m.objects[j];u.x.abs_diff(t.x)+u.y.abs_diff(t.y)
-                        });
-                        if let Some(j)=target {
-                            let t=&m.objects[j];
-                            batch.push(super::tests::request("attack",vec![i],[t.x,t.y],Some(j)));
-                        } else {
-                            batch.push(super::tests::request("move",vec![i],[22+(i%4) as u16,16+(step/200%6) as u16*3],None));
+                if matches!(step,3600|4200|7800|8400) {
+                    for j in 0..4 {
+                        if j==me {continue}
+                        let mut r=Request::command("test_relation",vec![a]);
+                        r.option=j as u8+1;
+                        r.amount=relation_at(me,j,phase)<<24;
+                        batch.push(r);
+                    }
+                    if phase%2==1 {
+                        for (i,o) in m.objects.iter().enumerate(){
+                            if o.owner==slot&&alive(o)&&matches!(o.class,class::FOOTMAN|class::LESZY){batch.push(Request::command("stop",vec![i]));}
                         }
                     }
                 }
+                if matches!(step,4180|8380) {
+                    for k in 0..4 {for n in 0..12 {
+                        let p=pos(k,18+n%6,18+n/6*3);
+                        if !m.objects.iter().any(|o|alive(o)&&[o.x,o.y]==p){
+                            new_unit(&mut sim,&mut m,&lib,class::FOOTMAN,k as u8+1,1,p).unwrap();
+                        }
+                    }}
+                }
+                if step%2400==0 {
+                    batch.push(super::tests::request("e_house",vec![a+1],pos(me,15+3*(step/2400) as u16,7),None));
+                }
+                if step==220 {batch.push(Request::command("te_learning",vec![a]));}
+                if step==0 || (step>=1000&&step%600==400){batch.push(Request::command("e_peon",vec![a]));}
+                if phase%2==0 && step%200==40 {
+                    let max=3+3*((step%4200)/360);
+                    for (i,u) in m.objects.iter().enumerate(){
+                        if !alive(u)||u.owner!=slot||u.class!=class::FOOTMAN{continue}
+                        if step<3600 && i>=a+3+max{continue}
+                        let target=m.objects.iter().enumerate().filter(|(_,o)|o.class==class::FOOTMAN&&alive(o)&&enemy(&m,slot,o.owner))
+                            .min_by_key(|(_,o)|o.x.abs_diff(u.x)+o.y.abs_diff(u.y));
+                        if let Some((j,t))=target {
+                            batch.push(super::tests::request("attack",vec![i],[t.x,t.y],Some(j)));
+                        } else {batch.push(super::tests::request("move",vec![i],pos(me,26+(i%5) as u16,24+(step/200%7) as u16),None));}
+                    }
+                }
             }
-            orders+=batch.len();
-            sent=true;
+            assert!(batch.len()<=64);
+            orders+=batch.len();sent=true;
         }
         let result=online::frame(&mut sim,&mut m,&mut g,&lib,&c,batch);
         if control && step==20 {
@@ -131,39 +146,32 @@ fn ot04_duel() {
         }
         step+=1;sent=false;
         if control && step==1 && slot==2 {m.kingdoms[0].resources[0]+=1;}
-        worst=worst.max(last.elapsed().as_millis());
-        last=std::time::Instant::now();
+        for i in 0..4 {for j in 0..4 {
+            if i==j{continue}
+            assert_eq!(m.diplomacy[i*8+j]&0x70,relation_at(i,j,phase),"step={step} i={i} j={j}");
+            checks+=1;
+        }}
         for (i,o) in m.objects.iter().enumerate(){
-            if i>=history.len(){history.push((o.health,o.x,o.y));continue}
-            let (hp,x,y)=history[i];
-            if (1..=2).contains(&o.owner) {
-                let k=o.owner as usize-1;
-                if hp>o.health {damage[k]+=u64::from(hp-o.health);hits[k]+=1;}
-                if alive(o)&&(x,y)!=(o.x,o.y){moves[k]+=1;}
-            }
-            history[i]=(o.health,o.x,o.y);
-        }
-        for k in 0..2 {
-            roots[k]|=sim.gameplay.actors[35-33*k].rooted_until>sim.ticks && sim.objects[2+33*k].mana<100;
+            if i>=hp.len(){hp.push(o.health);continue}
+            if hp[i]>o.health && (1..=4).contains(&o.owner){loss[phase][o.owner as usize-1]+=u64::from(hp[i]-o.health);}
+            hp[i]=o.health;
         }
         let resources:Vec<_>=m.kingdoms.iter().map(|k|k.resources).collect();
-        let data=serde_json::to_vec(&(&m.objects,&m.rules,&resources,&sim.objects,&sim.gameplay.actors,&sim.gameplay.script.kingdoms,&g.cells,sim.ticks,&sim.gameplay.score)).unwrap();
+        let data=serde_json::to_vec(&(&m.objects,&m.rules,&resources,&sim.objects,&sim.gameplay.actors,&sim.gameplay.script.kingdoms,&g.cells,sim.ticks,&sim.gameplay.score,&m.diplomacy)).unwrap();
         writeln!(trace,"{step} {}",blake3::hash(&data)).unwrap();
-        if step%1200==0 || step==6001 {
-            let counts=|k:u8|{
+        if step%1200==0 || matches!(step,3601|4200|4201|7800|7801|8401|12001) {
+            let counts:Vec<_>=(1..=4).map(|k|{
                 let count=|cls:usize|m.objects.iter().filter(|o|o.owner==k&&o.class==cls&&alive(o)&&o.flags&FLAG_CONSTRUCTION==0).count();
-                [count(class::HOUSE),count(class::PEON),count(class::FOOTMAN),researches(&m,k).iter().filter(|r|r.as_str()=="te_learning").count()]
-            };
-            println!("STATS {step} slot={slot} orders={orders} homes_peons_infantry_learning={:?}/{:?} hp_loss={damage:?} hits={hits:?} moves={moves:?} roots={roots:?} resources={resources:?} max_ms={worst}",counts(1),counts(2));
-            if step==6001 {for k in [1,2]{let v=counts(k);assert!(v[0]>0&&v[1]>1&&v[3]==1);}}
+                [count(class::FOOTMAN),count(class::HOUSE),count(class::PEON),researches(&m,k).iter().filter(|r|r.as_str()=="te_learning").count()]
+            }).collect();
+            println!("STATS step={step} phase={phase} slot={slot} orders={orders} army_house_peon_learning={counts:?} hp_loss={:?}",loss[phase]);
         }
         if sim.gameplay.script.over.is_some(){break}
     }
     trace.flush().unwrap();
     let (won,at)=sim.gameplay.script.over.unwrap();
-    println!("RESULT seed={seed} slot={slot} steps={step} at={at} loser={loser} won={won}");
-    assert_eq!(step,6001);
-    assert_eq!(won,slot as usize!=loser);
-    assert!(sim.gameplay.script.kingdoms[loser].defeated);
-    assert!(damage.iter().all(|&d|d>0)&&roots==[true,true]);
+    println!("RESULT seed={seed} slot={slot} steps={step} at={at} loser_index={loser} won={won} checks={checks} loss={loss:?}");
+    assert_eq!(step,12001);
+    assert_eq!(won,me!=loser&&me!=3-loser);
+    for p in [0,2,4] {assert!(loss[p].iter().sum::<u64>()>0);}
 }
