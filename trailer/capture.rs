@@ -46,34 +46,36 @@ impl<'a> Film<'a> {
         world::add_trees(a,g,biome,&mut static_art).unwrap();
         Self{a,l,terrain,static_art,cache:Default::default(),out:BufWriter::new(fs::File::create(target).unwrap()),count:0}
     }
-    fn frame(&mut self,s:&Simulation,m:&mut MissionWorld,g:&MapGrid,center:[i32;2]) {
-        let x=(center[0]-W as i32/2).clamp(0,(g.side as i32*32-W as i32).max(0));
-        let y=(center[1]-H as i32/2).clamp(0,(g.side as i32*32-H as i32).max(0));
-        let mut pic=img(W,H);
-        for v in y/32..=(y+H as i32-1)/32 {for u in x/32..=(x+W as i32-1)/32 {
+    fn frame(&mut self,s:&Simulation,m:&mut MissionWorld,g:&MapGrid,center:[i32;2]) {self.frame_zoom(s,m,g,center,1);}
+    fn frame_zoom(&mut self,s:&Simulation,m:&mut MissionWorld,g:&MapGrid,center:[i32;2],zoom:usize) {
+        let w=W*zoom;let h=H*zoom;
+        let x=(center[0]-w as i32/2).clamp(0,(g.side as i32*32-w as i32).max(0));
+        let y=(center[1]-h as i32/2).clamp(0,(g.side as i32*32-h as i32).max(0));
+        let mut pic=img(w,h);
+        for v in y/32..=(y+h as i32-1)/32 {for u in x/32..=(x+w as i32-1)/32 {
             if v<0||u<0||v>=g.side as i32||u>=g.side as i32 {continue}
             let (u0,v0)=(u as usize,v as usize);let cell=g.cells[v0*g.side+u0];
             let t=self.terrain.tile(cell,u0,v0).unwrap();
             let sheet=&self.terrain.sheets[t.sheet];
             let src=&sheet.image; let dx=u*32-x;let dy=v*32-y;
-            for sy in 0..32i32 {let yy=dy+sy;if yy<0||yy>=H as i32 {continue;}
-                for sx in 0..32i32 {let xx=dx+sx;if xx<0||xx>=W as i32 {continue;}
+            for sy in 0..32i32 {let yy=dy+sy;if yy<0||yy>=h as i32 {continue;}
+                for sx in 0..32i32 {let xx=dx+sx;if xx<0||xx>=w as i32 {continue;}
                     let src_at=(((t.y+sy as u32)*src.width+t.x+sx as u32)*4) as usize;
-                    let dest_at=((yy as usize*W+xx as usize)*4) as usize;
+                    let dest_at=((yy as usize*w+xx as usize)*4) as usize;
                     pic.rgba[dest_at..dest_at+4].copy_from_slice(&src.rgba[src_at..src_at+4]);
                 }
             }
         }}
         let ids=m.objects.iter().enumerate().filter(|(_,o)|{
             let px=o.x as i32*32;let py=o.y as i32*32;
-            px>=x-300 && px<=x+W as i32+300 && py>=y-300 && py<=y+H as i32+300
+            px>=x-300 && px<=x+w as i32+300 && py>=y-300 && py<=y+h as i32+300
         }).map(|(i,_)|i).collect::<BTreeSet<_>>();
         m.simulation=Some(s.clone());
         let dynamic=self.l.build_indices_cached(self.a,m,g.side,Some(&ids),&mut self.cache).unwrap();
         m.simulation=None;
         let mut all:Vec<(bool,usize,world::ObjectVisual)>=vec![];
         for (i,v) in self.static_art.visuals.iter().enumerate() {
-            if v.top_left[0]>=x as f32-260. && v.top_left[0]<=(x+W as i32) as f32 && -v.top_left[1]>=y as f32-260. && -v.top_left[1]<=(y+H as i32) as f32 {
+            if v.top_left[0]>=x as f32-260. && v.top_left[0]<=(x+w as i32) as f32 && -v.top_left[1]>=y as f32-260. && -v.top_left[1]<=(y+h as i32) as f32 {
                all.push((true,i,v.clone()));
             }
         }
@@ -124,7 +126,7 @@ impl<'a> Film<'a> {
                 }
             }}
         }
-        self.out.write_all(&pic.rgba).unwrap();self.count+=1;
+        if zoom>1 {pic=pic.resample(W as u32,H as u32);} self.out.write_all(&pic.rgba).unwrap();self.count+=1;
         if self.count%20==0 {eprintln!("capture frames={} ticks={} points={:?}",self.count,s.ticks,s.gameplay.trial.points);}
     }
 }
@@ -209,7 +211,12 @@ fn capture_mode() {
                 if wave.iter().any(|&i|standing(m,i)&&distance(l,&m.objects[i],&m.objects[base])<=13) {break;}
                 run(s,m,g,l,c,2);
             }
-            let center=cam(m,base);frame_run(&mut film,s,m,g,l,c,55,center);
+            for _ in 0..55 {
+                run(s,m,g,l,c,2);
+                let close=wave.iter().copied().filter(|&i|standing(m,i)).min_by_key(|&i|distance(l,&m.objects[i],&m.objects[base])).unwrap_or(w);
+                let a=cam(m,base); let b=whereis(m,close);
+                film.frame(s,m,g,[(a[0]+b[0])/2,(a[1]+b[1])/2]);
+            }
             eprintln!("DEFENSE projectiles={} castle_health={} ticks={}",s.gameplay.projectiles.len(),m.objects[base].health,s.ticks);
         }
         4=>{
@@ -218,23 +225,44 @@ fn capture_mode() {
             let sign=if side_y==top as i32 {-1}else{1};
             let walls=m.objects.iter().enumerate().filter(|(_,o)|o.owner==2&&o.class==61&&o.y as i32==side_y&&o.x.abs_diff(mid)<7).map(|(i,_)|i).collect::<Vec<_>>();
             assert!(!walls.is_empty());
+            let target=walls[walls.len()/2];
             let mut troops=vec![];
-            for j in 0..24 {
-                let k=if j<8 {19}else if j%3==0 {4}else{3};
-                if let Some(i)=add_near(s,m,g,l,[mid as i32-11+(j%8)*3,side_y+sign*(6+(j/8)*3)],k,1){
-                    troops.push(i);let _=set_order(s,i,Intent::Attack(walls[j as usize%walls.len()]),false);
+            for j in 0..30 {
+                let k=if j<12 {19}else if j%3==0 {4}else{3};
+                if let Some(i)=add_near(s,m,g,l,[mid as i32-13+(j%10)*3,side_y+sign*(4+(j/10)*3)],k,1){
+                    troops.push(i);let _=set_order(s,i,Intent::Attack(target),false);
                 }
             }
-            let center=[mid as i32*32,side_y*32+sign*80];
-            for j in 0..90 {
+            let castle=m.objects.iter().position(|o|o.owner==2&&o.class==44).unwrap();
+            let overview=[(left as i32+right as i32)*16,(top as i32+bottom as i32)*16];
+            for _ in 0..22 {run(s,m,g,l,c,2);film.frame_zoom(s,m,g,overview,2);}
+            let center=[mid as i32*32,side_y*32+sign*65];
+            for _ in 0..1500 {
+                if m.objects[target].health<=1100||!standing(m,target) {break;}
                 run(s,m,g,l,c,2);
-                if j%25==0 {for (k,&i) in troops.iter().enumerate(){if standing(m,i){
-                    let w=walls.iter().cycle().skip(k%walls.len()).take(walls.len()).copied().find(|&q|standing(m,q));
-                    if let Some(w)=w {let _=set_order(s,i,Intent::Attack(w),false);}
-                }}}
+            }
+            eprintln!("FORT pre-breach health={}",m.objects[target].health);
+            let mut breach_ordered=false;
+            for _ in 0..39 {
+                run(s,m,g,l,c,4);
+                if !standing(m,target) && !breach_ordered {
+                    breach_ordered=true;
+                    for &i in &troops { if standing(m,i) {
+                        let _=set_order(s,i,Intent::Attack(castle),false);
+                    }}
+                }
                 film.frame(s,m,g,center);
             }
-            eprintln!("FORT walls health={:?}",walls.iter().map(|&i|m.objects[i].health).collect::<Vec<_>>());
+            for _ in 0..1200 {
+                if !standing(m,target){break;}
+                run(s,m,g,l,c,2);
+            }
+            assert!(!standing(m,target),"actual wall did not fall");
+            eprintln!("FORT breached target={target} health={} castle_health={}",m.objects[target].health,m.objects[castle].health);
+            for &i in &troops {if standing(m,i) {let _=set_order(s,i,Intent::Attack(castle),false);}}
+            for _ in 0..29 {run(s,m,g,l,c,4);film.frame(s,m,g,center);}
+            eprintln!("FORT surviving troops={}",troops.iter().filter(|&&i|standing(m,i)).count());
+
         }
         5=>{
             let gate=m.objects.iter().position(|o|o.class==class::MAGIC_GATEWAY).unwrap();
