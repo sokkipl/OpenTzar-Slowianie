@@ -1,4 +1,4 @@
-name: TEST04 Windows 1v1 synchronization
+name: TEST05 five minute Windows duel
 on:
   push:
     branches: ['test/online-04-duel']
