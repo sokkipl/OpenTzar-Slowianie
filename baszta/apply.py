@@ -38,6 +38,7 @@ assert hashlib.sha256(s.encode()).hexdigest()=='d76033ee22f944f52a830b66a7894e3b
 change('mod wrota_ext;', 'mod wrota_ext;\nmod artillery;')
 change('pub struct Actor {','pub struct Actor {\n    pub artillery_until: u64,')
 change('pub struct Runtime {','pub struct Runtime {\n    pub artillery_fires: Vec<([u16;2],u8,usize,u64)>,')
+change('attacker: caster,','attacker: caster, artillery_owner: None,')
 change('pub struct Projectile {','pub struct Projectile {\n    #[serde(default)]\n    pub artillery_owner: Option<u8>,')
 change('        if o.civilization == world::SLAVS && matches!(name, "tower_stone"','        if name=="tower_stone2" && artillery::active(o) { s.range=11; }\n        if o.civilization == world::SLAVS && matches!(name, "tower_stone"')
 change('Some(if class >= 42 && !great_tower','Some(if artillery::active(&m.objects[i]) { 2700 } else if class >= 42 && !great_tower')

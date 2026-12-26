@@ -147,3 +147,43 @@ mod tests {
         assert_eq!(a.artillery_until, 0);
     }
 }
+
+#[test]
+#[ignore = "Requires original Tzar archives"]
+fn artillery_ground_and_reload() {
+    let (c, l, mut m, mut g, mut s) = super::tests::setup(1);
+    m.game_rules.no_fog = true;
+    let tower = new_unit(&mut s, &mut m, &l, 42, 1, 1, [30, 30]).unwrap();
+    m.objects[tower].flags &= !FLAG_CONSTRUCTION;
+    let j = new_unit(&mut s, &mut m, &l, class::FOOTMAN, 2, 1, [30, 39]).unwrap();
+    let ally = new_unit(&mut s, &mut m, &l, class::FOOTMAN, 1, 1, [30, 40]).unwrap();
+    let on = enabled();
+    assert_eq!(combat::max_range(&m, &c, tower), if on { 11 } else { 10 });
+    s.ticks = 1;
+    attack(&mut s, &mut m, &g, &l, &c, tower, j);
+    let p = &s.gameplay.projectiles[0];
+    assert_eq!(
+        (p.amount, p.splash, p.artillery_owner),
+        (40, if on { 22 } else { 20 }, on.then_some(1))
+    );
+    s.ticks = 54;
+    attack(&mut s, &mut m, &g, &l, &c, tower, j);
+    assert_eq!(s.gameplay.projectiles.len(), 1);
+    s.ticks = 55;
+    attack(&mut s, &mut m, &g, &l, &c, tower, j);
+    assert_eq!(s.gameplay.projectiles.len(), if on { 2 } else { 1 });
+    s.gameplay.projectiles.clear();
+    let expires = s.ticks + 80;
+    s.gameplay.artillery_fires = vec![
+        ([30, 39], 1, tower, expires),
+        ([30, 39], 1, tower, expires),
+        ([30, 40], 1, tower, expires),
+    ];
+    for _ in 0..81 {
+        burn(&mut s, &mut m, &g, &l, &c);
+        assert_eq!(m.objects[j].health, if on { 55 } else { 65 });
+        assert_eq!(m.objects[ally].health, 65);
+        s.ticks += 1;
+    }
+    assert!(s.gameplay.artillery_fires.is_empty());
+}
