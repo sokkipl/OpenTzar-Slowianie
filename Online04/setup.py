@@ -35,3 +35,7 @@ static OT_BLOWS:[std::sync::atomic::AtomicUsize;4]=[const {std::sync::atomic::At
 ''',encoding='utf8')
 with (src/'panel11.rs').open('a',encoding='utf8') as f:
  f.write(Path('Online11/panel_test.rs').read_text(encoding="utf8"))
+
+if Path('Online12/panel_test.rs').exists() and 'fn solo(' in (src/'panel11.rs').read_text(encoding="utf8"):
+ with (src/'panel11.rs').open('a',encoding='utf8') as f:
+  f.write(Path('Online12/panel_test.rs').read_text(encoding='utf8'))

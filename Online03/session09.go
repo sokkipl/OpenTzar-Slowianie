@@ -154,7 +154,7 @@ func run09(q []*player,g *game10){
    if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT");return}
    votes[ev.i]=winner
    if len(votes)==len(q){
-    saved:=db.finish(g,winner)
+    g.steps=end;saved:=db.finish(g,winner)
     log.Print("CONSENSUS ",winner," saved=",saved)
     for i:=range seats{if saved{seats[i].push([]byte("[-4]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
     time.Sleep(time.Second/4)
@@ -182,6 +182,7 @@ func run09(q []*player,g *game10){
    if want>s.lead||t%20==0{s.lead=want}
   }
   at:=max(t+s.lead,tick)
+  if g!=nil&&len(in.Orders)>0{g.active[ev.i]=true}
   for _,o:=range in.Orders{future[at]=append(future[at],[]any{ev.i+1,o})}
  case <-clock.C:
   if tick==0{
@@ -204,7 +205,7 @@ func run09(q []*player,g *game10){
    w:=forfeit(g,seats,votes)
    if w<0{log.Print("BOTH LEFT");return}
    if w>0{
-    ok:=db.finish(g,w);log.Print("FORFEIT winner=",w," saved=",ok)
+    g.steps=tick;ok:=db.finish(g,w);log.Print("FORFEIT winner=",w," saved=",ok)
     notice,_:=json.Marshal([]int{-6,w})
     for i:=range seats{if ok{seats[i].push(append(notice,10))}else{seats[i].push([]byte("[-5]\n"))}}
     time.Sleep(time.Second/4)

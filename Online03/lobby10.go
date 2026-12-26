@@ -15,7 +15,7 @@ func secure(addr,cert,key string){
  if e=initDB("accounts11.json");e!=nil{log.Fatal(e)}
  l,e:=tls.Listen("tcp",addr,&tls.Config{Certificates:[]tls.Certificate{pair},MinVersion:tls.VersionTLS13})
  if e!=nil{log.Fatal(e)}
- log.Print("TEST11 TLS ",l.Addr())
+ log.Print("TEST12 TLS ",l.Addr())
  for{c,e:=l.Accept();if e!=nil{return};go db.accept(c)}
 }
 func reject(p *player){p.send([]int{-3});p.close()}
@@ -35,10 +35,19 @@ func(h *hub)accept(c net.Conn){
   if !h.issue(a,ip){reject(p);return}
   p.send([]int{1});p.close();return
  }
+ switch a.Action{
+ case "catalog","records","overall":
+  h.Lock();ok:=h.allow("public:"+ip,180);h.Unlock()
+  if !ok{reject(p);return}
+  p.send(h.social("",a));p.close();return
+ }
  if !h.auth(a,ip){reject(p);return}
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
+ case "profile","glory","recent","cases","mine","submit","appeal","report","praise":
+  c.SetDeadline(time.Now().Add(10*time.Second))
+  p.send(h.social(id,a));p.close();return
  case "logout":
   h.Lock();delete(h.sessions,a.Session);h.Unlock()
   p.send([]int{1});p.close();return
@@ -87,7 +96,7 @@ func(h *hub)accept(c net.Conn){
  var teams [3][]*entry
  for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
- g:=&game10{ranked:a.Mode=="ranked"}
+ g:=&game10{private:a.Room!="",ranked:a.Mode=="ranked"}
  var ps []*player
  for _,y:=range append(teams[1],teams[2]...){
  ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})

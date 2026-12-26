@@ -17,9 +17,9 @@ import (
  "unicode/utf8"
 )
 
-type login struct {Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+type login struct {Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
 type score struct {Nick string; Elo,W,L int}
-type account struct { Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
+type account struct {Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
 type entry struct {p *player; id string; civ,team int; paired chan struct{}}
 type hub struct {
  sync.Mutex
@@ -36,6 +36,7 @@ type hub struct {
 var db hub
 var nickRE=regexp.MustCompile("^[A-Za-z][A-Za-z0-9_]{2,15}$")
 var roomRE=regexp.MustCompile("^[A-Za-z0-9_-]{12,48}$")
+var queue12=make(chan struct{},64)
 var capacity=make(chan struct{},4)
 func initDB(path string)error{
  db=hub{codes:map[string]challenge{},sessions:map[string]session11{},path:path,users:map[string]account{},queues:map[string][]*entry{},busy:map[string]bool{},live:map[string]string{}}
@@ -67,7 +68,8 @@ func(h *hub)auth(a login,ip string)bool{
  allowed:=h.allow(ip,120)&&h.allow("#"+id,15)
  h.Unlock()
  if !allowed||utf8.RuneCountInString(a.Password)<15||len(a.Password)>512{return false}
- select{case capacity<-struct{}{}:defer func(){<-capacity}();default:return false}
+ select{case queue12<-struct{}{}:defer func(){<-queue12}();default:return false}
+ select{case capacity<-struct{}{}:defer func(){<-capacity}();case <-time.After(7*time.Second):return false}
  salt:=u.Salt
  if !ok||a.Action=="reset"{salt=make([]byte,16);rand.Read(salt)}
  k,e:=pbkdf2.Key(sha256.New,a.Password,salt,600000,32)
@@ -98,22 +100,25 @@ func(h *hub)board()[]score{
  if len(rows)>100{return rows[:100]}
  return rows
 }
-type game10 struct{ leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; replay [][]byte; bytes int; expired bool }
+type game10 struct{ private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; replay [][]byte; bytes int; expired bool }
 func(h *hub)finish(g *game10,w int)bool{
  h.Lock();defer h.Unlock()
- if !g.ranked{return true}
+ if g.private||g.settled&&!g.ranked{return true}
+ match:=rand.Text()
  n:=len(g.ids)/2
  old:=map[string]account{}
  diff:=0
  for i,id:=range g.ids{old[id]=h.users[id];if i/n+1==w{diff+=old[id].Score.Elo}else{diff-=old[id].Score.Elo}}
  delta:=max(1,int(math.Round(32/(1+math.Pow(10,float64(diff)/float64(400*n))))))
  for i,id:=range g.ids{
- u:=old[id]
+ u:=record12(old[id],match,g,i,i/n+1==w)
+ if g.ranked{
  if i/n+1==w{u.Score.Elo+=delta;u.Score.W++}else{u.Score.Elo-=delta;u.Score.L++}
  if g.leavers[i]{u.Leaves++;u.BanUntil=time.Now().Add(5*time.Minute).Unix()}
+ }
  h.users[id]=u
  }
  if !h.save(){for id,u:=range old{h.users[id]=u};return false}
- g.ranked=false
+ g.settled=true;g.ranked=false
  return true
 }

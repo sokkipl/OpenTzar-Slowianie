@@ -92,5 +92,7 @@ mod menu11_extra{
   draw("lobby",&m);
   UI.lock().unwrap().page=4;
   draw("board",&m);
+  for (page,name) in [(6,"glory"),(15,"titles"),(11,"solo"),(7,"vote")]{UI.lock().unwrap().page=page;draw(name,&m);}
+  m.open(Screen::Single);draw("single",&m);
  }
 }

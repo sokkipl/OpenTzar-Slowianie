@@ -71,9 +71,19 @@ try:
   dest,v=smtp_test.box.get(timeout=10)
   assert dest==email
   return dict(Email=email,Code=v)
- for i in range(8):
+ for i in range(40):
   data=code(i,'verify')
   assert ask(dict(req(i,'register'),**data))==[]
+ import concurrent.futures as cf,threading
+ barrier=threading.Barrier(40)
+ def burst(i):
+  barrier.wait(timeout=20)
+  starttime=time.monotonic()
+  assert ask(req(i,"login"))["Session"]
+  return time.monotonic()-starttime
+ with cf.ThreadPoolExecutor(40) as pool:
+  times=sorted(pool.map(burst,range(40)))
+ print("BURST 40/40 login seconds median p95 max",times[19],times[37],times[-1])
  old=ask(req(7,'login'))['Session']
  newpw=secrets.token_urlsafe(25)
  reset=dict(req(7,'reset'),**code(7,'forgot'),Password=newpw)
@@ -85,6 +95,9 @@ try:
  print("Verified mail via SMTP TLS; wrong, reused codes, old password and session rejected")
  os.environ.update(OT11_HOST=addr,OT11_CA=ca,OT11_CI_PW=pw)
  sp.run([str(base/('duel.exe' if os.name=='nt' else 'duel')),'panel11::tests::','--test-threads=1','--nocapture'],check=True,timeout=45)
+ sp.run([str(base/('duel.exe' if os.name=='nt' else 'duel')),'panel11::tests12::','--test-threads=1','--nocapture'],check=True,timeout=60)
+ assert ask(dict(Action="overall"))==[]
+ assert ask(dict(Action="submit"))==[-3]
  del os.environ['OT11_CI_PW']
  for a in [dict(req(0,'register'),Nick='tEsT0'),dict(req(0),Password=pw+'!'),req(1,'join',Mode='ranked',Room='private123456',Size=1),req(1,'join',Size=5,Mode='normal'),req(2,'back')]:
   assert ask(a)==[-3]
@@ -118,7 +131,13 @@ try:
   assert score(new)==score(board)+1
  board=new
  srv.terminate();srv.wait()
+ run=json.loads(Path('accounts11.json').read_text())['test8']['Solo'][0]
+ sp.run([exe,'-review'],input=json.dumps(dict(Action='approve',Nick='Test8',ID=run['ID'],Digest=run['Digest'])),text=True,check=True)
  srv=start()
+ assert ask(dict(Action="overall"))[0]['Points']==200
+ assert ask(dict(Action="records",Run=run))[0]['Score']==123
+ assert ask(dict(Action="catalog",Kind=0))[0]['Title']=='Kasztel'
+ print('SOLO public read after approval OK')
  assert ask(req(2,'join',Mode='ranked',Size=1))==[-7]
  assert board==ask(req(6))
  print('PERSISTENCE OK')

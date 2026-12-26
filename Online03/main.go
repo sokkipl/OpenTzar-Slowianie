@@ -140,7 +140,9 @@ func main(){
  remote:=flag.String("client","","TEST10 host:port");ca:=flag.String("ca","","CA");src:=flag.String("source",".","Game");harness:=flag.Bool("harness",false,"CI")
  local:=flag.Bool("local10",false,"TLS test")
  bridge:=flag.Bool("bridge",false,"Menu TLS")
+ review:=flag.Bool("review",false,"Offline TEST12 moderation via stdin")
  flag.Parse()
+ if *review{if err:=review12();err!=nil{log.Fatal(err)};return}
  if *bridge{bridge11();return}
  if *local{localMail=true;local10();return}
  if *remote!=""{client(*remote,*ca,*src,*harness);return}
