@@ -3,4 +3,5 @@ OpenTzar WMP-1.7.14 – poprawka P0 SI kampanii
 - Wyłączone SI nie jest automatycznie zmieniane na pełne; jednostki mogą nadal reagować na lokalne zagrożenia i wykonują polecenia skryptów.
 - Zachowano poprawkę zmiany dyplomacji i ruchu bohaterów, wszystkie funkcje edytora 2.0, mody, zwykłe potyczki.
 - Testy syntetyczne i kompilacja Windows; nie jest to potwierdzenie wszystkich kampanii na żywo.
+- Przedmioty w edytorze: rozwijane grupy, polskie nazwy i warianty bez kodów technicznych. Zachowano wszystkie dotychczasowe przedmioty i identyfikatory map.
 Aktualizacje: użyj zakładki Aktualizacje w launcherze.
