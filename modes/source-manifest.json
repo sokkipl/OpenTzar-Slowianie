@@ -1,0 +1,77 @@
+{
+  "files": {
+    "src/fps_diag.rs": {
+      "before": "f7e7447f534590e9b3a3dafce3f1c48a66b023f77fd0f3555c70c3aafa68ae87",
+      "after": "e2c75a77b36e54fe5e09e03796ebf8f6b9bad564466a0c287f2aa39841415e5e"
+    },
+    "src/frontend/effects.rs": {
+      "before": "fde73e4099f84730b3933cc88c0300dca5c51c3a47e102851ae97392010b7ae4",
+      "after": "ea3f9ff730c674f16ac75eccc96f2b2c8ea181eaaf480f3a6ad6a577376c58f2"
+    },
+    "src/frontend/gameplay.rs": {
+      "before": "02872ffc6adf423d22b4f764a1483c8a2ca860faf8b2cb087413894d73369eb9",
+      "after": "eddc5f8668f293a1d1f07d3d2a0c7d09c531b98087af652ed17de23207bdfe53"
+    },
+    "src/frontend/menu_ui.rs": {
+      "before": "4b3399e9686447a46d57cc1f2161b3f7c7aa633d063e33e103c22748c8f466b2",
+      "after": "a306a015f17eaaf69b65b99d20b1437cbd8fae009ab134b8bf7e12d358e21f3d"
+    },
+    "src/game.rs": {
+      "before": "1844d2f6f5f3c54a1475dd3282b99bf96f651fdf4a2f428049fc69360de2c3ad",
+      "after": "f12483b6cb7dd5a8e408ac70b4f586a0bb1ea0efcfa4cdaa0947127efb71e24f"
+    },
+    "src/gameplay/ai/navy.rs": {
+      "before": "577ca3e2843e1583113a2e1cce924e918051482b2bd0e8be9fb7c2119838b067",
+      "after": "06a5b42b028ef53d0b1f7703baa627c132ec578571465f069083d0371fb93677"
+    },
+    "src/gameplay/ai/war.rs": {
+      "before": "b9ad4ef87c12d16a1b7b1f86b15b24a0d2d213fad0a753d63eaf90b42b165e2f",
+      "after": "c2e1ae654823c2d04f28dd1731bc622dff4ec623e65b306ae162f00b1539ac2f"
+    },
+    "src/gameplay/movement.rs": {
+      "before": "6991772d51903a9d687ae4f5e3692901841ad6636e3ca762380aa0fd155662ad",
+      "after": "d356d5f5eb68ef4314ab7d6d6bb25af47e8ca3415d354635e334ec55450f5b4a"
+    },
+    "src/gameplay/perf_p0.rs": {
+      "before": null,
+      "after": "443524d7308ed060997d3d8fbd0febe2f316a69ec018e7de77971392764d9378"
+    },
+    "src/gameplay/scripting.rs": {
+      "before": "d621da4488531ae63456aa312faa7b878e9037a848448165d2378c809270e942",
+      "after": "997dea3b540baccbfdadcf41109e9fb046b7c11f4040d6c950450af9f6a8d4ab"
+    },
+    "src/gameplay/trial.rs": {
+      "before": null,
+      "after": "3bc0f4a1935899080f3a91498f372f4a10c21d96a3a9c7f4ab8389d5d37a387a"
+    },
+    "src/gameplay.rs": {
+      "before": "2d186f142cd05109f43edd285d09abd81640e5e8b308bd4bb3d6a092bf583dfb",
+      "after": "d76033ee22f944f52a830b66a7894e3b5c93713376575a78663ac7fecef87002"
+    },
+    "src/menu.rs": {
+      "before": "49e7bb9d4e967dc2c1d5f4ea6378ec8ef753c1dd05468f6b599f3b2351633ae0",
+      "after": "95e910c5891592f41eed6f91cd9af2a900151e31b737555131752b4d9f069ee0"
+    },
+    "src/random_map.rs": {
+      "before": "b7ba3c65f18fa92b86dd1da22d6586e02ea4544aa2b4173b5e65d54b36baad43",
+      "after": "462506c55d60b444f1c5d92892a6b2f315b33a410a7f20cdfe75e433a68862cb"
+    },
+    "src/trial_map.rs": {
+      "before": null,
+      "after": "625beee3716c557608f356aef3eeb7d4c9a6c0c617017cb1595055c752f4c852"
+    },
+    "src/world.rs": {
+      "before": "e8ad6ad178b8342618e6375ef72b33fab7c04f27921e0211452c78140c6af6e5",
+      "after": "b3eee5e12028a18ae0d30f2840d13a589a5f928ef343417bb8d5fa25f8bd7f7d"
+    }
+  },
+  "protected": {
+    "src/frontend/editor.rs": "3a0069dba568bd24555cd646e4a65c644f3df24b42411df28079db5ee42d7404",
+    "src/gameplay/ai_tests.rs": "fa9fb6da30282f279c5177600deb446014f0f2ec0486850938e42d3fe02408bd",
+    "src/world/editor_catalog/templates.rs": "dbe0324fa7e579902a13db486fb99c97869ba14e6060a885df0fb9d42c6a4b2e",
+    "src/main.rs": "1c209c0c12bde2ae1483e5f5aea5cc09ed951327cdd08246f04c49c14cef9b2d",
+    "src/wrota.rs": "1b1e0b38843b8d4db9560e148f3eb5b27b4b806c3ba4b045046f36403c7c9121",
+    "src/gameplay/pathing.rs": "8691a88880f0343453ce95f9e8c876a285011f0b99e8c6bfa12b69b0af0b8ff9"
+  },
+  "payload_sha256": "11037cb804cb010f2950b9e5386e2b0edd6058bb27f1ce1d0dc7c0574f46d39f"
+}
