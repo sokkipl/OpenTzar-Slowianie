@@ -16,28 +16,48 @@ edit('gameplay/formations.rs','#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub
 edit('menu.rs','w.enabled = to != Screen::Multiplayer;', 'w.enabled = true;')
 edit('menu.rs','            Screen::Help | Screen::Multiplayer => {','''            Screen::Multiplayer => {
                 let (x,y)=self.dialog_at();
-                if !crate::online::busy() {
-                    for i in 1..=4 {
-                        if std::env::var_os("OT10_PORT").is_some() && std::env::var("SIZE").ok()!=Some(i.to_string()){continue;}
-                        c.add(r(x+155,y+80+41*(i-1),189,27),format!("{i}v{i}   {}",if std::env::var_os("OT10_PORT").is_some(){"Online"}else{"LAN"}),Action::RandomSize(i as i16),Style::Button("D_MSGWND/BTN"));
-                    }
-                }
-                c.add(r(x+155,y+258,189,27),locale.label("general","close"),Action::Back,Style::Button("D_MSGWND/BTN"));
+                panel11::controls(&mut c,x,y);
             }
             Screen::Help => {''')
-edit('menu.rs','"La modalità multigiocatore non è disponibile in questa versione.".into(),','if crate::online::busy() {String::from("Oczekiwanie na graczy...")} else {String::new()},')
+edit('menu.rs','"La modalità multigiocatore non è disponibile in questa versione.".into(),','String::new(),')
 edit('menu.rs','            Action::Open(s) => {\n                self.open(s);','''            Action::RandomSize(n) if self.screen==Screen::Multiplayer => {
-                if (1..=4).contains(&n) && !crate::online::busy(){crate::online::join(n as usize);}
+                panel11::action(n);self.dirty=true;
                 Effect::None
             }
             Action::Open(s) => {
-                if s==Screen::Main {crate::online::cancel();}
+                if s==Screen::Main {crate::online::cancel();panel11::clear();}
                 self.open(s);''')
 edit('menu.rs','            Action::Back => {\n                if self.screen == Screen::Random','''            Action::Back => {
-                if self.screen==Screen::Multiplayer {crate::online::cancel();}
+                if self.screen==Screen::Multiplayer && panel11::back(){self.dirty=true;return Ok(Effect::None);}
                 if self.screen == Screen::Random''')
+shutil.copyfile(Path("Online11/panel.rs"),root/"panel11.rs")
+with (root/"menu.rs").open("a") as f:f.write('\n#[path="panel11.rs"] pub mod panel11;\n')
+edit("menu.rs",'                let (title, body) = match self.screen {',"""                if self.screen==Screen::Multiplayer{
+                    for (dy,text) in panel11::labels(){
+                        out.push(Text{rect:r(x+44,y+dy,406,18),text,face:Face::Small,color:color::GOLD,centered:true});
+                    }
+                }
+                let (title, body) = match self.screen {""")
 p='frontend/menu_ui.rs'
+edit(p,"        // The save page's name field takes every typed character.",r"""        if menu.screen==retzar::menu::Screen::Multiplayer {
+            match &e.logical_key{
+                Key::Backspace=>retzar::menu::panel11::key("\u{8}"),
+                Key::Tab=>retzar::menu::panel11::key("\t"),
+                Key::Enter|Key::Escape=>{},
+                _=>if let Some(t)=&e.text{retzar::menu::panel11::key(t)}
+            }
+            menu.dirty=true;
+            continue;
+        }
+        // The save page's name field takes every typed character.""")
+edit(p,'    if !editing && keys.just_pressed(KeyCode::Escape) {',"""    if menu.screen==retzar::menu::Screen::Multiplayer {
+        if keys.just_pressed(KeyCode::Escape){action=Some(Action::Back);}
+        if action.is_some(){pending.0=action;}
+        return;
+    }
+    if !editing && keys.just_pressed(KeyCode::Escape) {""")
 edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world: &mut World) {
+    if retzar::menu::panel11::refresh(){world.resource_mut::<MenuState>().dirty=true;}
     if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
         let start=(|| -> Result<()> {
             if let Some((seed,count,_))=retzar::online::poll()? {

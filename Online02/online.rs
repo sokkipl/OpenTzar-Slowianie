@@ -2,7 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
-    roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+    secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
@@ -11,18 +11,38 @@ static NET:Mutex<Option<Session>>=Mutex::new(None);
 pub fn cancel(){*NET.lock().unwrap()=None;}
 pub fn busy()->bool{NET.lock().unwrap().is_some()}
 pub fn slot()->u8{NET.lock().unwrap().as_ref().map_or(0,|s|s.slot)}
-pub fn join(size:usize){
+pub fn join(size:usize){enter(size,serde_json::Value::Null)}
+pub fn enter(size:usize,req:serde_json::Value){
+    let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{roster:vec![],replay:0,voted:false,rx:connect(),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:format!("[\"OT09\",{}]\n",size).into_bytes(),tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
-fn connect()->mpsc::Receiver<Result<TcpStream,String>>{
-    connect_after(0)
+pub fn bridge()->crate::Result<TcpStream>{
+    use std::{process::{Command,Stdio,Child},io::BufRead};
+    static HELPER:Mutex<Option<(Child,u16,String)>>=Mutex::new(None);
+    let mut helper=HELPER.lock().unwrap();
+    if let Some((child,_,_))=helper.as_mut() && child.try_wait()?.is_some(){*helper=None;}
+    if helper.is_none(){
+        let base=std::env::current_exe()?.parent().unwrap().to_owned();
+        let mut cmd=Command::new(base.join(if cfg!(windows){"server.exe"}else{"server"}));
+        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+        let mut child=cmd.current_dir(base).arg("-bridge").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let mut line=String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
+        let (port,key):(u16,String)=serde_json::from_str(&line)?;
+        *helper=Some((child,port,key));
+    }
+    let (_,port,key)=helper.as_ref().unwrap();
+    let mut sock=TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,*port))?;
+    sock.set_nodelay(true)?;writeln!(sock,"{key}")?;
+    Ok(sock)
 }
-fn connect_after(ms:u64)->mpsc::Receiver<Result<TcpStream,String>>{
+fn connect_after(ms:u64,secure:bool)->mpsc::Receiver<Result<TcpStream,String>>{
     let (tx,rx)=mpsc::channel();
     std::thread::spawn(move||{
         std::thread::sleep(Duration::from_millis(ms));
         let result=(||->crate::Result<TcpStream>{
+            if secure{let stream=bridge()?;stream.set_nonblocking(true)?;return Ok(stream)}
             let host=std::env::var("OT_SERVER").unwrap_or_else(|_|"127.0.0.1".into());
             let addr=if let Ok(port)=std::env::var("OT10_PORT"){std::net::SocketAddr::new("127.0.0.1".parse()?,port.parse()?)}else{std::net::SocketAddr::new(host.parse()?,18761)};
             if !(addr.ip().is_loopback()||matches!(addr.ip(),std::net::IpAddr::V4(v) if v.is_private())){return Err("Tylko LAN".into())}
@@ -128,10 +148,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
             s.out=serde_json::to_vec(&("resume09",&s.token,s.tick))?;
             s.out.push(10);
             for b in s.unacked.values(){s.out.extend_from_slice(b);}
-            s.rx=connect_after(350);s.last=std::time::Instant::now();
+            s.rx=connect_after(350,s.secure);s.last=std::time::Instant::now();
             return Ok(false);
         }
     };
+    if line==b"[-6]"{return Err("Walkower: przekroczono czas powrotu".into())}
     if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
     if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
     if line==b"[-1]"{return Err("Utrata synchronizacji".into())}
