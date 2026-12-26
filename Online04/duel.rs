@@ -24,7 +24,7 @@ fn ot04_duel() {
         c.menus=Ini::parse(&[include_bytes!("../chram/menu.ini").as_slice(),
           b"\n[ci_castle]\ne_peon=P\nte_learning=L\n[ci_peon]\ne_house=H\nmove=M\nattack=A\nstop=S\n[ci_footman]\nattack=A\nmove=M\nstop=S\n"].concat());
         for (object,menu) in [("castle","ci_castle"),("peon","ci_peon"),("footman","ci_footman"),("leszy","sl_leszy_menu")] {
-            lib.objects.insert(object.into(),Ini::parse(format!("[comm]\nmenu={menu}\n[general]\nteren=0\n").as_bytes()));
+            lib.objects.insert(object.into(),Ini::parse(format!("[comm]\nmenu={menu}\n[general]\nteren=1\n").as_bytes()));
         }
         (c,lib)
     };
@@ -50,7 +50,8 @@ fn ot04_duel() {
     sync(&mut sim,&mut m,&lib);
     sim.objects[2].mana=100;
     online::viewpoint(&mut m,slot);
-    let mut trace=std::io::BufWriter::new(std::fs::File::create(format!("trace{slot}.txt")).unwrap());
+    let mut trace=std::io::BufWriter::new(std::fs::File::create(format!("trace{slot}-{}.txt",std::env::var_os("OT04_CONTROL").is_some())).unwrap());
+    let control=std::env::var_os("OT04_CONTROL").is_some();
     let mut ok=[false;8];
     let mut step=0;
     let mut sent=false;
@@ -88,10 +89,21 @@ fn ot04_duel() {
             }
             sent=true;
         }
-        if !online::frame(&mut sim,&mut m,&mut g,&lib,&c,batch).unwrap(){
+        let result=online::frame(&mut sim,&mut m,&mut g,&lib,&c,batch);
+        if control && step==20 {
+            if let Err(e)=result {
+                assert_eq!(e.to_string(),"Utrata synchronizacji");
+                println!("CONTROL mismatch rejected slot={slot} step={step}");
+                return;
+            }
+            assert!(!result.unwrap(),"missed injected mismatch");
+            std::thread::sleep(Duration::from_millis(2));continue
+        }
+        if !result.unwrap(){
             std::thread::sleep(Duration::from_millis(2));continue
         }
         step+=1;sent=false;
+        if control && step==1 && slot==2 {m.kingdoms[0].resources[0]+=1;}
         let house=m.objects.iter().find(|o|o.owner==1&&o.class==class::HOUSE);
         let events=[
             house.is_some_and(|o|o.flags&FLAG_CONSTRUCTION!=0),
