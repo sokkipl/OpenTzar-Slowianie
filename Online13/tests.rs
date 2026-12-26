@@ -87,3 +87,21 @@ fn test13_native_wmp(){
  }
  println!("TEST13 WMP campaign={campaign} simulated victory at {} ticks, valid replay and nine negative cases OK",r.ticks);
 }
+
+#[test]
+fn test14_solo_policy(){
+ let mut m=MissionWorld::default();
+ m.kingdoms=vec![world::Kingdom{active:true,computer:false,..Default::default()},world::Kingdom{active:true,computer:true,..Default::default()}];
+ m.diplomacy=vec![0x10;64];
+ let (_,lib)=bare();
+ let sim=Simulation::new(&m,&lib,64,"grass");
+ assert!(!crate::record13::allowed_ai("AI 2 off",&m));
+ assert!(!crate::record13::allowed_ai("AI 2 eco",&m));
+ m.diplomacy[8]=0x40;
+ assert!(crate::record13::allowed_ai("AI 2 eco",&m));
+ let mut d=m.diplomacy.clone();d[1]=0x41;
+ assert!(crate::record13::allowed_dip(&d,&m,&sim));
+ d[8]=0x10;
+ assert!(!crate::record13::allowed_dip(&d,&m,&sim));
+ println!("TEST14 AI and diplomacy permissions OK");
+}

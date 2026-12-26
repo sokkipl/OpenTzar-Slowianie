@@ -28,3 +28,23 @@ pub fn seal(sim:&mut Simulation,m:&MissionWorld){
   sim.gameplay.end13=Some((state(sim,m),score.saturating_add(50)/100));
  }
 }
+
+// Never record free chat or commands disabling computer opponents.
+pub fn allowed_ai(line:&str,m:&MissionWorld)->bool{
+ if !crate::gameplay::ai::chat_command(line)||line.len()>32{return false}
+ let tail=line[3..].trim_start_matches(' ');
+ let (k,cmd)=match tail.as_bytes().first(){
+  Some(&d @ b'1'..=b'8')=>(d-b'0',tail[1..].trim_start_matches(' ')),
+  _=>(m.player(),tail)
+ };
+ let ally=m.diplomacy.get((k as usize-1)*8+(m.player() as usize-1)).is_some_and(|v|v&0x70==0x40);
+ matches!(cmd.to_ascii_lowercase().as_str(),"talk on"|"talk off") ||
+ (k!=m.player()&&ally&&matches!(cmd.to_ascii_lowercase().as_str(),"eco"|"war"|"full"))
+}
+pub fn allowed_dip(d:&[u32],m:&MissionWorld,sim:&Simulation)->bool{
+ if sim.gameplay.script.no_diplomacy||d.len()!=64||m.diplomacy.len()!=64{return false}
+ let row=m.player() as usize-1;
+ d.iter().zip(&m.diplomacy).enumerate().all(|(i,(&a,&b))|{
+   a==b || (i/8==row && (a^b)&!0x7f==0 && (a&0x70==b&0x70||matches!(a&0x70,0x10|0x20|0x40)) && (i%8!=row||(a^b)&!8==0))
+ })
+}

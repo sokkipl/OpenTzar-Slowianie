@@ -6,7 +6,20 @@ struct Input {run:Run,proof:Proof}
 fn verify(root:&Path)->Result<String>{
  let mut data=Vec::new();
  std::io::stdin().take(2_010_000).read_to_end(&mut data)?;
- let Input{run:r,proof:p}=serde_json::from_slice(&data)?;
+ let mut input:Input=serde_json::from_slice(&data)?;
+ let chain=std::mem::take(&mut input.proof.previous);
+ if chain.len()>24{return Err("chain".into())}
+ let mut carry=None;
+ for v in chain{
+    let prev:Input=serde_json::from_value(v)?;
+    if prev.run.kind!=0||!prev.proof.previous.is_empty(){return Err("chain".into())}
+    let (_,next)=stage(root,prev,carry)?;
+    carry=Some(next.ok_or("next mission")?);
+ }
+ Ok(stage(root,input,carry)?.0)
+}
+type Carry14=(usize,usize,Vec<retzar::gameplay::Hero>,BTreeMap<String,i32>);
+fn stage(root:&Path,Input{run:r,proof:p}:Input,carry:Option<Carry14>)->Result<(String,Option<Carry14>)>{
  if r.kind>1||r.version!=13||r.difficulty>2||r.cheats{return Err("header".into())}
  let maps=ScenarioCatalog::load(root)?;
  let matching=|id:&str|blake3::hash(id.as_bytes()).to_hex().as_str()==r.map;
@@ -31,11 +44,21 @@ fn verify(root:&Path)->Result<String>{
  let climate=retzar::terrain::Climate::load(&assets,&biome)?;
  game::start_with_assets(&assets,&mut mission,&grid,&lib,&biome,&selection,Some(&setup),climate)?;
  let mut sim=mission.simulation.take().ok_or("simulation")?;
+ if let Some((cid,mid,heroes,kept))=carry{
+    if campaign!=Some(cid)||index!=mid{return Err("unrelated campaign mission".into())}
+    retzar::gameplay::restore_heroes(&mut sim,&mut mission,&lib,&heroes);
+    sim.gameplay.script.variables.kept=kept;
+ }
  let canonical=retzar::menu::panel11::result12(&sim,&mission,&entries,&title,&sc.id,campaign.is_some(),0);
  if canonical["Digest"].as_str()!=Some(r.digest.as_str()){return Err("digest".into())}
  let c=Catalog::load(&assets)?;
  retzar::replay13::replay(&mut sim,&mut mission,&mut grid,&lib,&c,&r,&p)?;
- Ok(canonical["Title"].as_str().ok_or("title")?.to_owned())
+ let next=campaign.and_then(|cid|{
+    let path=sim.gameplay.script.next_map.as_ref()?;
+    let mid=retzar::scenario::find_mission(&maps.campaigns[cid].missions,path)?;
+    Some((cid,mid,retzar::gameplay::heroes(&sim,&mission),sim.gameplay.script.variables.kept.clone()))
+ });
+ Ok((canonical["Title"].as_str().ok_or("title")?.to_owned(),next))
 }
 fn main(){
  let Some(root)=std::env::args_os().nth(1)else{std::process::exit(2)};

@@ -9,6 +9,7 @@ def edit(path,a,b):
 shutil.copyfile("Online13/record.rs",root/"record13.rs")
 with (root/'lib.rs').open('a') as f:f.write('\npub mod record13;\n')
 edit('gameplay.rs','    pub solo_load:bool,','''    pub solo_load:bool,
+    pub previous14:Vec<serde_json::Value>,
     pub recording13:bool,
     pub bytes13:usize,
     pub events13:Vec<(u64,String)>,
@@ -20,9 +21,14 @@ edit('frontend/scene.rs','    let mut objects = library.build(assets, &mission, 
     }
     let mut objects = library.build(assets, &mission, grid.side)?;''')
 p='frontend/gameplay.rs'
-edit(p,'            scene.mission.diplomacy.clone_from(relations);','''            if &scene.mission.diplomacy!=relations{sim.gameplay.recording13=false;}
+edit(p,'            scene.mission.diplomacy.clone_from(relations);','''            if &scene.mission.diplomacy!=relations{
+                retzar::record13::record(&mut sim,format!("dip:{}",serde_json::json!(relations)));
+            }
             scene.mission.diplomacy.clone_from(relations);''')
-edit(p,'            retzar::gameplay::ai::chat(&mut sim, &scene.mission, line);','''            sim.gameplay.recording13=false;
+edit(p,'            retzar::gameplay::ai::chat(&mut sim, &scene.mission, line);','''            if retzar::gameplay::ai::chat_command(line){
+                if retzar::record13::allowed_ai(line,&scene.mission){retzar::record13::record(&mut sim,format!("ai:{line}"));}
+                else{sim.gameplay.recording13=false;}
+            }
             retzar::gameplay::ai::chat(&mut sim, &scene.mission, line);''')
 edit(p,'                // The cheat panel\'s commands have no marker and no voice.','''                if result.is_ok() && sim.gameplay.recording13 && request.order!="cheat"{
                     if let Ok(data)=serde_json::to_string(&request){retzar::record13::record(&mut sim,data);}
@@ -38,7 +44,7 @@ edit(p,'            let run=serde_json::json!','            let mut run=serde_js
 edit(p,'"Version":12});','''"Version":13});
             if sim.gameplay.recording13 && let Some((hash,points))=&sim.gameplay.end13{
                 run["Score"]=json!(points);
-                run["Proof"]=json!({"State":hash,"Events":sim.gameplay.events13});
+                run["Proof"]=json!({"State":hash,"Events":sim.gameplay.events13,"Previous":sim.gameplay.previous14});
             }''')
 edit(p,'  send(u,"submit",json!({"Run":v}));','''  let mut run=v;
   let proof=run.as_object_mut().and_then(|o|o.remove("Proof")).unwrap_or(Value::Null);
@@ -54,3 +60,23 @@ edit(p,'    c.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;\n    
     c.write_all(&bytes)?;''')
 edit(p,'if u.rx.is_some(){return vec![(125,"Łączenie z serwerem...".into())]}','''if u.rx.is_some(){return vec![(125,if u.page==10{"Sprawdzanie wyniku na serwerze..."}else{"Łączenie z serwerem..."}.into())]}''')
 edit(p,'u.local.insert(0,v);u.local.truncate(100);','''u.local.insert(0,v);u.local.truncate(100);''')
+
+p='frontend/menu_ui.rs'
+edit(p,'pub struct CarryOver {','pub struct CarryOver {\n    previous14:Option<Vec<serde_json::Value>>,')
+edit(p,'    let carry = CarryOver {','''    let previous14=(||{
+        let id=scene.scenario_id.as_deref()?;
+        let (true,at)=sim.gameplay.script.over? else{return None};
+        let mut run=retzar::menu::panel11::result12(sim,&scene.mission,&scene.source_entries,&scene.title,id,true,at);
+        let mut proof=run.as_object_mut()?.remove("Proof")?;
+        let mut prev=proof.as_object_mut()?.remove("Previous")?.as_array()?.clone();
+        if prev.len()>=24||run["Cheats"]==true{return None}
+        prev.push(serde_json::json!({"Run":run,"Proof":proof}));
+        (serde_json::to_vec(&prev).ok()?.len()<1500000).then_some(prev)
+    })();
+    let carry = CarryOver {
+        previous14,''')
+edit(p,'            sim.gameplay.script.variables.kept = carry.kept;','''            sim.gameplay.script.variables.kept = carry.kept;
+            if let Some(chain)=carry.previous14{
+                sim.gameplay.solo_load|=chain.iter().any(|x|x["Run"]["Loaded"]==true);
+                sim.gameplay.previous14=chain;
+            }else{sim.gameplay.recording13=false;}''')

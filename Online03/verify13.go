@@ -2,6 +2,8 @@ package main
 
 import (
  "bytes"
+ "crypto/sha256"
+ "encoding/hex"
  "context"
  "encoding/json"
  "io"
@@ -65,6 +67,17 @@ func(h *hub)submit13(p *player,id string,a login)any{
  var result struct{Verified bool;Title string}
  if err!=nil||json.Unmarshal(out,&result)!=nil||!result.Verified{return msg("Nie potwierdzono przebiegu misji")}
  a.Run.Title=result.Title
+ a.fingerprint=fingerprint14(a.Run,b)
  a.verified=true
  return h.social(id,a)
+}
+
+// Very short scripted missions can have identical solutions by chance.
+func fingerprint14(r Run12,b []byte)string{
+ var p struct{Events [][]any}
+ if json.Unmarshal(b,&p)!=nil||len(p.Events)<8{return ""}
+ data,e:=json.Marshal([]any{r.Map,r.Digest,p.Events})
+ if e!=nil{return ""}
+ hash:=sha256.Sum256(data)
+ return hex.EncodeToString(hash[:])
 }

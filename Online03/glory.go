@@ -1,8 +1,10 @@
 package main
 import("crypto/rand";"encoding/json";"fmt";"os";"regexp";"sort";"strings";"time";"slices";"unicode")
-type Chronicle struct{History []Battle; Solo []Run12}
+type Chronicle struct{Prints []string;History []Battle; Solo []Run12}
 type Vote12 struct{From string;Kind int;At int64}
 type Battle struct{
+ Won,Ranked bool
+ Civ,Steps,Side int
  Match,Group string
  Players []string
  At,Decided int64
@@ -31,7 +33,8 @@ func title12(p int)string{
 }
 func record12(u account,match string,g *game10,i int,win bool)account{
  ids:=slices.Clone(g.ids);sort.Strings(ids)
- b:=Battle{Match:match,Group:strings.Join(ids,"/"),Players:g.ids,At:time.Now().Unix(),Active:g.active[i],Left:g.leavers[i]}
+ b:=Battle{Won:win,Ranked:g.ranked,Steps:g.steps,Side:g.side,Match:match,Group:strings.Join(ids,"/"),Players:g.ids,At:time.Now().Unix(),Active:g.active[i],Left:g.leavers[i]}
+ if i<len(g.roster){b.Civ,_=g.roster[i][1].(int)}
  repeats,leaves:=0,0
  for _,v:=range u.History{
   if b.At-v.At<day&&v.Group==b.Group&&v.Base>0{repeats++}
@@ -130,6 +133,12 @@ func(h *hub)social(id string,a login)any{
   r:=a.Run
   if !valid12(r){return msg("Nieprawidłowy wynik lub użyto kodów")}
   pending:=0
+  if a.verified&&a.fingerprint!=""{
+   for other,user:=range h.users{
+    if other!=id&&slices.Contains(user.Prints,a.fingerprint){return msg("Identyczna powtórka na innym koncie. Brak wpisu")}
+   }
+   if !slices.Contains(v.Prints,a.fingerprint){v.Prints=append(slices.Clone(v.Prints),a.fingerprint)}
+  }
   if a.verified{
    v.Solo=slices.DeleteFunc(v.Solo,func(x Run12)bool{
     return key12(x)==key12(r)&&!faster(x,r)&&(x.Status=="Oczekuje"||x.Status=="Uznano"&&faster(r,x))
@@ -205,4 +214,15 @@ func review12()error{
  }
  if !changed{return fmt.Errorf("invalid decision")}
  db.users[id]=u;if !db.save(){return fmt.Errorf("save failed")};return nil
+}
+
+func(h *hub)repeat14(g *game10)bool{
+ if len(g.ids)==0{return true}
+ ids:=slices.Clone(g.ids);sort.Strings(ids)
+ group:=strings.Join(ids,"/")
+ n:=0
+ for _,b:=range h.users[ids[0]].History{
+  if b.Ranked&&time.Now().Unix()-b.At<day&&b.Group==group{n++}
+ }
+ return n>=3
 }

@@ -72,6 +72,13 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then ./duel.exe test13_native_wmp --nocapture; else ./duel test13_native_wmp --nocapture; fi
+      - name: Campaign hero carry and event policy
+        shell: bash
+        run: |
+          set -e
+          for filter in test14_solo_policy a_carried_hero_takes; do
+            if [ "$RUNNER_OS" = Windows ]; then ./duel.exe "$filter" --nocapture; else ./duel "$filter" --nocapture; fi
+          done
       - name: Verify native scenario and nested campaign through TLS and panel
         shell: bash
         run: |

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::time::Duration;
 #[derive(Deserialize,Clone)]
 #[serde(rename_all="PascalCase",deny_unknown_fields)]
-pub struct Proof{pub state:String,pub events:Vec<(u64,String)>}
+pub struct Proof{#[serde(default)]pub previous:Vec<serde_json::Value>,pub state:String,pub events:Vec<(u64,String)>}
 #[derive(Deserialize,Clone)]
 #[serde(rename_all="PascalCase")]
 pub struct Run{pub map:String,pub digest:String,pub version:u32,pub difficulty:usize,pub kind:u8,pub ticks:u64,pub score:u64,pub cheats:bool}
@@ -15,7 +15,14 @@ pub fn replay(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&Object
  while sim.ticks<r.ticks{
   if sim.gameplay.script.over.is_some(){return Err("late".into())}
   while let Some((_,data))=next.next_if(|(at,_)|*at==sim.ticks){
-   if data=="close"{
+   if let Some(v)=data.strip_prefix("dip:"){
+    let d:Vec<u32>=serde_json::from_str(v)?;
+    if !crate::record13::allowed_dip(&d,m,sim){return Err("diplomacy".into())}
+    m.diplomacy=d;
+   }else if let Some(line)=data.strip_prefix("ai:"){
+    if !crate::record13::allowed_ai(line,m){return Err("AI".into())}
+    gameplay::ai::chat(sim,m,line);
+   }else if data=="close"{
     if !sim.gameplay.script.modal||sim.gameplay.script.conversation.is_some(){return Err("dialog".into())}
     gameplay::close_window(sim,m);
    }else if let Some(value)=data.strip_prefix("answer:"){
