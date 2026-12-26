@@ -38,7 +38,9 @@ if __name__=='__main__':
         time.sleep(.6)
         assert srv.poll() is None
         run(False)
-        run(True)
+        for attempt in range(5):
+            print("RETRY TEST",attempt+1,flush=True)
+            run(True)
     finally:
         srv.terminate()
         srv.wait()

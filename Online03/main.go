@@ -71,6 +71,7 @@ func play(q []*player){
   if tick==0{timeout=120*time.Second}
   deadline:=time.Now().Add(timeout)
   var hash string
+  mismatch:=false
   batch:=make([]any,0)
   for i,p:=range q{
    var b []byte
@@ -80,9 +81,24 @@ func play(q []*player){
    var h string
    var orders []json.RawMessage
    if json.Unmarshal(b,&parts)!=nil||len(parts)!=3||json.Unmarshal(parts[0],&t)!=nil||t!=tick||json.Unmarshal(parts[1],&h)!=nil||h==""||json.Unmarshal(parts[2],&orders)!=nil||orders==nil||len(orders)>64{return}
-   if i>0&&h!=hash{log.Print("Desync ",seed," krok ",tick);for _,a:=range q{a.send([]any{-1,[]any{}})};return}
+   if i>0&&h!=hash{mismatch=true}
    hash=h
    for _,o:=range orders{batch=append(batch,[]any{i+1,o})}
+  }
+  if mismatch {
+   // Drain the entire turn first. A peer can still be writing when the
+   // first two digests differ. Closing immediately can reset that socket.
+   log.Print("Desync ",seed," krok ",tick)
+   until:=time.Now().Add(3*time.Second)
+   for _,a:=range q {
+    a.SetDeadline(until)
+    if err:=json.NewEncoder(a.Conn).Encode([]any{-1,[]any{}});err!=nil{
+     log.Print("Desync notification failed: ",err)
+    }
+    if c,ok:=a.Conn.(*net.TCPConn);ok{c.CloseWrite()}
+   }
+   for _,a:=range q {<-a.done}
+   return
   }
   time.Sleep(time.Until(next))
   next=time.Now().Add(50*time.Millisecond)
