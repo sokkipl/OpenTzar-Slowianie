@@ -13,7 +13,7 @@ with zipfile.ZipFile(a.zip) as z:
  assert all(valid(n) for n in names) and len({n.lower() for n in names})==len(names)
  assert 'OpenTzar.exe' in names and '.ot-launcher-manifest.json' not in names
  files={n:digest(z.read(n)) for n in sorted(names)}
- notes='Poprawka P0 kampanii: zachowano ustawienia SI autora scenariusza przy domyślnych ustawieniach mapy. Rozproszeni przeciwnicy nie dostają automatycznie pełnego SI. Zmiana dyplomacji, Pathfinding, szyki, edytor 2.0 i zwykłe potyczki pozostają bez zmian.'
+ notes='Poprawka P0 kampanii: zachowano ustawienia SI autora scenariusza przy domyślnych ustawieniach mapy. Rozproszeni przeciwnicy nie dostają automatycznie pełnego SI. Zmiana dyplomacji, Pathfinding, szyki, zwykłe potyczki pozostają bez zmian. Edytor 2.0: uporządkowana lista przedmiotów z polskimi nazwami, bez zmian identyfikatorów map.'
  m=dict(version=a.version,channel=a.channel,mod_switches='opentzar-mod-switches.json' in names,full_url=base+a.tag+'/'+pathlib.Path(a.zip).name,full_sha256=digest(pathlib.Path(a.zip).read_bytes()),files=files,notes=notes)
  if a.previous and pathlib.Path(a.previous).is_file():
   old=json.loads(pathlib.Path(a.previous).read_text(encoding='utf-8-sig'))
