@@ -1,6 +1,7 @@
 package main
 import(
  "net"
+ "crypto/rand"
  "strings"
  "time"
  "encoding/json"
@@ -11,10 +12,10 @@ import(
 )
 func secure(addr,cert,key string){
  pair,e:=tls.LoadX509KeyPair(cert,key);if e!=nil{log.Fatal(e)}
- if e=initDB("accounts10.json");e!=nil{log.Fatal(e)}
+ if e=initDB("accounts11.json");e!=nil{log.Fatal(e)}
  l,e:=tls.Listen("tcp",addr,&tls.Config{Certificates:[]tls.Certificate{pair},MinVersion:tls.VersionTLS13})
  if e!=nil{log.Fatal(e)}
- log.Print("TEST10 TLS ",l.Addr())
+ log.Print("TEST11 TLS ",l.Addr())
  for{c,e:=l.Accept();if e!=nil{return};go db.accept(c)}
 }
 func reject(p *player){p.send([]int{-3});p.close()}
@@ -28,11 +29,24 @@ func(h *hub)accept(c net.Conn){
  if json.Unmarshal(b,&v)==nil&&len(v)==3&&json.Unmarshal(v[0],&op)==nil&&op=="resume09"{resume09(p,v);return}
  var a login
  ip,_,_:=net.SplitHostPort(c.RemoteAddr().String())
- if json.Unmarshal(b,&a)!=nil||!h.auth(a,ip){reject(p);return}
+ if json.Unmarshal(b,&a)!=nil{reject(p);return}
+ a.Email=strings.ToLower(strings.TrimSpace(a.Email))
+ if a.Action=="verify"||a.Action=="forgot"{
+  if !h.issue(a,ip){reject(p);return}
+  p.send([]int{1});p.close();return
+ }
+ if !h.auth(a,ip){reject(p);return}
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
- case "register","board":p.send(h.board());p.close();return
+ case "login":
+  token:=rand.Text()
+  h.Lock()
+  for k,v:=range h.sessions{if time.Now().After(v.expires){delete(h.sessions,k)}}
+  h.sessions[token]=session11{id,time.Now().Add(2*time.Hour)}
+  h.Unlock()
+  p.send(map[string]string{"Session":token});p.close();return
+ case "register","reset","board":p.send(h.board());p.close();return
  case "back":
  h.Lock();key:=h.live[id];h.Unlock()
  if key==""{reject(p);return}
@@ -47,6 +61,7 @@ func(h *hub)accept(c net.Conn){
  (a.Mode=="ranked"&&(a.Team!=0||a.Room!="")){reject(p);return}
  key:=a.Mode+strconv.Itoa(n)+"/"+a.Room
  h.Lock()
+ if a.Mode=="ranked"&&h.users[id].BanUntil>time.Now().Unix(){p.send([]int{-7});p.close();h.Unlock();return}
  if h.busy[id]{h.Unlock();reject(p);return}
  q:=h.queues[key]
  count:=[3]int{}
@@ -56,14 +71,16 @@ func(h *hub)accept(c net.Conn){
  h.busy[id]=true
  go p.read()
  q=append(q,x)
- if len(q)<2*n{
- h.queues[key]=q;h.Unlock()
+ var waiting []*entry
+ if a.Mode=="ranked"{q,waiting=h.rank(q,n)}else if len(q)<2*n{waiting=q;q=nil}
+ if len(waiting)>0{h.queues[key]=waiting}else{delete(h.queues,key)}
+ if len(q)==0{
+ h.Unlock()
  select{case <-x.paired:return;case <-p.done:case <-time.After(5*time.Minute):}
  h.Lock();defer h.Unlock()
  for i,y:=range h.queues[key]{if x==y{qq:=h.queues[key];h.queues[key]=append(qq[:i],qq[i+1:]...);if len(qq)==1{delete(h.queues,key)};delete(h.busy,id);p.close();break}}
  return
  }
- delete(h.queues,key)
  var teams [3][]*entry
  for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}

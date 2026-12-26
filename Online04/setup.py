@@ -33,3 +33,5 @@ p.write_text(s[:idx]+'''
 #[cfg(test)]
 static OT_BLOWS:[std::sync::atomic::AtomicUsize;4]=[const {std::sync::atomic::AtomicUsize::new(0)};4];
 ''',encoding='utf8')
+with (src/'panel11.rs').open('a',encoding='utf8') as f:
+ f.write(Path('Online11/panel_test.rs').read_text(encoding="utf8"))

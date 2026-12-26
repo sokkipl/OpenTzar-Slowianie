@@ -139,8 +139,10 @@ func main(){
  addr:=flag.String("secure","","TLS address");cert:=flag.String("cert","cert.pem","TLS certificate");key:=flag.String("key","key.pem","TLS key")
  remote:=flag.String("client","","TEST10 host:port");ca:=flag.String("ca","","CA");src:=flag.String("source",".","Game");harness:=flag.Bool("harness",false,"CI")
  local:=flag.Bool("local10",false,"TLS test")
+ bridge:=flag.Bool("bridge",false,"Menu TLS")
  flag.Parse()
- if *local{local10();return}
+ if *bridge{bridge11();return}
+ if *local{localMail=true;local10();return}
  if *remote!=""{client(*remote,*ca,*src,*harness);return}
  if *addr!=""{secure(*addr,*cert,*key);return}
  if *check{if e:=selftest();e!=nil{log.Fatal(e)};return}

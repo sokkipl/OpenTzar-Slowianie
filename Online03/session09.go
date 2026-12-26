@@ -200,7 +200,17 @@ func run09(q []*player,g *game10){
    if s.ai{state=2}else{active=true;if s.p==nil{state=1}}
    status[i]=[4]int{s.rtt,s.lead,state,s.last}
   }
-  if !active||end>=0&&tick>end+1200{return}
+  if g!=nil&&g.ranked&&tick>0{
+   w:=forfeit(g,seats,votes)
+   if w<0{log.Print("BOTH LEFT");return}
+   if w>0{
+    ok:=db.finish(g,w);log.Print("FORFEIT winner=",w," saved=",ok)
+    for i:=range seats{if ok{seats[i].push([]byte("[-6]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
+    time.Sleep(time.Second/4)
+    return
+   }
+  }
+  if !active||end>=0&&tick>end+1800{return}
   batch:=future[tick]
   if batch==nil{batch=[]any{}}
   line,err:=json.Marshal([]any{tick,batch,status})
