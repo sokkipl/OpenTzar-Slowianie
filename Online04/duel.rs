@@ -77,6 +77,8 @@ fn ot04_duel() {
     let mut loser=0;
     let mut roots=vec![false;count];
     let mut reinforcements=vec![0;count];
+    let short=std::env::var_os("OT_NET_TEST").is_some();
+    let start=std::time::Instant::now();
     while step<12001 {
         let mut batch=vec![];
         if !sent {
@@ -144,6 +146,10 @@ fn ot04_duel() {
         let resources:Vec<_>=m.kingdoms.iter().map(|k|k.resources).collect();
         let data=serde_json::to_vec(&(&m.objects,&m.rules,&resources,&sim.objects,&sim.gameplay.actors,&sim.gameplay.script.kingdoms,&g.cells,sim.ticks,&sim.gameplay.score,&m.diplomacy)).unwrap();
         writeln!(trace,"{step} {}",blake3::hash(&data)).unwrap();
+        if short {
+            println!("CLOCK {} {}",step,start.elapsed().as_micros());
+            if step==200 {trace.flush().unwrap();return;}
+        }
         if step%1200==0 || step==12001 {
             let army:Vec<_>=(1..=count).map(|k|m.objects.iter().filter(|o|o.owner as usize==k&&alive(o)&&roster(civ(k-1)).contains(&o.class)).count()).collect();
             println!("STATS step={step} slot={slot} orders={orders} army={army:?} loss={loss:?} roots={roots:?} added={reinforcements:?}");
