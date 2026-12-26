@@ -1,0 +1,173 @@
+package main
+
+import (
+ "crypto/rand"
+ "encoding/hex"
+ "encoding/json"
+ "log"
+ "sync"
+ "time"
+)
+
+const historySize=1500
+type packet09 struct { Tick int; Hash string; Orders []json.RawMessage }
+type event09 struct { i int; p *player; input *packet09; resume bool; from int }
+type match09 struct { events chan event09; done chan struct{} }
+type ticket09 struct { m *match09; i int }
+var tickets sync.Map
+
+func resume09(p *player,h []json.RawMessage){
+ var key string
+ var t int
+ if len(h)!=3||json.Unmarshal(h[1],&key)!=nil||json.Unmarshal(h[2],&t)!=nil||t<0{p.close();return}
+ entry,ok:=tickets.Load(key)
+ if !ok{p.send([]any{-2});p.close();return}
+ v:=entry.(ticket09)
+ p.SetReadDeadline(time.Time{})
+ select{
+ case v.m.events<-event09{i:v.i,p:p,resume:true,from:t}:
+  select{case <-p.stop:case <-v.m.done:p.Conn.Close()}
+ case <-v.m.done:p.close()
+ }
+}
+
+type seat09 struct {
+ p *player
+ out chan []byte
+ key string
+ last,lead,rtt int
+ until,heard time.Time
+ ai bool
+}
+func (s *seat09) disconnect(){
+ if s.p==nil{return}
+ s.p.close()
+ s.p=nil
+ s.until=time.Now().Add(time.Minute)
+}
+func (m *match09) attach(s *seat09,p *player,i int){
+ s.p=p
+ s.heard=time.Now()
+ out:=make(chan []byte,historySize+64)
+ s.out=out
+ go func(){
+  for{select{
+  case <-p.stop:return
+  case line:=<-out:
+   p.SetWriteDeadline(time.Now().Add(4*time.Second))
+   if _,err:=p.Write(line);err!=nil{p.Conn.Close();return}
+  }}
+ }()
+ go func(){
+  emit:=func(in *packet09)bool{
+   select{case m.events<-event09{i:i,p:p,input:in}:return true
+   case <-p.stop:return false
+   case <-m.done:return false}
+  }
+  defer emit(nil)
+  for{select{
+  case <-p.stop:return
+  case <-p.done:return
+  case line:=<-p.lines:
+   var in packet09
+   if json.Unmarshal(line,&in)!=nil||in.Tick<0||len(in.Orders)>64||len(in.Hash)>64||!emit(&in){return}
+  }}
+ }()
+}
+func (s *seat09) push(line []byte){
+ if s.p==nil{return}
+ select{case s.out<-line: default:s.disconnect()}
+}
+func play09(q []*player){
+ m:=match09{make(chan event09,256),make(chan struct{})}
+ seats:=make([]seat09,len(q))
+ defer func(){close(m.done); for i:=range seats{tickets.Delete(seats[i].key);seats[i].disconnect()}}()
+ var raw [24]byte
+ if _,e:=rand.Read(raw[:]);e!=nil{return}
+ seed:=1+int(raw[0])<<16+int(raw[1])<<8+int(raw[2])
+ for i,p:=range q{
+  if _,e:=rand.Read(raw[:]);e!=nil{return}
+  key:=hex.EncodeToString(raw[:])
+  seats[i]=seat09{last:-1,lead:2,key:key}
+  tickets.Store(key,ticket09{&m,i})
+  m.attach(&seats[i],p,i)
+  if p.send([]any{seed,len(q),i+1,key})!=nil{return}
+ }
+ tick:=0
+ future:=map[int][]any{}
+ hashes:=map[int]string{}
+ var history [historySize][]byte
+ var sent [historySize]time.Time
+ clock:=time.NewTicker(50*time.Millisecond)
+ defer clock.Stop()
+ started:=time.Now()
+ for{select{
+ case ev:=<-m.events:
+  s:=&seats[ev.i]
+  if ev.resume{
+   if s.ai||ev.from>tick||tick-ev.from>historySize||s.p==nil&&!time.Now().Before(s.until){
+    ev.p.send([]any{-2});ev.p.close();continue
+   }
+   s.disconnect()
+   go ev.p.read()
+   m.attach(s,ev.p,ev.i)
+   for j:=ev.from;j<tick;j++{s.push(history[j%historySize])}
+   log.Printf("RESUME slot=%d replay=%d",ev.i+1,tick-ev.from)
+   continue
+  }
+  if s.p!=ev.p{continue}
+  in:=ev.input
+  if in==nil{s.disconnect();continue}
+  t:=in.Tick
+  if t<=s.last{continue}
+  if t>tick||tick-t>=historySize||t%20==0&&len(in.Hash)!=64{s.disconnect();continue}
+  s.heard=time.Now()
+  s.last=t
+  if t%20==0{
+   if h,ok:=hashes[t];ok&&h!=in.Hash{
+    log.Print("DESYNC ",t)
+    for j:=range seats{seats[j].push([]byte("[-1]\n"))}
+    time.Sleep(250*time.Millisecond)
+    return
+   }
+   hashes[t]=in.Hash
+  }
+  if t>0{
+   ms:=int(time.Since(sent[(t-1)%historySize]).Milliseconds())
+   if s.rtt==0{s.rtt=ms}else{s.rtt=(7*s.rtt+ms+4)/8}
+   want:=min(9,1+(s.rtt+12)/50)
+   if want>s.lead||t%20==0{s.lead=want}
+  }
+  at:=max(t+s.lead,tick)
+  for _,o:=range in.Orders{future[at]=append(future[at],[]any{ev.i+1,o})}
+ case <-clock.C:
+  if tick==0{
+   if time.Since(started)>120*time.Second{return}
+   ready:=true
+   for i:=range seats{if seats[i].last<0{ready=false}}
+   if !ready{continue}
+  }
+  status:=make([][4]int,len(q))
+  active:=false
+  for i:=range seats{
+   s:=&seats[i]
+   if s.p!=nil&&time.Since(s.heard)>8*time.Second{s.disconnect()}
+   if s.p==nil&&!s.ai&&!time.Now().Before(s.until){s.ai=true;log.Printf("AI slot=%d",i+1)}
+   state:=0
+   if s.ai{state=2}else{active=true;if s.p==nil{state=1}}
+   status[i]=[4]int{s.rtt,s.lead,state,s.last}
+  }
+  if !active{return}
+  batch:=future[tick]
+  if batch==nil{batch=[]any{}}
+  line,err:=json.Marshal([]any{tick,batch,status})
+  if err!=nil||len(line)>1100000{return}
+  line=append(line,10)
+  history[tick%historySize]=line
+  sent[tick%historySize]=time.Now()
+  for i:=range seats{seats[i].push(line)}
+  delete(future,tick)
+  delete(hashes,tick-historySize)
+  tick++
+ }}
+}

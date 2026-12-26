@@ -2,6 +2,8 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
+    token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<usize,Vec<u8>>,
+    last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
 }
@@ -10,9 +12,16 @@ pub fn cancel(){*NET.lock().unwrap()=None;}
 pub fn busy()->bool{NET.lock().unwrap().is_some()}
 pub fn slot()->u8{NET.lock().unwrap().as_ref().map_or(0,|s|s.slot)}
 pub fn join(size:usize){
+
+    *NET.lock().unwrap()=Some(Session{rx:connect(),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:format!("[\"OT09\",{}]\n",size).into_bytes(),tick:0,sent:false,pending:vec![],failed:None});
+ }
+fn connect()->mpsc::Receiver<Result<TcpStream,String>>{
+    connect_after(0)
+}
+fn connect_after(ms:u64)->mpsc::Receiver<Result<TcpStream,String>>{
     let (tx,rx)=mpsc::channel();
-    *NET.lock().unwrap()=Some(Session{rx,socket:None,slot:0,count:size*2,buf:vec![],out:format!("[\"OT176-02\",{}]\n",size).into_bytes(),tick:0,sent:false,pending:vec![],failed:None});
     std::thread::spawn(move||{
+        std::thread::sleep(Duration::from_millis(ms));
         let result=(||->crate::Result<TcpStream>{
             let host=std::env::var("OT_SERVER").unwrap_or_else(|_|"127.0.0.1".into());
             let addr=std::net::SocketAddr::new(host.parse()?,18761);
@@ -24,6 +33,7 @@ pub fn join(size:usize){
         })();
         let _=tx.send(result.map_err(|_|"Brak połączenia z serwerem LAN".to_owned()));
     });
+    rx
 }
 impl Session {
  fn line(&mut self)->crate::Result<Option<Vec<u8>>>{
@@ -61,7 +71,8 @@ pub fn poll()->crate::Result<Option<Start>>{
     let Some(s)=lock.as_mut() else{return Ok(None)};
     if s.slot!=0{return Ok(None)}
     let Some(line)=s.line()? else{return Ok(None)};
-    let start:Start=serde_json::from_slice(&line)?;
+    let (seed,count,slot,key):(u64,usize,u8,String)=serde_json::from_slice(&line)?;
+    let start=(seed,count,slot);s.token=key;
     if start.1!=s.count || !(1..=s.count as u8).contains(&start.2){return Err("Zła konfiguracja".into())}
     s.slot=start.2;
     Ok(Some(start))
@@ -81,16 +92,43 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  let result=(||->crate::Result<bool>{
     s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));
     if !s.sent{
+        if s.tick==0{s.last=std::time::Instant::now();}
+
         let mut h=blake3::Hasher::new();
         if s.tick%20==0 {
             for o in &m.objects{h.update(&[o.owner]);for v in [o.id,o.x,o.y,o.health,o.class as u16]{h.update(&v.to_le_bytes());}}
             for k in &m.kingdoms{for r in k.resources{h.update(&r.to_le_bytes());}}
         }
-        s.out=serde_json::to_vec(&(s.tick,h.finalize().to_hex().to_string(),&s.pending))?;
-        s.out.push(10);s.pending.clear();s.sent=true;
+        let mut line=serde_json::to_vec(&serde_json::json!({"Tick":s.tick,"Hash":if s.tick%20==0{h.finalize().to_hex().to_string()}else{String::new()},"Orders":s.pending}))?;
+        line.push(10);
+        if line.len()>131072{return Err("Za dużo danych rozkazu".into())}
+        s.out.extend_from_slice(&line);
+        if !s.pending.is_empty() || s.tick%20==0{s.unacked.insert(s.tick,line);}
+        s.pending.clear();s.sent=true;
     }
-    let Some(line)=s.line()? else{return Ok(false)};
-    let (tick,batch):(i64,Vec<(u8,Request)>)=serde_json::from_slice(&line)?;
+    let idle=s.last.elapsed().as_secs();
+    let line=match s.line(){
+        Ok(Some(line))=>line,
+        Ok(None) if idle<if s.tick==0{120}else{6}=>return Ok(false),
+        _=>{
+            let since=*s.reconnect.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed().as_secs()>=60{return Err("Upłynął czas na powrót".into())}
+            s.socket=None;s.buf.clear();
+            s.out=serde_json::to_vec(&("resume09",&s.token,s.tick))?;
+            s.out.push(10);
+            for b in s.unacked.values(){s.out.extend_from_slice(b);}
+            s.rx=connect_after(350);s.last=std::time::Instant::now();
+            return Ok(false);
+        }
+    };
+    if line==b"[-1]"{return Err("Utrata synchronizacji".into())}
+    if line==b"[-2]"{return Err("Sesja wygasła".into())}
+    let (tick,batch,status):(i64,Vec<(u8,Request)>,Vec<[i64;4]>)=serde_json::from_slice(&line)?;
+    if status.len()!=s.count{return Err("Niepoprawny skład".into())}
+    let ack=status[s.slot as usize-1][3];
+    s.unacked.retain(|&t,_|t as i64>ack);
+    s.last=std::time::Instant::now();s.reconnect=None;
+    s.status=status;
     if tick!=s.tick as i64{return Err("Utrata synchronizacji".into())}
     if s.tick==0 {let _=gameplay::ai::command(sim,m,1,"off");}
     sim.gameplay.selected.clear();
@@ -103,6 +141,13 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         let _=gameplay::issue(sim,m,g,lib,c,&r);
     }
     viewpoint(m,1);
+    for (i,p) in s.status.iter().enumerate(){
+        if p[2]==2 && !gameplay::ai::controls(sim,i as u8+1){
+            let _=gameplay::ai::command(sim,m,i as u8+1,"full");
+            #[cfg(test)] println!("TAKEOVER {} {} {}",s.tick,i+1,gameplay::ai::controls(sim,i as u8+1));
+        }
+    }
+    #[cfg(test)] if s.tick%20==0 {println!("NET {} {:?}",s.tick,s.status);}
     sim.speed=10;
     gameplay::advance(sim,m,g,lib,c,Duration::from_millis(50),10,true);
     // The common simulation steps from seat 1. The end screen is local.
@@ -117,4 +162,19 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  })();
  if let Err(e)=&result{s.failed=Some(e.to_string());s.socket=None}
  result
+}
+
+pub fn latency()->String{
+ let lock=NET.lock().unwrap();
+ let Some(s)=lock.as_ref() else{return String::new()};
+ if s.reconnect.is_some(){return "Ponowne łączenie...".into()}
+ s.status.iter().enumerate().map(|(i,p)|format!("G{} {}",i+1,match p[2]{
+  1=>"brak".to_owned(),2=>"AI".to_owned(),_=>format!("{}ms",p[0])
+ })).collect::<Vec<_>>().join("  ")
+}
+
+#[cfg(test)]
+pub fn interrupt_test(){
+ let lock=NET.lock().unwrap();
+ lock.as_ref().unwrap().socket.as_ref().unwrap().shutdown(std::net::Shutdown::Both).unwrap();
 }

@@ -27,34 +27,37 @@ func(p *player) send(v any)error{
  return json.NewEncoder(p.Conn).Encode(v)
 }
 func (p *player) close(){close(p.stop);p.Conn.Close()}
-type lobby struct{sync.Mutex; q [5][]*player}
+type lobby struct{sync.Mutex; q [10][]*player}
 func (l *lobby) join(c net.Conn){
- p:=&player{c,bufio.NewReaderSize(c,131072),make(chan []byte,2),make(chan struct{}),make(chan struct{})}
+ p:=&player{c,bufio.NewReaderSize(c,131072),make(chan []byte,128),make(chan struct{}),make(chan struct{})}
  c.SetReadDeadline(time.Now().Add(8*time.Second))
  b,e:=p.r.ReadSlice('\n')
  var hello []json.RawMessage
  var version string
  var size int
- if e!=nil||json.Unmarshal(b,&hello)!=nil||len(hello)!=2||json.Unmarshal(hello[0],&version)!=nil||version!="OT176-02"||json.Unmarshal(hello[1],&size)!=nil||size<1||size>4{p.close();return}
+ if e!=nil||json.Unmarshal(b,&hello)!=nil||len(hello)<2||json.Unmarshal(hello[0],&version)!=nil{p.close();return}
+ if version=="resume09"{resume09(p,hello);return}
+ if len(hello)!=2||(version!="OT176-02"&&version!="OT09")||json.Unmarshal(hello[1],&size)!=nil||size<1||size>4{p.close();return}
  c.SetReadDeadline(time.Time{})
  go p.read()
  l.Lock()
- q:=l.q[size][:0]
- for _,a:=range l.q[size]{select{case <-a.done:a.close(); default:q=append(q,a)}}
+ key:=size;if version=="OT09"{key+=5}
+ q:=l.q[key][:0]
+ for _,a:=range l.q[key]{select{case <-a.done:a.close(); default:q=append(q,a)}}
  q=append(q,p)
  log.Printf("%dv%d: %d / %d",size,size,len(q),2*size)
  if len(q)==size*2{
-  l.q[size]=nil
+  l.q[key]=nil
   l.Unlock()
-  play(q)
+  if version=="OT09"{play09(q)}else{play(q)}
   return
  }
- l.q[size]=q
+ l.q[key]=q
  l.Unlock()
  select{case <-p.done:case <-time.After(5*time.Minute):case <-p.stop:return}
  l.Lock()
  defer l.Unlock()
- for i,a:=range l.q[size]{if a==p{l.q[size]=append(l.q[size][:i],l.q[size][i+1:]...);p.close();break}}
+ for i,a:=range l.q[key]{if a==p{l.q[key]=append(l.q[key][:i],l.q[key][i+1:]...);p.close();break}}
 }
 func play(q []*player){
  lost:=make(chan struct{},1)
@@ -139,6 +142,6 @@ func main(){
  if ip.To4()==nil||(!ip.IsLoopback()&&!ip.IsPrivate())||(*folder!=""&&*host!="127.0.0.1"){log.Fatal("Wymagany lokalny IPv4")}
  s,err:=net.Listen("tcp4",*host+":18761");if err!=nil{log.Fatal(err)}
  defer s.Close()
- log.Println("OpenTzar Server TEST03",s.Addr())
+ log.Println("OpenTzar Server TEST09",s.Addr())
  if *folder!=""{go serve(s);if e:=launch(*folder);e!=nil{log.Fatal(e)}}else{serve(s)}
 }

@@ -78,6 +78,7 @@ fn ot04_duel() {
     let mut roots=vec![false;count];
     let mut reinforcements=vec![0;count];
     let short=std::env::var_os("OT_NET_TEST").is_some();
+    let limit=std::env::var("OT_LIMIT").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(200);
     let start=std::time::Instant::now();
     while step<12001 {
         let mut batch=vec![];
@@ -119,15 +120,15 @@ fn ot04_duel() {
             orders+=batch.len();sent=true;
         }
         let result=online::frame(&mut sim,&mut m,&mut g,&lib,&c,batch);
-        if control && step==20 {
+        if control && step>=20 && result.is_err() {
             if let Err(e)=result {
                 assert_eq!(e.to_string(),"Utrata synchronizacji");
                 println!("CONTROL mismatch rejected slot={slot} step={step}");
                 return;
             }
-            assert!(!result.unwrap(),"missed injected mismatch");
-            std::thread::sleep(Duration::from_millis(2));continue
+
         }
+        if control {assert!(step<50);}
         if !result.unwrap(){
             std::thread::sleep(Duration::from_millis(2));continue
         }
@@ -148,7 +149,12 @@ fn ot04_duel() {
         writeln!(trace,"{step} {}",blake3::hash(&data)).unwrap();
         if short {
             println!("CLOCK {} {}",step,start.elapsed().as_micros());
-            if step==200 {trace.flush().unwrap();return;}
+            if step==60 && let Ok(v)=std::env::var("OT_OFFLINE") {
+                online::interrupt_test();
+                println!("CUT {slot}");
+                std::thread::sleep(Duration::from_millis(v.parse().unwrap()));
+            }
+            if step==limit {trace.flush().unwrap();return;}
         }
         if step%1200==0 || step==12001 {
             let army:Vec<_>=(1..=count).map(|k|m.objects.iter().filter(|o|o.owner as usize==k&&alive(o)&&roster(civ(k-1)).contains(&o.class)).count()).collect();

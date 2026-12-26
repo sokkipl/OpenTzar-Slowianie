@@ -74,6 +74,10 @@ edit(p,'            let had_orders = !requests.is_empty();\n            for requ
                     super::mission::post(&mut world.resource_mut::<MissionUi>(),format!("LAN: {e}. ESC - wyjdź z meczu"),now);
                 }
             }
+            if online && sim.ticks!=before_frame && sim.ticks%100==0 {
+                let now=world.resource::<Time>().elapsed_secs();
+                super::mission::post(&mut world.resource_mut::<MissionUi>(),retzar::online::latency(),now);
+            }
             for request in requests {''')
 edit(p,'            script_reply(world, scene, &mut sim, &game);\n            let old = sim.ticks;\n            if !paused {','''            if !online {script_reply(world, scene, &mut sim, &game);}
             let old = if online {before_frame} else {sim.ticks};
