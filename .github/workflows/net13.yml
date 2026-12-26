@@ -72,6 +72,13 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then ./duel.exe test13_native_wmp --nocapture; else ./duel test13_native_wmp --nocapture; fi
+      - name: Verify native scenario and nested campaign through TLS and panel
+        shell: bash
+        run: |
+          set -e
+          python Online13/fixture.py art
+          OT13_TEST_CAMPAIGN=1 python Online13/fixture.py campaign
+          python -u Online13/auto.py
       - name: Ranked and restart
         shell: bash
         run: python -u Online11/test.py

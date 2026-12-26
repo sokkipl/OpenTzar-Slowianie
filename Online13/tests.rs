@@ -6,6 +6,8 @@ fn test13_native_wmp(){
  use std::{time::Duration,path::Path,sync::Arc};
  let mut w=Workspace::open(newmap::create(64,"grass").unwrap()).unwrap();
  let root=std::env::var_os("OT13_TEST_SOURCE");
+ let campaign=std::env::var_os("OT13_TEST_CAMPAIGN").is_some();
+ let seconds=if campaign{60}else{5};
  let assets=root.as_ref().map(|path|GameAssets::open(Path::new(path)).unwrap());
  let (c,lib)=if let Some(a)=&assets{(Catalog::load(a).unwrap(),ObjectLibrary::load(a,"grass").unwrap())}else{bare()};
  if assets.is_some(){
@@ -14,17 +16,25 @@ fn test13_native_wmp(){
    w.commit(change.state);
   }
  }
- let state=w.propose_trigger(&Trigger{when:TriggerWhen::After(5),action:TriggerAction::Win(1)}).unwrap();
+ let state=w.propose_trigger(&Trigger{when:TriggerWhen::After(seconds),action:TriggerAction::Win(1)}).unwrap();
  w.commit(state);
  let mut m=w.mission();let mut g=w.state.grid.clone();
  let mut entries=BTreeMap::new();let mut id="test13".to_owned();let mut title="WMP".to_owned();
  let mut sim=if let (Some(a),Some(dir))=(&assets,&root){
   let dir=Path::new(dir);let path=dir.join("Maps/TEST13.wmp");assert!(!path.exists());
   w.save_as(&path).unwrap();
-  let sc=ScenarioCatalog::load(dir).unwrap().missions.into_iter().find(|x|x.file==path).unwrap();
+  if campaign{
+   let files=BTreeMap::from([("test13.wmp".to_owned(),std::fs::read(&path).unwrap()),("maps.ini".to_owned(),b"[MAPS]\r\ntest13=yes\r\n".to_vec())]);
+   let bytes=world::editor_catalog::hpfs::create_maps(&files).unwrap();
+   std::fs::create_dir_all(dir.join("Campaign")).unwrap();
+   std::fs::write(dir.join("Campaign/TEST13.wcm"),bytes).unwrap();
+  }
+  let maps=ScenarioCatalog::load(dir).unwrap();
+  let sc=if campaign{maps.campaigns.into_iter().flat_map(|x|x.missions).find(|s|s.file.ends_with("TEST13.wcm")).unwrap()}
+         else{maps.missions.into_iter().find(|x|x.file==path).unwrap()};
   id=sc.id.clone();title=sc.title.clone();
-  let sel=Selection::Scenario{campaign:None,mission:0};
-  let setup=world::GameSetup{human:Some(0),options:Some(world::GameRules::from_header(&sc.container().unwrap().get(&sc.header).unwrap())),..Default::default()};
+  let sel=Selection::Scenario{campaign:campaign.then_some(0),mission:0};
+  let setup=world::GameSetup{human:(!campaign).then_some(0),options:Some(world::GameRules::from_header(&sc.container().unwrap().get(&sc.header).unwrap())),..Default::default()};
   let opened=game::open(a,&sel,Some(sc),Some(&setup)).unwrap();
   let container=opened.container.unwrap();
   for e in &container.entries{entries.insert(e.name.clone(),Arc::new(container.read(e.inode).unwrap()));}
@@ -37,7 +47,12 @@ fn test13_native_wmp(){
  };
  let base=(sim.clone(),m.clone(),g.clone());
  sim.gameplay.recording13=true;
- for tick in 0..300{
+ for tick in 0..1500{
+  if campaign&&tick==100{
+   let data=serde_json::to_vec(&sim.gameplay).unwrap();
+   sim.gameplay=serde_json::from_slice(&data).unwrap();
+   sim.gameplay.solo_load=true;
+  }
   if tick==5{
    let q=if assets.is_some(){Request{order:"move".into(),selected:vec![0],cell:Some([14,14]),..Default::default()}}
    else{Request{order:"tribute".into(),amount:25,resource:1,target:Some(2),..Default::default()}};
@@ -48,7 +63,7 @@ fn test13_native_wmp(){
   if sim.gameplay.script.over.is_some(){break}
  }
  let (won,at)=sim.gameplay.script.over.unwrap();assert!(won);
- let mut run=crate::menu::panel11::result12(&sim,&m,&entries,&title,&id,false,at);
+ let mut run=crate::menu::panel11::result12(&sim,&m,&entries,&title,&id,campaign,at);
  let proof=run.as_object_mut().unwrap().remove("Proof").unwrap();
  let r:Run=serde_json::from_value(run.clone()).unwrap();
  let p:Proof=serde_json::from_value(proof.clone()).unwrap();
@@ -70,5 +85,5 @@ fn test13_native_wmp(){
  if let Some(dir)=root{
   std::fs::write(Path::new(&dir).join("test13.json"),serde_json::to_vec(&serde_json::json!({"Run":run,"Proof":proof})).unwrap()).unwrap();
  }
- println!("TEST13 WMP simulated victory at {} ticks, valid replay and nine negative cases OK",r.ticks);
+ println!("TEST13 WMP campaign={campaign} simulated victory at {} ticks, valid replay and nine negative cases OK",r.ticks);
 }
