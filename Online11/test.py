@@ -107,6 +107,14 @@ try:
  game(3,'normal')
  assert ask(req(4))==[]
  game(1,'ranked')
+ token=ask(req(0,"login"))["Session"]
+ history=ask(dict(Nick="Test0",Action="history",Session=token))
+ assert history[0]["Replay"] and history[0]["Ranked"]
+ with ctx.wrap_socket(socket.create_connection(("127.0.0.1",18762),timeout=10),server_hostname="127.0.0.1") as replay:
+  replay.sendall(json.dumps(dict(Action="watch",Nick="Test0",Session=token,Match=history[0]["Match"])).encode()+b"\n")
+  rows=[json.loads(x) for x in replay.makefile("rb")]
+  assert rows[0][3]=="watch" and rows[-1]==[-9] and len(rows)==202
+ print("TEST16 authenticated replay 200 frames OK")
  board=ask(req(4))
  print(board)
  assert sorted(x['Elo'] for x in board)==[984,1016]

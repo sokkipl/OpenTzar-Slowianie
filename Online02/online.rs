@@ -2,7 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
-    views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+    side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
@@ -15,7 +15,7 @@ pub fn join(size:usize){enter(size,serde_json::Value::Null)}
 pub fn enter(size:usize,req:serde_json::Value){
     let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
 pub fn bridge()->crate::Result<TcpStream>{
     use std::{process::{Command,Stdio,Child},io::BufRead};
@@ -94,11 +94,14 @@ pub fn poll()->crate::Result<Option<Start>>{
     let Some(line)=s.line()? else{return Ok(None)};
     if line==b"[-7]"{return Err("Blokada rankingu po wyjściu (5 minut)".into())}
     if line==b"[-3]"{return Err("Odmowa logowania, kolejki lub powrotu".into())}
-    let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64)>(&line){
+    let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay,side,colors))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64,usize,Vec<u8>)>(&line){
+        if roster.len()!=b||colors.len()!=b||!matches!(side,128|192|256){return Err("Skład".into())}
+        s.roster=roster;s.replay=replay;s.side=side;s.colors=colors;(a,b,c,d)
+    }else if let Ok((a,b,c,d,roster,replay))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64)>(&line){
         if roster.len()!=b{return Err("Skład".into())}
         s.roster=roster;s.replay=replay;(a,b,c,d)
     }else{serde_json::from_slice(&line)?};
-    let start=(seed,count,slot);s.token=key;
+    let start=(seed,count,slot);if key=="watch"{s.replay=0;}s.token=key;
     if start.1!=s.count || !(1..=s.count as u8).contains(&start.2){return Err("Zła konfiguracja".into())}
     s.slot=start.2;
     Ok(Some(start))
@@ -106,8 +109,11 @@ pub fn poll()->crate::Result<Option<Start>>{
 pub fn setup(n:usize)->GameSetup{
  let lock=NET.lock().unwrap();
  let roster=lock.as_ref().map(|s|s.roster.as_slice()).unwrap_or_default();
- roster_setup(n,roster)
+ let mut setup=roster_setup(n,roster);
+ if let Some(s)=lock.as_ref(){for (k,&color) in setup.kingdoms.iter_mut().zip(&s.colors){k.color=color;}}
+ setup
 }
+pub fn side()->usize{NET.lock().unwrap().as_ref().map_or(128,|s|s.side)}
 pub fn roster_setup(n:usize,roster:&[(String,u8)])->GameSetup{
  GameSetup{players:Some(n),human:Some(0),kingdoms:(0..n).map(|record|KingdomChoice{
     record,color:record as u8+1,team:1+(record>=n/2) as u8,civilization:roster.get(record).map(|p|p.1),name:Some(roster.get(record).map(|p|p.0.clone()).unwrap_or_else(||format!("Gracz {}",record+1))),..Default::default()
@@ -121,12 +127,13 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  let s=lock.as_mut().ok_or("Brak sesji")?;
  if s.failed.is_some(){return Ok(false)}
  let result=(||->crate::Result<bool>{
-    if s.tick>=s.replay{s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));}
-    if !s.sent && s.tick<s.replay && s.tick%20==0{
+    let watching=s.token=="watch";
+    if !watching&&s.tick>=s.replay{s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));}
+    if !watching && !s.sent && s.tick<s.replay && s.tick%20==0{
         writeln!(s.out,"{}",serde_json::json!({"Tick":s.tick,"Replaying":true}))?;
         s.sent=true;
     }
-    if !s.voted && !s.sent && s.tick>=s.replay{
+    if !watching && !s.voted && !s.sent && s.tick>=s.replay{
         if s.tick==0{s.last=std::time::Instant::now();}
 
         let mut h=blake3::Hasher::new();
@@ -164,6 +171,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         s.failed=Some("Walkower".into());
         return Ok(false)
     }
+    if line==b"[-9]"&&watching{
+        if sim.gameplay.script.over.is_none(){sim.gameplay.script.over=Some((false,sim.ticks*gameplay::TICK_MS));}
+        sim.gameplay.script.end_text="Koniec powtórki".into();
+        s.failed=Some("Mecz zakończony".into());return Ok(false)
+    }
     if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
     if line==b"[-8]"{return Err("Nie potwierdzono meczu. Elo bez zmian".into())}
     if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
@@ -178,7 +190,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
     s.status=status;
     if tick!=s.tick as i64{return Err("Utrata synchronizacji".into())}
     advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
-    if !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
+    if !watching && !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
         let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
         if lost(0)!=lost(1){
             let winner=if lost(0){2}else{1};

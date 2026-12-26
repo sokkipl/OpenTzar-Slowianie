@@ -45,6 +45,12 @@ func(h *hub)accept(c net.Conn){
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
+ case "rooms","create","enter","change","leave","ready","chat","invite","poll":
+  c.SetDeadline(time.Now().Add(10*time.Second))
+  p.send(h.rooms15(id,a));p.close();return
+ case "watch":h.watch16(id,a,p);return
+ case "stats","history","contacts","friend","ignore","portrait":
+  p.send(h.profile16(id,a));p.close();return
  case "submit":
   p.send(h.submit13(p,id,a));p.close();return
  case "profile","glory","recent","cases","mine","appeal","report","praise":
@@ -77,11 +83,19 @@ func(h *hub)accept(c net.Conn){
  h.Lock()
  if a.Mode=="ranked"&&h.users[id].BanUntil>time.Now().Unix(){p.send([]int{-7});p.close();h.Unlock();return}
  if h.busy[id]{h.Unlock();reject(p);return}
+ color:=0;side:=128
+ if a.Match!=""{
+  r:=h.rooms[a.Match]
+  if r==nil||!r.Start||time.Now().After(r.until)||r.seat(id)<0||r.Size!=n||a.Mode!="normal"{h.Unlock();reject(p);return}
+  v:=r.Players[r.seat(id)]
+  a.Civ,a.Team,color,side=v.Civ,v.Team,v.Color,r.Side
+  key="room/"+r.ID
+ }
  q:=h.queues[key]
  count:=[3]int{}
  for _,x:=range q{count[x.team]++}
  if a.Team!=0&&count[a.Team]>=n{h.Unlock();reject(p);return}
- x:=&entry{p,id,a.Civ,a.Team,make(chan struct{})}
+ x:=&entry{color,p,id,a.Civ,a.Team,make(chan struct{})}
  h.busy[id]=true
  go p.read()
  q=append(q,x)
@@ -98,10 +112,11 @@ func(h *hub)accept(c net.Conn){
  var teams [3][]*entry
  for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
- g:=&game10{private:a.Room!="",ranked:a.Mode=="ranked"}
+ g:=&game10{side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
+ if a.Match!=""{delete(h.rooms,a.Match)}
  var ps []*player
  for _,y:=range append(teams[1],teams[2]...){
- ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
+ g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
  }
  h.Unlock()
  run09(ps,g)

@@ -67,7 +67,7 @@ edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world
     if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
         let start=(|| -> Result<()> {
             if let Some((seed,count,_))=retzar::online::poll()? {
-                let selection=Selection::Random{side:128,seed};
+                let selection=Selection::Random{side:retzar::online::side(),seed};
                 world.resource_mut::<MenuState>().setup=Some(retzar::online::setup(count));
                 start_load(world,selection,None)?;
             }

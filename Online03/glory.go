@@ -43,9 +43,10 @@ func record12(u account,match string,g *game10,i int,win bool)account{
  if b.Left{
   b.Reason=reasons[0];b.Status="Ostrzeżenie";b.Decided=b.At;b.Detail="Brak powrotu przez 60 s"
   if leaves>0{b.Penalty=5;b.Status="Potwierdzono"}
- }else if g.steps>=6000&&b.Active&&repeats<2{
+ }else if !g.private&&g.steps>=6000&&b.Active&&repeats<2{
   b.Base=2;if win{b.Base+=3}
  }
+ if g.private{b.Active=false}
  u.History=append(slices.Clone(u.History),b)
  return u
 }

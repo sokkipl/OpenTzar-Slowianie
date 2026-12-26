@@ -80,3 +80,13 @@ edit(p,'            sim.gameplay.script.variables.kept = carry.kept;','''       
                 sim.gameplay.solo_load|=chain.iter().any(|x|x["Run"]["Loaded"]==true);
                 sim.gameplay.previous14=chain;
             }else{sim.gameplay.recording13=false;}''')
+edit("menu.rs",'        art.insert("CLEAN".into(), clean);','''        art.insert("CLEAN".into(), clean);
+        let faces=Bitmap::decode_png(include_bytes!("portraits174.png"))?;
+        for (i,row) in [16u32,12,18,11].into_iter().enumerate(){
+            art.insert(format!("PROFILE{i}"),faces.crop(0,48*row,48,48)?);
+        }''')
+edit("menu.rs",'            // 0x44a1e6:', '''            if menu.screen==Screen::Multiplayer&&let Some(i)=panel11::avatar16(){
+                let face=&self.art[&format!("PROFILE{i}")];
+                blit(&mut out,face,whole(face),r(x+78,y+123,48,48));
+            }
+            // 0x44a1e6:''')

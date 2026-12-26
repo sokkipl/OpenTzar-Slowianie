@@ -102,6 +102,9 @@ try:
  assert all("Potwierdzono!" in x['Message'] for x in answers),answers
  assert len(public())==9
  print("TEST13 REPLAY QUEUE 6/6 without retry")
+ sys.path.insert(0,str(base/"Online14"))
+ import lobby
+ lobby.run(ask,ctx,addr,sessions)
  print("Rechecking pending entry, canonical title, duplicates, loaded split, restart, unchanged Elo OK")
 finally:
  srv.terminate();srv.wait()

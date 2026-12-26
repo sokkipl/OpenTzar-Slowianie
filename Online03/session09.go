@@ -96,7 +96,9 @@ func run09(q []*player,g *game10){
   m.attach(&seats[i],p,i)
   start:=[]any{seed,len(q),i+1,key}
   if g!=nil{
+   g.seed=seed
    start=append(start,g.roster,0)
+   if len(g.colors)>0&&g.colors[0]!=0{start=append(start,g.side,g.colors)}
    g.start=append(g.start,start)
    db.Lock();db.live[g.ids[i]]=key;db.Unlock()
   }
