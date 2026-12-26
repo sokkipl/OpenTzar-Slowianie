@@ -18,7 +18,7 @@ import (
 )
 
 type login struct {Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
-type score struct {Nick string; Elo,W,L int}
+type score struct {Nick string; Elo,W,L int; Title string; Points int;Counts [4]int}
 type account struct {Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
 type entry struct {p *player; id string; civ,team int; paired chan struct{}}
 type hub struct {
@@ -94,7 +94,7 @@ func(h *hub)auth(a login,ip string)bool{
 func(h *hub)board()[]score{
  h.Lock();defer h.Unlock()
  rows:=[]score{}
- for _,u:=range h.users{if u.Score.W+u.Score.L>0{rows=append(rows,u.Score)}}
+ for _,u:=range h.users{if u.Score.W+u.Score.L>0{v:=u.Score;v.Points,v.Counts=u.glory();v.Title=title12(v.Points);rows=append(rows,v)}}
  sort.Slice(rows,func(i,j int)bool{
  a,b:=rows[i],rows[j];if a.Elo==b.Elo{return a.Nick<b.Nick};return a.Elo>b.Elo})
  if len(rows)>100{return rows[:100]}

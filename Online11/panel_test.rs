@@ -46,6 +46,8 @@ mod menu11_extra{
   action(36);wait();
   assert_eq!(UI.lock().unwrap().rows.len(),8);
   assert_eq!(UI.lock().unwrap().page,4);
+  action(86);assert_eq!(UI.lock().unwrap().page,19);
+  assert!(labels().iter().any(|(_,v)|v.contains("Wieśniak")));assert!(back());
   action(39);assert_eq!(UI.lock().unwrap().offset,6);
   assert!(labels().iter().any(|(_,v)|v.starts_with("8.")));
   action(38);back();action(32);action(34);
@@ -94,5 +96,13 @@ mod menu11_extra{
   draw("board",&m);
   for (page,name) in [(6,"glory"),(15,"titles"),(11,"solo"),(7,"vote")]{UI.lock().unwrap().page=page;draw(name,&m);}
   m.open(Screen::Single);draw("single",&m);
+  m.activate(Action::RandomSize(90)).unwrap();
+  assert_eq!(UI.lock().unwrap().page,11);
+  m.activate(Action::Back).unwrap();assert_eq!(m.screen,Screen::Single);
+  let root=std::env::temp_dir().join(format!("test-offline-{}",std::process::id()));
+  solo(&root,Some(json!({"Title":"Kasztel","Difficulty":2,"Score":232,"Ticks":6250})));
+  m.open(Screen::Multiplayer);draw("skip",&m);
+  m.activate(Action::Back).unwrap();assert_eq!(m.screen,Screen::End);
+  std::fs::remove_dir_all(root).unwrap();
  }
 }

@@ -36,7 +36,7 @@ type seat09 struct {
  out chan []byte
  key string
  last,lead,rtt int
- until,heard time.Time
+ until,heard,progress time.Time
  ai bool
 }
 func (s *seat09) disconnect(){
@@ -165,6 +165,7 @@ func run09(q []*player,g *game10){
   if t<=s.last{continue}
   if t>tick||tick-t>=historySize||t%20==0&&len(in.Hash)!=64{s.disconnect();continue}
   s.heard=time.Now()
+  s.progress=s.heard
   s.last=t
   if t%20==0{
    if h,ok:=hashes[t];ok&&h!=in.Hash{
@@ -213,6 +214,16 @@ func run09(q []*player,g *game10){
    }
   }
   if !active||end>=0&&tick>end+1800{return}
+  // Only pace live matches against fresh, advancing acknowledgements.
+  // Never wait on absent seats, reconnect heartbeats or a stalled client.
+  if g!=nil&&end<0{
+   lag:=false
+   for i:=range seats{
+    s:=&seats[i]
+    if s.p!=nil&&!s.ai&&tick-s.last>20&&time.Since(s.progress)<2*time.Second{lag=true;break}
+   }
+   if lag{continue}
+  }
   batch:=future[tick]
   if batch==nil{batch=[]any{}}
   line,err:=json.Marshal([]any{tick,batch,status})

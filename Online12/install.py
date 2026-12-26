@@ -30,21 +30,11 @@ edit('frontend/menu_ui.rs','    let mut scene = scene::install(world, prepared);
     if is_snapshot && let Some(s)=scene.mission.simulation.as_mut(){s.gameplay.solo_load=true;}''')
 edit("frontend/gameplay.rs","        menu.open(retzar::menu::Screen::End);",'''        menu.open(retzar::menu::Screen::End);
         if retzar::online::slot()!=0{
-            retzar::menu::panel11::after_match();
+            retzar::menu::panel11::after_match(&menu.root);
             menu.open(retzar::menu::Screen::Multiplayer);
         }else if won && let retzar::menu::Selection::Scenario{campaign,..}=&scene.selection
             && let Some(id)=scene.scenario_id.as_deref(){
-            let mut h=blake3::Hasher::new();
-            for (k,v) in &scene.source_entries{
-                h.update(&(k.len() as u64).to_le_bytes());h.update(k.as_bytes());
-                h.update(&(v.len() as u64).to_le_bytes());h.update(v.as_slice());
-            }
-            let score=sim.gameplay.score.get(&scene.mission.player()).copied().unwrap_or(0);
-            let run=serde_json::json!({"Map":blake3::hash(id.as_bytes()).to_hex().to_string(),
-                "Digest":h.finalize().to_hex().to_string(),"Title":scene.title.chars().filter(|c|!c.is_control()&&*c!='|').take(50).collect::<String>(),
-                "Kind":if campaign.is_some(){0}else{1},"Difficulty":scene.mission.game_rules.difficulty,
-                "Loaded":sim.gameplay.solo_load,"Cheats":sim.gameplay.solo_cheat,
-                "Ticks":(at/retzar::gameplay::TICK_MS).max(1),"Score":score.saturating_add(50)/100,"Version":12});
+            let run=retzar::menu::panel11::result12(sim,&scene.mission,&scene.source_entries,&scene.title,id,campaign.is_some(),at);
             retzar::menu::panel11::solo(&menu.root,Some(run));
             menu.open(retzar::menu::Screen::Multiplayer);
         }''')

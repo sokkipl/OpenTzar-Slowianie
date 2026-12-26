@@ -167,7 +167,13 @@ fn ot04_duel() {
                 trace.flush().unwrap();
                 if std::env::var_os("OT10_END").is_some(){
                     assert!(sim.gameplay.script.over.is_some());
-                    std::thread::sleep(Duration::from_millis(500));
+                    let deadline=std::time::Instant::now()+Duration::from_secs(20);
+                    while !online::ended(){
+                        assert!(std::time::Instant::now()<deadline,"no confirmation");
+                        online::frame(&mut sim,&mut m,&mut g,&lib,&c,vec![]).unwrap();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    println!("SERVER CONFIRMED {slot}");
                 }
                 return;
             }

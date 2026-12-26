@@ -76,7 +76,7 @@ impl Session {
     }
     let mut tmp=[0;8192];
     loop {
-        if let Some(i)=self.buf.iter().position(|&b|b==10){return Ok(Some(self.buf.drain(..=i).collect()))}
+        if let Some(i)=self.buf.iter().position(|&b|b==10){let mut line:Vec<u8>=self.buf.drain(..=i).collect();line.pop();return Ok(Some(line))}
         if self.buf.len()>1200000{return Err("Za duża ramka".into())}
         match stream.read(&mut tmp){
             Ok(0)=>return Err("Koniec połączenia".into()),

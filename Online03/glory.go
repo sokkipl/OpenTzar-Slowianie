@@ -9,6 +9,7 @@ type Battle struct{
  Active,Left bool
  Base,Penalty int
  Votes,Reports []Vote12
+ Filed []string
  Status,Reason,Detail string
 }
 type Run12 struct{
@@ -17,7 +18,7 @@ type Run12 struct{
  Score uint64
  Loaded,Cheats bool
 }
-type Row12 struct{Nick,Title string;Points int}
+type Row12 struct{Nick,Title string;Points int;Counts [4]int}
 var titles12=[]string{"Wieśniak","Piechur","Łucznik","Włócznik","Tarczownik","Zbrojny","Jeździec","Giermek","Rycerz","Chorąży","Dziesiętnik","Setnik","Rotmistrz","Dowódca straży","Dowódca chorągwi","Dowódca grodu","Kasztelan","Wojewoda","Marszałek","Hetman","Wielki Hetman","Baron","Hrabia","Książę","Wielki Książę","Regent","Król","Wielki Król","Władca Królestw","Tzar"}
 var reasons=[]string{"Porzucenie bitwy","Nadużycie zasobów","Sabotaż sojuszu","Oszustwo"}
 var costs=[]int{5,10,25,50}
@@ -82,9 +83,9 @@ func(h *hub)social(id string,a login)any{
  case "glory","overall":
   rows:=[]Row12{}
   for _,v:=range h.users{
-   p,_:=v.glory();title:=title12(p)
-   if a.Action=="overall"{p=v.points();title=""}
-   if p>=50{rows=append(rows,Row12{v.Score.Nick,title,p})}
+   p,counts:=v.glory();title:=title12(p)
+   if a.Action=="overall"{p=v.points();title="";counts=[4]int{}}
+   if p>=50{rows=append(rows,Row12{v.Score.Nick,title,p,counts})}
   }
   sort.Slice(rows,func(i,j int)bool{x,y:=rows[i],rows[j];return x.Points>y.Points||x.Points==y.Points&&x.Nick<y.Nick})
   return rows[:min(100,len(rows))]
@@ -112,7 +113,7 @@ func(h *hub)social(id string,a login)any{
    b:=&u.History[i]
    if a.Action=="recent"{
     if now-b.At>=day||!b.Active||b.Left{continue}
-    for _,x:=range b.Players{if x!=id{out=append(out,map[string]any{"Match":b.Match,"Nick":h.users[x].Score.Nick,"Ally":ally(b,id,x),"At":b.At})}}
+    for _,x:=range b.Players{if x!=id{out=append(out,map[string]any{"Match":b.Match,"Nick":h.users[x].Score.Nick,"Ally":ally(b,id,x),"Minutes":(now-b.At)/60})}}
    }else if b.Status!=""{out=append(out,map[string]any{"Match":b.Match,"Reason":b.Reason,"Detail":b.Detail,"Status":b.Status,"Penalty":-b.Penalty})}
   }
   return out
@@ -145,7 +146,8 @@ func(h *hub)social(id string,a login)any{
   if a.Action=="report"{
    if k==0{return msg("Porzucenie sprawdza serwer po 60 s")}
    if !same&&k!=3{return msg("Tylko członek sojuszu")}
-   for _,r:=range b.Reports{if r.From==id{return msg("Już zgłoszono")}}
+   if slices.Contains(b.Filed,id){return msg("Już zgłoszono")}
+   b.Filed=append(slices.Clone(b.Filed),id)
    b.Reports=append(slices.Clone(b.Reports),vote);note="Zgłoszono do sprawdzenia"
   }else{
    if b.Base==0||own.Base==0||b.Penalty>0||own.Penalty>0{return msg("Mecz bez prawa do pochwał")}

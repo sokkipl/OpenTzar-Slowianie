@@ -39,3 +39,17 @@ with (src/'panel11.rs').open('a',encoding='utf8') as f:
 if Path('Online12/panel_test.rs').exists() and 'fn solo(' in (src/'panel11.rs').read_text(encoding="utf8"):
  with (src/'panel11.rs').open('a',encoding='utf8') as f:
   f.write(Path('Online12/panel_test.rs').read_text(encoding='utf8'))
+ p=src/'gameplay/scripting_tests.rs'
+ s=p.read_text(encoding='utf8')
+ marker='    assert!(st.kingdoms[1].won);\n}'
+ assert marker in s
+ s=s.replace(marker,'''    assert!(st.kingdoms[1].won);
+    let at=st.over.unwrap().1;
+    let run=crate::menu::panel11::result12(&sim,&m,&Default::default(),"Test","test",true,at);
+    assert_eq!(run["Kind"],0);assert_eq!(run["Cheats"],false);
+    assert_eq!(run["Loaded"],false);assert!(run["Ticks"].as_u64().unwrap()>0);
+    sim.gameplay.solo_load=true;m.cheater=true;
+    let v=crate::menu::panel11::result12(&sim,&m,&Default::default(),"Test","test",false,at);
+    assert_eq!(v["Kind"],1);assert_eq!(v["Cheats"],true);assert_eq!(v["Loaded"],true);
+}''',1)
+ p.write_text(s,encoding='utf8')

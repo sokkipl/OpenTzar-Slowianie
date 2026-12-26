@@ -4,7 +4,7 @@ use serde_json::{Value,json};
 use std::io::{BufRead,Write};
 #[derive(Default)]
 struct Panel {
- origin:u8,local:Vec<Value>,record:usize,index:usize,kind:usize,choice:i16,pending:bool,reports:bool,
+ post_solo:bool,origin:u8,local:Vec<Value>,record:usize,index:usize,kind:usize,choice:i16,pending:bool,reports:bool,
  page:u8, field:usize, values:[String;5], session:String, nick:String,
  size:usize, civ:usize, team:usize, ranked:bool,
  rows:Vec<Value>, offset:usize, note:String,
@@ -85,15 +85,21 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
   }
   16=>{add(68,0,3,"Potwierdź".into());add(69,1,3,"Anuluj".into());}
   15=>{add(84,0,4,"Poprzednia".into());add(83,1,4,"Następna".into());}
-  4|8|12|14=>{add(38,0,4,"Poprzednia".into());add(39,1,4,"Następna".into());}
+  4|8|12|14=>{
+   add(38,0,4,"Poprzednia".into());add(39,1,4,"Następna".into());
+   if matches!(u.page,4|8)&&!u.rows.is_empty(){add(86,0,5,"Profile graczy".into());}
+  }
+  19=>{
+   add(59,0,4,"Poprzedni".into());add(58,1,4,"Następny".into());
+  }
   _=>for n in 1..=4{add(n,(n as i32-1)%2,(n as i32-1)/2,format!("{n}v{n} LAN"))}
  }
  }
- c.add(r(x+155,y+258,189,27),if crate::online::busy(){"Anuluj"}else if u.page==10&&u.origin==2{"Pomiń"}else if u.page==0&&!u.pending{"Zamknij"}else{"Wstecz"}.into(),Action::Back,Style::Button("D_MSGWND/BTN"));
+ c.add(r(x+155,y+258,189,27),if crate::online::busy(){"Anuluj"}else if u.page==10&&u.post_solo{"Pomiń"}else if u.page==0&&!u.pending{"Zamknij"}else{"Wstecz"}.into(),Action::Back,Style::Button("D_MSGWND/BTN"));
 }
 pub(super) fn title()->String{
  match UI.lock().unwrap().page{
-  0=>"Logowanie",1=>"Nowe konto",2=>"Odzyskaj konto",3=>"Gra online",4=>"Ranking TOP 100",6=>"Kronika chwały",7=>"Oceń uczestnika",8=>"Sława graczy",9=>"Mój profil",10=>"Wynik bitwy",11=>"Single Player",12=>"Ranking singla",13=>"Decyzje i odwołania",14=>"Rekordy mapy",15=>"Tytuły",16=>"Potwierdzenie",17=>"Wybierz mapę",18=>"Moje zgłoszenia",_=>"Gra LAN"
+  0=>"Logowanie",1=>"Nowe konto",2=>"Odzyskaj konto",3=>"Gra online",4=>"Ranking TOP 100",6=>"Kronika chwały",7=>"Oceń uczestnika",8=>"Sława graczy",9=>"Mój profil",10=>"Wynik bitwy",11=>"Single Player",12=>"Ranking singla",13=>"Decyzje i odwołania",14=>"Rekordy mapy",15=>"Tytuły",16=>"Potwierdzenie",17=>"Wybierz mapę",18=>"Moje zgłoszenia",19=>"Profil gracza",_=>"Gra LAN"
  }.into()
 }
 pub(super) fn labels()->Vec<(i32,String)>{
@@ -109,7 +115,7 @@ pub(super) fn labels()->Vec<(i32,String)>{
    if u.rows.is_empty(){rows.push((130,"Brak rozegranych meczów".into()));}
  }
  detail(&u,&mut rows);
- rows.push((220,if !u.note.is_empty(){u.note.clone()}else if u.page==3{if u.ranked{format!("{}   -   Automatyczny dobór według Elo",u.nick)}else{format!("{}   -   Pusty kod = gra publiczna",u.nick)}}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else if u.page==0{"Tab zmienia pole. Kliknij Zaloguj, aby wejść.".into()}else{String::new()}));
+ rows.push((220,if matches!(u.page,4|8)&&!u.rows.is_empty(){String::new()}else if !u.note.is_empty(){u.note.clone()}else if u.page==3{if u.ranked{format!("{}   -   Automatyczny dobór według Elo",u.nick)}else{format!("{}   -   Pusty kod = gra publiczna",u.nick)}}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else if u.page==0{"Tab zmienia pole. Kliknij Zaloguj, aby wejść.".into()}else{String::new()}));
  rows
 }
 pub fn key(t:&str){
@@ -137,10 +143,11 @@ pub fn back()->bool{
   4|7|8|9|13|15=>6,
   6 if u.origin==0=>3,
   16=>7,
+  19=>u.choice as u8,
   12|14|17|18=>11,
-  10 if u.origin!=2=>11,
+  10 if !u.post_solo=>11,
   11 if u.origin==1=>return false,
-  11 if u.origin==2&&!u.local.is_empty()=>10,
+  11 if u.origin==2&&!u.local.is_empty()&&u.post_solo=>10,
   11 if u.session.is_empty()=>0,
   11=>6,
   _=>return false
@@ -161,7 +168,7 @@ pub fn action(id:i16){
   31=>{u.ranked=!u.ranked;u.team=0;u.values[4].clear();return}
   32=>{u.civ=(u.civ+1)%5;return}
   33=>{if !u.ranked{u.team=(u.team+1)%3}return}
-  37=>{let origin=u.origin;logout(&mut u);u.origin=origin;return}
+  37=>{let origin=u.origin;let local=std::mem::take(&mut u.local);logout(&mut u);u.local=local;u.origin=origin;return}
   38=>{u.offset=u.offset.saturating_sub(6);return}
   39=>{if u.offset+6<u.rows.len(){u.offset+=6}return}
   _=>{}
@@ -237,7 +244,7 @@ pub fn solo(root:&std::path::Path,result:Option<Value>){
  let mut u=UI.lock().unwrap();
  logout(&mut u);
  u.local=archive(root);
- u.origin=if result.is_some(){2}else{1};
+ u.post_solo=result.is_some();u.origin=if result.is_some(){2}else{1};
  if let Some(v)=result{
   if !u.local.contains(&v){
    u.local.insert(0,v);u.local.truncate(100);
@@ -250,9 +257,9 @@ pub fn solo(root:&std::path::Path,result:Option<Value>){
 impl Panel{
  fn local_as_bytes(&self)->Vec<u8>{serde_json::to_vec(&self.local).unwrap_or_default()}
 }
-pub fn after_match(){
+pub fn after_match(root:&std::path::Path){
  crate::online::cancel();
- let mut u=UI.lock().unwrap();u.origin=2;u.page=6;u.note="Bitwa zakończona. Możesz ocenić graczy.".into();
+ let mut u=UI.lock().unwrap();u.origin=2;u.page=6;u.local=archive(root);u.record=0;u.note="Bitwa zakończona. Możesz ocenić graczy.".into();
 }
 pub fn origin()->u8{UI.lock().unwrap().origin}
 fn submit(u:&mut Panel){
@@ -271,13 +278,14 @@ const REPORTS:[&str;4]=["Porzucenie bitwy","Nadużycie zasobów","Sabotaż sojus
 fn special(u:&mut Panel,id:i16)->bool{
  let v=pick(u);
  match id{
+  86=>{u.choice=u.page as i16;u.index=u.offset;u.page=19;}
   85=>u.reports=!u.reports,
   50=>{u.page=6;u.note.clear();}
   51=>send(u,"glory",json!({})),
   52=>send(u,"profile",json!({})),
   53=>send(u,"recent",json!({})),
   54=>send(u,"cases",json!({})),
-  55=>{u.page=11;u.record=0;}
+  55=>{u.page=11;}
   56=>{u.page=3;u.field=4;}
   57=>{u.page=15;u.offset=0;}
   58=>{if !u.rows.is_empty(){u.index=(u.index+1)%u.rows.len()}}
@@ -319,7 +327,7 @@ fn titles(i:usize)->(&'static str,usize){
 fn detail(u:&Panel,rows:&mut Vec<(i32,String)>){
  let v=pick(u);
  match u.page{
-  7 if !v.is_null()=>rows.push((74,format!("{} · {} · {} / {}",text(&v,"Nick"),if v["Ally"]==true{"Sojusznik"}else{"Rywal"},u.index+1,u.rows.len()))),
+  7 if !v.is_null()=>rows.push((74,format!("{} · {} · {} min temu · {}/{}",text(&v,"Nick"),if v["Ally"]==true{"Sojusznik"}else{"Rywal"},v["Minutes"].as_u64().unwrap_or(0),u.index+1,u.rows.len()))),
   8|12|14|15=>{
    let heading=match u.page{8=>"Poz.   Gracz   •   Tytuł   •   Chwała",12=>"Single Player   •   Punkty za misje",14=>"Gracz   •   Czas   •   Wynik",_=>"Poziom   •   Tytuł   •   Próg"};
    rows.push((74,heading.into()));
@@ -332,6 +340,10 @@ fn detail(u:&Panel,rows:&mut Vec<(i32,String)>){
     }else{continue};
     rows.push((91+16*(i-u.offset)as i32,line));
    }
+  }
+  19 if !v.is_null()=>{
+   rows.push((78,format!("{} · {} · {} PCh",text(&v,"Nick"),text(&v,"Title"),v["Points"])));
+   for i in 0..4{rows.push((105+i as i32*18,format!("{}   {}",AWARDS[i],v["Counts"][i])));}
   }
   9 if !v.is_null()=>{
    rows.push((78,format!("{}   ·   {}   ·   {} PCh",u.nick,text(&v,"Title"),v["Points"])));
@@ -360,3 +372,19 @@ fn detail(u:&Panel,rows:&mut Vec<(i32,String)>){
  }
 }
 const TITLES:[&str;30]=["Wieśniak","Piechur","Łucznik","Włócznik","Tarczownik","Zbrojny","Jeździec","Giermek","Rycerz","Chorąży","Dziesiętnik","Setnik","Rotmistrz","Dowódca straży","Dowódca chorągwi","Dowódca grodu","Kasztelan","Wojewoda","Marszałek","Hetman","Wielki Hetman","Baron","Hrabia","Książę","Wielki Książę","Regent","Król","Wielki Król","Władca Królestw","Tzar"];
+
+pub fn result12(sim:&crate::simulation::Simulation,mission:&crate::world::MissionWorld,
+ entries:&std::collections::BTreeMap<String,std::sync::Arc<Vec<u8>>>,title:&str,id:&str,campaign:bool,at:u64)->Value{
+            let mut h=blake3::Hasher::new();
+            for (k,v) in entries{
+                h.update(&(k.len() as u64).to_le_bytes());h.update(k.as_bytes());
+                h.update(&(v.len() as u64).to_le_bytes());h.update(v.as_slice());
+            }
+            let score=sim.gameplay.score.get(&mission.player()).copied().unwrap_or(0);
+            let run=serde_json::json!({"Map":blake3::hash(id.as_bytes()).to_hex().to_string(),
+                "Digest":h.finalize().to_hex().to_string(),"Title":title.chars().filter(|c|!c.is_control()&&*c!='|').take(50).collect::<String>(),
+                "Kind":if campaign{0}else{1},"Difficulty":mission.game_rules.difficulty,
+                "Loaded":sim.gameplay.solo_load,"Cheats":mission.cheater||sim.gameplay.solo_cheat,
+                "Ticks":(at/crate::gameplay::TICK_MS).max(1),"Score":score.saturating_add(50)/100,"Version":12});
+            run
+}
