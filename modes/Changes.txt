@@ -1,0 +1,9 @@
+Nowe tryby • aktualizacja gry WMP-1.7.15 i launchera 0.22
+Zaktualizuj launcher i grę. Otwórz Mody → Następna → Nowe tryby → ON. W grze wybierz Mapę losową i zmień Tryb gry strzałkami. Mod jest domyślnie wyłączony. Ustawienia pozostałych modów pozostają bez zmian.
+
+Flagi • Tylko wieśniak przenosi flagę. Zanieś ją pod własny zamek lub ukradnij spod wrogiego. Cel to 1, 5, 10 lub 20 flag.
+Obrona 60 min • Zacznij z zamkiem, trzema wieśniakami i trzema wieżami. Fale co 10, 7 lub 5 minut zależnie od trudności. Wróg czeka 5 sekund.
+Przetrwanie • Broń zamku tak długo, jak potrafisz. Brak limitu czasu.
+Atak na gród • Zburz zamek w losowym grodzie. Masz 120, 60 lub 40 minut. Obrońcy pozostają w granicach grodu nawet po zburzeniu murów.
+Przejmij i utrzymaj • Zajmuj wojskiem 1, 3 albo 5 wrót. Każde daje punkt na sekundę. Wybierz 1000, 3000 lub 5000 punktów do zwycięstwa.
+Mapy są losowe. Wybierz rozmiar, typ, teren i surowce. Przy flagach i wrotach do 8 graczy z komputerem zależnie od wielkości mapy.
