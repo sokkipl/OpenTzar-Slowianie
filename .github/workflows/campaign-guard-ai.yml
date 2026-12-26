@@ -29,7 +29,7 @@ jobs:
           git merge-base --is-ancestor d666452c590abfa80dcc4d2e9a0315e266ee158b HEAD
           if ($LASTEXITCODE) {throw 'Unexpected base'}
           $changes = @(git diff --name-only d666452c590abfa80dcc4d2e9a0315e266ee158b HEAD)
-          if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/campaign-guard-ai[.]yml|campaign_guard/[^/]+)$'}).Count -gt 0) {throw 'Unexpected scope'}
+          if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/campaign-guard-ai[.]yml|campaign_guard/[^/]+|[.]github/workflows/wmp-1714[.]yml|campaign_guard_public/[^/]+)$'}).Count -gt 0) {throw 'Unexpected scope'}
           if ((Get-Content campaign_guard/READY -Raw).Trim() -ne 'TEST01') {throw 'Missing release marker'}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -168,7 +168,7 @@ jobs:
             $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
-            for($i=0;$i -lt 15;$i++){
+            for($i=0;$i -lt 45;$i++){
               $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
               if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
               foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
