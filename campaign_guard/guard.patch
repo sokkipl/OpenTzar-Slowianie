@@ -1,0 +1,130 @@
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -44,7 +44,7 @@
+             mission.correct_map_errors(&grid.name);
+             let (no_fog, explored) = (mission.game_rules.no_fog, mission.game_rules.explored);
+             if let Some(setup) = setup {
+-                mission.apply_setup(setup);
++                apply_scenario_setup(&mut mission, setup);
+             }
+             // A campaign map keeps the fog and the exploration of its own
+             // header (0x441b93; `LoadMap` puts both back on, 0x424ba4),
+@@ -88,6 +88,24 @@
+             })
+         }
+         (Selection::Scenario { .. }, None) => Err("Missione non trovata".into()),
++    }
++}
++
++/// A scenario played with its original settings must keep the authored AI
++/// modes. The setup menu supplies a human row even with map defaults on:
++/// apply_setup normally assigns full AI to every other row, as for skirmish.
++pub(crate) fn apply_scenario_setup(mission: &mut MissionWorld, setup: &GameSetup) {
++    let authored = !setup.custom_start
++        && (!mission.script.rules.is_empty() || !mission.script.events.is_empty()
++            || !mission.script.actions.is_empty() || !mission.conversations.is_empty());
++    let modes = authored.then(|| mission.kingdoms.iter().map(|k| k.ai_mode).collect::<Vec<_>>());
++    mission.apply_setup(setup);
++    if let Some(modes) = modes {
++        for (i, (k, mode)) in mission.kingdoms.iter_mut().zip(modes).enumerate() {
++            if setup.human != Some(i) {
++                k.ai_mode = mode;
++            }
++        }
+     }
+ }
+ 
+--- a/src/gameplay/ai_tests.rs
++++ b/src/gameplay/ai_tests.rs
+@@ -483,3 +483,91 @@
+     // Only at the start of the line.
+     assert!(!ai::chat_command("Ciao AI full"));
+ }
++
++/// The Ready Maps menu always carries a human row, even with original map
++/// settings selected. Authored neutral/hostile guards must not acquire an
++/// AI player; war changes still trigger local unit reactions.
++#[test]
++fn campaign_guard_ai_off_keeps_diplomacy_and_local_reaction() {
++    let (c, mut lib) = {
++        let c = Catalog {
++            orders: Ini::default(), menus: Ini::default(), trees: BTreeMap::new(),
++            stats: BTreeMap::new(), technologies: Ini::default(), bonus: Ini::default(),
++            heroes: vec![], poplimit: Default::default(), notmanna: String::new(),
++            notres: Default::default(), gateway_taken: String::new(),
++            no_flag_room: String::new(), resadded: String::new(),
++            ai: ai::script::Library::new(std::iter::empty::<(String, Vec<u8>)>(), vec![]),
++        };
++        let lib = ObjectLibrary {
++            icons: Ini::default(), sounds: Ini::default(), attributes: Default::default(),
++            images: Ini::default(), locale: Ini::default(), objects: BTreeMap::new(),
++            trunks: 0, shrubs: 0, masks: BTreeMap::new(), frames: BTreeMap::new(),
++            footprints: Default::default(),
++        };
++        (c, lib)
++    };
++    let mut def = Ini::default();
++    def.set("euro", "image_attack", "test_attack".into());
++    lib.objects.insert(CLASSES[class::FOOTMAN].into(), def);
++    let soldier = |id, owner, x, y| MapObject { id, owner, x, y, civilization: 1,
++        class: class::FOOTMAN, health: 100, max_health: 100, ..Default::default() };
++    let mut m = MissionWorld {
++        kingdoms: vec![
++            kingdom("Player", false, 3, ""),
++            kingdom("Distant enemy", true, 0, ""),
++            kingdom("Guard", true, 0, ""),
++            kingdom("Economy", true, 1, ""),
++        ],
++        diplomacy: vec![0x40; 64],
++        objects: vec![soldier(1,1,5,5),soldier(2,2,50,50),soldier(3,3,7,5)],
++        script: Script {
++            actions: vec![Named {name:"declare".into(),value:Action::Diplomacy {from:3,to:1,flags:0x10}}],
++            rules: vec![Rule {name:"trigger".into(),condition:"1".into(),actions:vec!["declare".into()]}],
++            ..Default::default()
++        },
++        ..Default::default()
++    };
++    m.diplomacy[1]=0x10; m.diplomacy[8]=0x10;
++    m.game_rules.no_fog = true;
++    let setup = world::GameSetup {human:Some(0),..Default::default()};
++    crate::game::apply_scenario_setup(&mut m,&setup);
++    assert_eq!(m.kingdoms.iter().map(|k| k.ai_mode).collect::<Vec<_>>(),[0,0,0,1]);
++    let g = MapGrid {name:"synthetic".into(),side:64,cells:vec![0x90;4096]};
++    let mut sim = Simulation::new(&m,&lib,64,"grass");
++    sync(&mut sim,&mut m,&lib);
++    for o in &mut sim.objects {o.sight=8;o.attack=10;}
++    assert!(!ai_managed(&sim,&m,1));
++    assert!(!ai_managed(&sim,&m,2));
++    assert_eq!(modes(&sim.gameplay.ai.players),[(4,1,"")]);
++    assert_eq!(combat::search(&sim,&m,&lib,&c,1),None);
++    assert_eq!(combat::search(&sim,&m,&lib,&c,2),None);
++    sim.ticks=1;
++    scripting::run(&mut sim,&mut m,&g,&lib,&c);
++    assert_eq!(m.relation(3,1),Some(world::Relation::Enemy));
++    assert_eq!(m.relation(1,3),Some(world::Relation::Enemy));
++    assert_eq!(combat::search(&sim,&m,&lib,&c,1),None);
++    assert_eq!(combat::search(&sim,&m,&lib,&c,2),Some(0));
++    scan(&mut sim,&m,&lib,&c,2);
++    assert_eq!(sim.gameplay.actors[2].intent,Some(Intent::Attack(0)));
++    assert_eq!(sim.gameplay.actors[1].intent,None);
++    // Scripted re-enabling or disabling remains independent of diplomacy.
++    ai::command(&mut sim,&m,3,"full");
++    assert!(ai_managed(&sim,&m,2));
++    ai::command(&mut sim,&m,3,"none");
++    assert!(!ai_managed(&sim,&m,2));
++    assert_eq!(m.relation(3,1),Some(world::Relation::Enemy));
++}
++
++#[test]
++fn campaign_guard_ai_off_does_not_change_custom_or_skirmish_setup() {
++    for scripted in [false,true] {
++        let mut m = MissionWorld {
++            kingdoms:vec![kingdom("Player",false,0,""),kingdom("Enemy",true,0,"")],
++            ..Default::default()
++        };
++        if scripted {m.script.rules.push(Rule{name:"script".into(),condition:"0".into(),actions:vec![]});}
++        let setup=world::GameSetup{human:Some(0),custom_start:scripted,..Default::default()};
++        crate::game::apply_scenario_setup(&mut m,&setup);
++        assert_eq!(modes(&ai::State::start(&m).players),[(2,3,"")]);
++    }
++}
