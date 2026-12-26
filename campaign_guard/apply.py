@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as work:
     for n,(before,after) in files.items():
         p=Path(work)/n;p.parent.mkdir(parents=True,exist_ok=True)
         b=norm((root/n).read_bytes());assert sha(b)==before,n;p.write_bytes(b)
-    subprocess.run(["git","-c","core.autocrlf=false","apply","--whitespace=nowarn","-"],cwd=work,input=Path("campaign_guard/guard.patch").read_bytes(),check=True)
+    subprocess.run(["git","-c","core.autocrlf=false","apply","--whitespace=nowarn","-"],cwd=work,input=norm(Path("campaign_guard/guard.patch").read_bytes()),check=True)
     for n,(before,after) in files.items():
         b=(Path(work)/n).read_bytes();assert sha(b)==after,n;(root/n).write_bytes(b)
 for n,h in protected.items(): assert sha(norm((root/n).read_bytes()))==h,n
