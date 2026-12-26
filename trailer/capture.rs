@@ -7,7 +7,7 @@ use crate::{bitmap::Bitmap, terrain::Terrain, world::{VisualScene, Layer, SceneS
 use std::{path::{Path,PathBuf}, fs, io::{BufWriter,Write}};
 const W: usize=1024;
 const H: usize=768;
-const FPS:usize=10;
+const FPS:usize=20;
 
 fn img(w:usize,h:usize)->Bitmap {Bitmap{width:w as u32,height:h as u32,rgba:vec![0;w*h*4]}}
 fn paste(dst:&mut Bitmap,src:&Bitmap,x:i32,y:i32) {
@@ -36,7 +36,7 @@ fn visual_z(v:&world::ObjectVisual,z:f32)->f32 {match v.layer {
 }}
 struct Film<'a> {
     a:&'a GameAssets, l:&'a ObjectLibrary, terrain:Terrain, static_art:VisualScene,
-    cache:SceneSheets, out:BufWriter<fs::File>, count:usize,
+    cache:SceneSheets, out:BufWriter<fs::File>, count:usize, camera:Option<[f32;2]>,
 }
 impl<'a> Film<'a> {
     fn new(a:&'a GameAssets,l:&'a ObjectLibrary,g:&MapGrid,biome:&str,target:&Path)->Self {
@@ -44,11 +44,19 @@ impl<'a> Film<'a> {
         let mut static_art=scene_empty();
         world::add_cliffs(a,g,biome,&mut static_art).unwrap();
         world::add_trees(a,g,biome,&mut static_art).unwrap();
-        Self{a,l,terrain,static_art,cache:Default::default(),out:BufWriter::new(fs::File::create(target).unwrap()),count:0}
+        Self{a,l,terrain,static_art,cache:Default::default(),out:BufWriter::new(fs::File::create(target).unwrap()),count:0,camera:None}
     }
+    fn cut(&mut self){self.camera=None;}
     fn frame(&mut self,s:&Simulation,m:&mut MissionWorld,g:&MapGrid,center:[i32;2]) {self.frame_zoom(s,m,g,center,1);}
     fn frame_zoom(&mut self,s:&Simulation,m:&mut MissionWorld,g:&MapGrid,center:[i32;2],zoom:usize) {
         let w=W*zoom;let h=H*zoom;
+        // A damped film camera follows continuous world motion rather than
+        // jumping to each discrete grid cell. Intentional time jumps become
+        // separate shots, joined in the edit by short dissolves.
+        let goal=[center[0] as f32,center[1] as f32];
+        let pos=self.camera.get_or_insert(goal);
+        for k in 0..2 {pos[k]+=(goal[k]-pos[k])*0.14;}
+        let center=[pos[0].round() as i32,pos[1].round() as i32];
         let x=(center[0]-w as i32/2).clamp(0,(g.side as i32*32-w as i32).max(0));
         let y=(center[1]-h as i32/2).clamp(0,(g.side as i32*32-h as i32).max(0));
         let mut pic=img(w,h);
@@ -149,7 +157,7 @@ fn add_near(s:&mut Simulation,m:&mut MissionWorld,g:&MapGrid,l:&ObjectLibrary,p:
 }
 fn cam(m:&MissionWorld,i:usize)->[i32;2]{let [x,y]=whereis(m,i);[x+95,y+75]}
 fn frame_run(f:&mut Film,s:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,l:&ObjectLibrary,c:&Catalog,n:usize,center:[i32;2]) {
-    for _ in 0..n {run(s,m,g,l,c,2); f.frame(s,m,g,center);}
+    for _ in 0..n {run(s,m,g,l,c,1); f.frame(s,m,g,center);}
 }
 #[test]
 #[ignore]
@@ -168,6 +176,34 @@ fn capture_mode() {
     let sel=crate::menu::Selection::Random{side:128,seed:314159};
     let mut op=crate::game::open(&a,&sel,None,Some(&setup)).unwrap();
     let m=&mut op.mission;let g=&mut op.grid;
+    if matches!(mode,1|5) {
+        // For this private recorded scenario only, restore the original
+        // walkable ground at the neutral objective. The mode generator
+        // replaces it with a rectangular dirt clearing even on open grass.
+        // Recreate the same pre-mode random map, preserve its real terrain
+        // transitions, and retain the mode's object-clearance and collision.
+        let mut vanilla=setup.clone();
+        vanilla.trial=None;
+        let opts=vanilla.random_generation.get_or_insert_with(Default::default);
+        opts.guarded=false; opts.gateways=false;
+        let rules=vanilla.options.get_or_insert_with(Default::default);
+        rules.game_type=0; rules.victory=0;
+        let original=crate::game::open(&a,&sel,None,Some(&vanilla)).unwrap().grid;
+        let goal=m.objects.iter().find(|o|if mode==1{o.class==class::ITEM_FLAG}else{o.class==class::MAGIC_GATEWAY}).unwrap();
+        let [gx,gy]=[goal.x as usize,goal.y as usize];
+        let span=if mode==1 {1}else{*l.cell_footprint(goal).iter().max().unwrap()};
+        let mut restored=0;
+        for yy in gy-1..=(gy+span).min(g.side-1) {for xx in gx-1..=(gx+span).min(g.side-1) {
+            let at=yy*g.side+xx;
+            let source=original.cells[at];
+            if (source>>7)&7!=0 && (source>>4)&7!=0 && source&0x400==0 {
+                let v=source&0x3ff;
+                if g.cells[at]!=v {g.cells[at]=v;restored+=1;}
+            }
+        }}
+        eprintln!("NATURAL_GROUND mode={mode} restored={restored} objective={gx},{gy} span={span}");
+        assert!(restored>0,"natural ground restoration was not applied");
+    }
     crate::game::start(m,g,l,"grass",&sel,Some(&setup),Default::default()).unwrap();
     let s=&mut m.simulation.take().unwrap();
     run(s,m,g,l,c,2);assert_eq!(s.gameplay.trial.mode,mode);
@@ -181,16 +217,17 @@ fn capture_mode() {
             let h=add_near(s,m,g,l,[fx-3,fy],1,1).unwrap();
             for j in 0..5 {let _=add_near(s,m,g,l,[fx-5+j,fy+4],3,1);}
             set_order(s,h,Intent::Pick(flag),false).unwrap();
-            for j in 0..45 {
-                run(s,m,g,l,c,2);
+            for j in 0..100 {
+                run(s,m,g,l,c,1);
                 if s.objects[flag].holder==Some(h) && j%8==0 {let _=set_order(s,h,Intent::Move([m.objects[base].x+3,m.objects[base].y+7]),false);}
-                film.frame(s,m,g,[fx*32,fy*32]);
+                film.frame(s,m,g,[fx*32-25+j as i32/2,fy*32+15]);
             }
             // Advance the actual movement to the castle, then capture delivery.
             set_order(s,h,Intent::Move([m.objects[base].x+3,m.objects[base].y+7]),false).unwrap();
             for _ in 0..3000 {if distance(l,&m.objects[h],&m.objects[base])<=6 || s.gameplay.trial.points[1]>0 {break}run(s,m,g,l,c,2);}
             let center=cam(m,base);
-            frame_run(&mut film,s,m,g,l,c,45,center);
+            film.cut();
+            frame_run(&mut film,s,m,g,l,c,100,center);
             eprintln!("FLAG holders={:?} bank={:?}",s.objects[flag].holder,s.gameplay.trial.bank);
             assert!(s.gameplay.trial.points[1]>0 || s.gameplay.trial.bank.contains_key(&flag),"flag was not delivered");
         }
@@ -206,13 +243,20 @@ fn capture_mode() {
             let w=wave[0];eprintln!("WAVE level={level} count={}",wave.len());
             // Record the marching wave, then cut to the real battle at the castle.
             run(s,m,g,l,c,101);
-            for _ in 0..35 {run(s,m,g,l,c,2);film.frame(s,m,g,cam(m,w));}
+            for _ in 0..80 {
+                run(s,m,g,l,c,1);
+                let mut center=cam(m,w);
+                let off=motion_offset(s,m,w);
+                center[0]+=off[0].round() as i32; center[1]-=off[1].round() as i32;
+                film.frame(s,m,g,center);
+            }
             for _ in 0..2500 {
                 if wave.iter().any(|&i|standing(m,i)&&distance(l,&m.objects[i],&m.objects[base])<=13) {break;}
                 run(s,m,g,l,c,2);
             }
-            for _ in 0..55 {
-                run(s,m,g,l,c,2);
+            film.cut();
+            for _ in 0..120 {
+                run(s,m,g,l,c,1);
                 let close=wave.iter().copied().filter(|&i|standing(m,i)).min_by_key(|&i|distance(l,&m.objects[i],&m.objects[base])).unwrap_or(w);
                 let a=cam(m,base); let b=whereis(m,close);
                 film.frame(s,m,g,[(a[0]+b[0])/2,(a[1]+b[1])/2]);
@@ -235,16 +279,17 @@ fn capture_mode() {
             }
             let castle=m.objects.iter().position(|o|o.owner==2&&o.class==44).unwrap();
             let overview=[(left as i32+right as i32)*16,(top as i32+bottom as i32)*16];
-            for _ in 0..22 {run(s,m,g,l,c,2);film.frame_zoom(s,m,g,overview,2);}
+            for _ in 0..60 {run(s,m,g,l,c,1);film.frame_zoom(s,m,g,overview,2);}
             let center=[mid as i32*32,side_y*32+sign*65];
             for _ in 0..1500 {
                 if m.objects[target].health<=1100||!standing(m,target) {break;}
                 run(s,m,g,l,c,2);
             }
             eprintln!("FORT pre-breach health={}",m.objects[target].health);
+            film.cut();
             let mut breach_ordered=false;
-            for _ in 0..39 {
-                run(s,m,g,l,c,4);
+            for _ in 0..80 {
+                run(s,m,g,l,c,2);
                 if !standing(m,target) && !breach_ordered {
                     breach_ordered=true;
                     for &i in &troops { if standing(m,i) {
@@ -260,7 +305,7 @@ fn capture_mode() {
             assert!(!standing(m,target),"actual wall did not fall");
             eprintln!("FORT breached target={target} health={} castle_health={}",m.objects[target].health,m.objects[castle].health);
             for &i in &troops {if standing(m,i) {let _=set_order(s,i,Intent::Attack(castle),false);}}
-            for _ in 0..29 {run(s,m,g,l,c,4);film.frame(s,m,g,center);}
+            for _ in 0..60 {run(s,m,g,l,c,2);film.frame(s,m,g,center);}
             eprintln!("FORT surviving troops={}",troops.iter().filter(|&&i|standing(m,i)).count());
 
         }
@@ -273,20 +318,20 @@ fn capture_mode() {
             }
             for (j,&i) in units.iter().enumerate(){let _=set_order(s,i,Intent::Move([(gx-1-j as i32%3).max(1) as u16,(gy+j as i32%4).max(1) as u16]),false);}
             let center=[gx*32+60,gy*32+60];
-            for _ in 0..45 {run(s,m,g,l,c,2);film.frame(s,m,g,center);}
+            for j in 0..100 {run(s,m,g,l,c,1);film.frame(s,m,g,[center[0]-25+j/4,center[1]]);}
             // Opposing army approaches and fights for the same objective.
             for j in 0..12 {
                 if let Some(i)=add_near(s,m,g,l,[gx+7+j%4,gy+4+j/4],if j%3==0{4}else{3},2){
                     if let Some(&enemy)=units.get(j as usize%units.len()){let _=set_order(s,i,Intent::Attack(enemy),false);}
                 }
             }
-            frame_run(&mut film,s,m,g,l,c,45,center);
+            for j in 0..100 {run(s,m,g,l,c,1);film.frame(s,m,g,[center[0]+j/4,center[1]]);}
             eprintln!("GATE owner={} points={:?}",m.objects[gate].owner,s.gameplay.trial.points);
             assert!(s.gameplay.trial.points[1]>0,"gate points never increased");
         }
         _=>panic!()
     }
-    film.out.flush().unwrap();assert_eq!(film.count,9*FPS);
+    film.out.flush().unwrap();assert_eq!(film.count,10*FPS);
     eprintln!("CAPTURE_OK mode={mode} frames={} width={W} height={H} fps={FPS}",film.count);
 }
 #[test] #[ignore]
