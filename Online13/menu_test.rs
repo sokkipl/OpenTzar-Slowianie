@@ -18,3 +18,30 @@ fn test13_panel_upload(){
  assert_eq!(UI.lock().unwrap().page,10);
  clear();std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn test15_room_menu(){
+ if std::env::var_os("OT15_PANEL").is_none(){return}
+ let wait=||{
+  for _ in 0..800{
+   refresh();
+   if UI.lock().unwrap().rx.is_none(){return}
+   std::thread::sleep(std::time::Duration::from_millis(25));
+  }
+  panic!("timeout")
+ };
+ clear();key("Test7");key("\t");key(&std::env::var("OT11_CI_PW").unwrap());
+ action(20);wait();action(91);wait();
+ assert_eq!(UI.lock().unwrap().page,20);
+ action(97);action(95);wait();
+ assert_eq!(UI.lock().unwrap().page,21);
+ action(100);wait();action(99);key("hello");action(102);wait();
+ assert!(labels().iter().any(|(_,v)|v.contains("hello")));
+ assert!(back());assert!(back());wait();
+ action(50);action(52);wait();action(93);wait();
+ assert_eq!(UI.lock().unwrap().page,24);
+ action(108);wait();assert_eq!(avatar16(),Some(1));
+ action(94);wait();key("Test8");action(109);wait();
+ assert!(labels().iter().any(|(_,v)|v.contains("Test8")));
+ println!("TEST15 TEST16 room, chat, portrait, friends through menu OK");
+}

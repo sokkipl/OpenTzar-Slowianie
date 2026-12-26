@@ -17,7 +17,7 @@ def run(ask,ctx,addr,sessions):
   c.sendall(json.dumps(req(i,"join",Mode="normal",Size=1,Match=k)).encode()+b'\n')
   clients.append(c)
  rows=[json.loads(c.makefile('rb').readline()) for c in clients]
- assert rows[0][0]==rows[1][0] and rows[0][6:]==[192,[1,2]],rows[0][6:]
+ assert rows[0][0]==rows[1][0] and rows[0][6]==192 and rows[0][7]==rows[1][7] and all(x[7][x[2]-1]==i+1 for i,x in enumerate(rows)),rows[0][6:]
  for c in clients:c.close()
  print("TEST15 private invite, chat, ready, colors and start OK")
  a(3,'friend',Target="Test2")

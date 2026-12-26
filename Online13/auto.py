@@ -105,6 +105,7 @@ try:
  sys.path.insert(0,str(base/"Online14"))
  import lobby
  lobby.run(ask,ctx,addr,sessions)
+ sp.run([str(exe_test),"test15_room_menu","--nocapture"],env=dict(env,OT15_PANEL="1"),check=True,timeout=60)
  print("Rechecking pending entry, canonical title, duplicates, loaded split, restart, unchanged Elo OK")
 finally:
  srv.terminate();srv.wait()
