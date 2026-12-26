@@ -9,3 +9,5 @@ Baza WMP-1.7.13, osobny kandydat, nie publiczny update.
 7. Powtórzyć z Pathfinding ON i OFF, rozpocząć od nowa.
 8. W zwykłej losowej potyczce AI nadal ma rozwijać gospodarkę i budować armię.
 Poinformować Kruka o wyniku i nazwie misji; testowana kopia nie zastępuje publicznej gry.
+
+9. W edytorze wybierz Przedmioty; rozwiń grupy, wybierz przedmiot i sprawdź podgląd, zapis oraz ponowne otwarcie mapy. Przy nazwach nie ma kodów technicznych.
