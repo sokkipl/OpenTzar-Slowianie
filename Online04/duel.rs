@@ -27,7 +27,7 @@ fn ot04_duel() {
             let attack=if object=="footman" {"image_attack=sl_anim_leszy_attack"}else{""};
             lib.objects.insert(object.into(),Ini::parse(format!("[comm]\nmenu={menu}\n{attack}\n[general]\nteren=1\n").as_bytes()));
         }
-        for key in ["samurai","archer","horse_archer","knight","catapult","tribal","watcher","rider"] {
+        for key in ["maceman","heavy_cavalry","archer","horse_archer","knight","catapult","tribal","watcher","rider"] {
             lib.objects.insert(key.into(),lib.objects["footman"].clone());
             let range=match key {"catapult"=>14,"archer"|"watcher"|"horse_archer"=>9,_=>0};
             c.stats.insert(("comm".into(),key.into()),Stats{range,..Default::default()});
@@ -40,7 +40,7 @@ fn ot04_duel() {
     }
     fn civ(i:usize)->u8{(i%4+1) as u8}
     fn roster(k:u8)->[usize;4]{
-        match k {4=>[149,157,152,19],3=>[9,4,10,19],_=>[3,4,8,19]}
+        match k {4=>[149,157,152,19],2=>[3,4,35,19],3=>[5,4,10,19],_=>[3,4,8,19]}
     }
     let mut ids=BTreeSet::new();
     m.diplomacy=vec![0x10;64];
