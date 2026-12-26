@@ -34,7 +34,13 @@ shutil.copyfile(Path("Online11/panel.rs"),root/"panel11.rs")
 with (root/"menu.rs").open("a") as f:f.write('\n#[path="panel11.rs"] pub mod panel11;\n')
 edit("menu.rs",'                let (title, body) = match self.screen {',"""                if self.screen==Screen::Multiplayer{
                     for (dy,text) in panel11::labels(){
-                        out.push(Text{rect:r(x+44,y+dy,406,18),text,face:Face::Small,color:color::GOLD,centered:true});
+                        if text.contains('|'){
+                            for (v,(dx,w)) in text.split('|').zip([(53,38),(91,154),(245,54),(299,75),(374,70)]){
+                                out.push(Text{rect:r(x+dx,y+dy,w,16),text:v.into(),face:Face::Small,color:if dy==75{color::GOLD}else{color::CREAM},centered:true});
+                            }
+                        }else{
+                            out.push(Text{rect:r(x+44,y+dy,406,16),text,face:Face::Small,color:color::GOLD,centered:true});
+                        }
                     }
                 }
                 let (title, body) = match self.screen {""")
@@ -111,3 +117,19 @@ edit(p,'if let Some(relations) = diplomacy.as_ref().filter(|relations| relations
 edit(p,'        for line in &said {\n            retzar::gameplay::ai::chat','        for line in said.iter().filter(|_|retzar::online::slot()==0) {\n            retzar::gameplay::ai::chat')
 
 edit(p,'        && sim.ticks * retzar::gameplay::TICK_MS >= at + retzar::gameplay::END_DELAY_MS','        && (retzar::online::ended() || sim.ticks * retzar::gameplay::TICK_MS >= at + retzar::gameplay::END_DELAY_MS)')
+
+edit("menu.rs",'                        locale.label("mainscr", "multi"),','                        panel11::title(),')
+edit("menu.rs",'''                let b = &self.art["S_SINGLERND/FRAME"];
+                blit(out, b, whole(b), rect);''','''                let b = &self.art["S_SINGLERND/FRAME"];
+                if rect.w==389 {
+                    let bw=b.width as i32;
+                    let h=b.height as i32;
+                    let mut start=0;
+                    while start<rect.w-9{
+                        let offset=if start==0{0}else{9};
+                        let len=(bw-9-offset).min(rect.w-9-start);
+                        blit(out,b,r(offset,0,len,h),r(rect.x+start,rect.y,len,h));
+                        start+=len;
+                    }
+                    blit(out,b,r(bw-9,0,9,h),r(rect.x+rect.w-9,rect.y,9,h));
+                }else{blit(out,b,whole(b),rect);}''')

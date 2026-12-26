@@ -27,7 +27,8 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
  let u=UI.lock().unwrap();
  let mut add=|id:i16,col:i32,row:i32,label:String|{
     let field=(10..15).contains(&id);
-    let w=c.add(r(x+54+col*200,y+74+row*30,if field{389}else{189},27),label,Action::RandomSize(id),if field{Style::Field}else{Style::Button("D_MSGWND/BTN")});
+    let w=c.add(r(x+54+col*200,y+74+row*29,if field{389}else{189},27),label,Action::RandomSize(id),if field{Style::Field}else{Style::Button("D_MSGWND/BTN")});
+    if id>=40{w.enabled=false;}
     if field{w.checked=Some(u.field+10==id as usize);}
  };
  if !crate::online::busy()&&u.rx.is_none(){
@@ -46,7 +47,7 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
    add(24,0,4,"Wyślij kod".into());add(25,1,4,if u.page==1{"Zarejestruj"}else{"Zmień hasło"}.into());
   }
   3=>{
-   input(4,2,"Kod pokoju");
+   if !u.ranked{input(4,2,"Kod pokoju");}else{add(40,0,2,"Limit 200 Elo".into());add(41,1,2,"Powrót do 60 s".into());}
    add(30,0,0,format!("{}v{}",u.size+1,u.size+1));add(31,1,0,if u.ranked{"Rankingowy"}else{"Zwykły"}.into());
    add(32,0,1,["Losowa nacja","Europa","Arabia","Azja","Słowianie"][u.civ].into());
    add(33,1,1,["Drużyna auto","Drużyna A","Drużyna B"][u.team].into());
@@ -59,19 +60,24 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
  }
  c.add(r(x+155,y+258,189,27),if crate::online::busy(){"Anuluj"}else if u.page==0{"Zamknij"}else{"Wstecz"}.into(),Action::Back,Style::Button("D_MSGWND/BTN"));
 }
+pub(super) fn title()->String{
+ match UI.lock().unwrap().page{
+  0=>"Logowanie",1=>"Nowe konto",2=>"Odzyskaj konto",3=>"Gra online",4=>"Ranking TOP 100",_=>"Gra LAN"
+ }.into()
+}
 pub(super) fn labels()->Vec<(i32,String)>{
  let u=UI.lock().unwrap();
  if crate::online::busy(){return vec![(125,"Oczekiwanie na graczy...".into())]}
  if u.rx.is_some(){return vec![(125,"Łączenie z serwerem...".into())]}
  let mut rows=vec![];
  if u.page==4{
-   rows.push((75,"Miejsce       Gracz       Elo       Wygrane / Porażki".into()));
+   rows.push((75,"Poz.|Gracz|Elo|Wygrane|Porażki".into()));
    for (i,p) in u.rows.iter().enumerate().skip(u.offset).take(6){
-     rows.push((93+17*(i-u.offset) as i32,format!("{}.   {}     {}      {} / {}",i+1,p["Nick"].as_str().unwrap_or("?"),p["Elo"],p["W"],p["L"])));
+     rows.push((91+16*(i-u.offset) as i32,format!("{}.|{}|{}|{}|{}",i+1,p["Nick"].as_str().unwrap_or("?"),p["Elo"],p["W"],p["L"])));
    }
    if u.rows.is_empty(){rows.push((130,"Brak rozegranych meczów".into()));}
  }
- rows.push((231,if !u.note.is_empty(){u.note.clone()}else if u.page==3{format!("{}   |   Pusty kod = gra publiczna",u.nick)}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else{String::new()}));
+ rows.push((220,if !u.note.is_empty(){u.note.clone()}else if u.page==3{if u.ranked{format!("{}   -   Automatyczny dobór według Elo",u.nick)}else{format!("{}   -   Pusty kod = gra publiczna",u.nick)}}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else if u.page==0{"Tab zmienia pole. Kliknij Zaloguj, aby wejść.".into()}else{String::new()}));
  rows
 }
 pub fn key(t:&str){
