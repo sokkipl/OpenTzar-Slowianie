@@ -18,7 +18,7 @@ edit('menu.rs','            Screen::Help | Screen::Multiplayer => {','''        
                 let (x,y)=self.dialog_at();
                 if !crate::online::busy() {
                     for i in 1..=4 {
-                        c.add(r(x+155,y+80+41*(i-1),189,27),format!("{i}v{i}   LAN"),Action::RandomSize(i as i16),Style::Button("D_MSGWND/BTN"));
+                        c.add(r(x+155,y+80+41*(i-1),189,27),format!("{i}v{i}   {}",if std::env::var_os("OT10_PORT").is_some(){"Online"}else{"LAN"}),Action::RandomSize(i as i16),Style::Button("D_MSGWND/BTN"));
                     }
                 }
                 c.add(r(x+155,y+258,189,27),locale.label("general","close"),Action::Back,Style::Button("D_MSGWND/BTN"));

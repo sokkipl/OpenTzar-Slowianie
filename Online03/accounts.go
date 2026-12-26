@@ -1,0 +1,102 @@
+package main
+
+import (
+ "crypto/pbkdf2"
+ "crypto/rand"
+ "crypto/sha256"
+ "crypto/subtle"
+ "encoding/json"
+ "math"
+ "os"
+ "regexp"
+ "sort"
+ "strings"
+ "sync"
+ "time"
+ "unicode/utf8"
+)
+
+type login struct {Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+type score struct {Nick string; Elo,W,L int}
+type account struct { Salt,Key []byte; Score score }
+type entry struct {p *player; id string; civ,team int; paired chan struct{}}
+type hub struct {
+ sync.Mutex
+ path string
+ users map[string]account
+ queues map[string][]*entry
+ busy map[string]bool
+ live map[string]string
+ attempts map[string]int
+ reset time.Time
+}
+var db hub
+var nickRE=regexp.MustCompile("^[A-Za-z][A-Za-z0-9_]{2,15}$")
+var roomRE=regexp.MustCompile("^[A-Za-z0-9_-]{12,48}$")
+var capacity=make(chan struct{},4)
+func initDB(path string)error{
+ db=hub{path:path,users:map[string]account{},queues:map[string][]*entry{},busy:map[string]bool{},live:map[string]string{}}
+ b,e:=os.ReadFile(path)
+ if os.IsNotExist(e){return nil}
+ if e!=nil{return e}
+ return json.Unmarshal(b,&db.users)
+}
+func(h *hub)save()bool{
+ b,e:=json.Marshal(h.users)
+ if e!=nil{return false}
+ f,e:=os.CreateTemp(".","ot10-*")
+ if e!=nil{return false}
+ defer os.Remove(f.Name())
+ _,e=f.Write(b)
+ if e==nil{e=f.Sync()}
+ if f.Close()!=nil||e!=nil{return false}
+ return os.Rename(f.Name(),h.path)==nil
+}
+func(h *hub)auth(a login,ip string)bool{
+ if !nickRE.MatchString(a.Nick)||utf8.RuneCountInString(a.Password)<15||len(a.Password)>512{return false}
+ id:=strings.ToLower(a.Nick)
+ h.Lock()
+ if time.Now().After(h.reset){h.attempts=map[string]int{};h.reset=time.Now().Add(time.Minute)}
+ h.attempts[ip]++;h.attempts["#"+id]++
+ blocked:=h.attempts[ip]>100||h.attempts["#"+id]>10
+ u,ok:=h.users[id]
+ h.Unlock()
+ if blocked{return false}
+ select{case capacity<-struct{}{}:defer func(){<-capacity}();default:return false}
+ if !ok{u=account{Salt:make([]byte,16),Score:score{Nick:a.Nick,Elo:1000}};rand.Read(u.Salt)}
+ k,e:=pbkdf2.Key(sha256.New,a.Password,u.Salt,600000,32)
+ if e!=nil{return false}
+ if a.Action!="register"{return ok&&subtle.ConstantTimeCompare(u.Key,k)==1}
+ h.Lock();defer h.Unlock()
+ if _,exists:=h.users[id];exists{return false}
+ u.Key=k;h.users[id]=u
+ if !h.save(){delete(h.users,id);return false}
+ return true
+}
+func(h *hub)board()[]score{
+ h.Lock();defer h.Unlock()
+ rows:=[]score{}
+ for _,u:=range h.users{if u.Score.W+u.Score.L>0{rows=append(rows,u.Score)}}
+ sort.Slice(rows,func(i,j int)bool{
+ a,b:=rows[i],rows[j];if a.Elo==b.Elo{return a.Nick<b.Nick};return a.Elo>b.Elo})
+ if len(rows)>100{return rows[:100]}
+ return rows
+}
+type game10 struct{ ids []string; roster [][2]any; ranked bool; start [][]any; replay [][]byte; bytes int; expired bool }
+func(h *hub)finish(g *game10,w int)bool{
+ h.Lock();defer h.Unlock()
+ if !g.ranked{return true}
+ n:=len(g.ids)/2
+ old:=map[string]account{}
+ diff:=0
+ for i,id:=range g.ids{old[id]=h.users[id];if i/n+1==w{diff+=old[id].Score.Elo}else{diff-=old[id].Score.Elo}}
+ delta:=max(1,int(math.Round(32/(1+math.Pow(10,float64(diff)/float64(400*n))))))
+ for i,id:=range g.ids{
+ u:=old[id]
+ if i/n+1==w{u.Score.Elo+=delta;u.Score.W++}else{u.Score.Elo-=delta;u.Score.L++}
+ h.users[id]=u
+ }
+ if !h.save(){for id,u:=range old{h.users[id]=u};return false}
+ g.ranked=false
+ return true
+}

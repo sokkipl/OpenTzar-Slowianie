@@ -2,7 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
-    token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+    roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
@@ -13,7 +13,7 @@ pub fn busy()->bool{NET.lock().unwrap().is_some()}
 pub fn slot()->u8{NET.lock().unwrap().as_ref().map_or(0,|s|s.slot)}
 pub fn join(size:usize){
 
-    *NET.lock().unwrap()=Some(Session{rx:connect(),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:format!("[\"OT09\",{}]\n",size).into_bytes(),tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{roster:vec![],replay:0,voted:false,rx:connect(),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:format!("[\"OT09\",{}]\n",size).into_bytes(),tick:0,sent:false,pending:vec![],failed:None});
  }
 fn connect()->mpsc::Receiver<Result<TcpStream,String>>{
     connect_after(0)
@@ -24,10 +24,11 @@ fn connect_after(ms:u64)->mpsc::Receiver<Result<TcpStream,String>>{
         std::thread::sleep(Duration::from_millis(ms));
         let result=(||->crate::Result<TcpStream>{
             let host=std::env::var("OT_SERVER").unwrap_or_else(|_|"127.0.0.1".into());
-            let addr=std::net::SocketAddr::new(host.parse()?,18761);
+            let addr=if let Ok(port)=std::env::var("OT10_PORT"){std::net::SocketAddr::new("127.0.0.1".parse()?,port.parse()?)}else{std::net::SocketAddr::new(host.parse()?,18761)};
             if !(addr.ip().is_loopback()||matches!(addr.ip(),std::net::IpAddr::V4(v) if v.is_private())){return Err("Tylko LAN".into())}
-            let stream=TcpStream::connect_timeout(&addr,Duration::from_secs(5))?;
+            let mut stream=TcpStream::connect_timeout(&addr,Duration::from_secs(5))?;
             stream.set_nodelay(true)?;
+            if std::env::var_os("OT10_PORT").is_some(){writeln!(stream,"{}",std::env::var("OT10_LOCAL")?)?;}
             stream.set_nonblocking(true)?;
             Ok(stream)
         })();
@@ -71,15 +72,21 @@ pub fn poll()->crate::Result<Option<Start>>{
     let Some(s)=lock.as_mut() else{return Ok(None)};
     if s.slot!=0{return Ok(None)}
     let Some(line)=s.line()? else{return Ok(None)};
-    let (seed,count,slot,key):(u64,usize,u8,String)=serde_json::from_slice(&line)?;
+    if line==b"[-3]"{return Err("Odmowa logowania, kolejki lub powrotu".into())}
+    let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64)>(&line){
+        if roster.len()!=b{return Err("Skład".into())}
+        s.roster=roster;s.replay=replay;(a,b,c,d)
+    }else{serde_json::from_slice(&line)?};
     let start=(seed,count,slot);s.token=key;
     if start.1!=s.count || !(1..=s.count as u8).contains(&start.2){return Err("Zła konfiguracja".into())}
     s.slot=start.2;
     Ok(Some(start))
 }
 pub fn setup(n:usize)->GameSetup{
+ let lock=NET.lock().unwrap();
+ let roster=lock.as_ref().map(|s|s.roster.as_slice()).unwrap_or_default();
  GameSetup{players:Some(n),human:Some(0),kingdoms:(0..n).map(|record|KingdomChoice{
-    record,color:record as u8+1,team:1+(record>=n/2) as u8,name:Some(format!("Gracz {}",record+1)),..Default::default()
+    record,color:record as u8+1,team:1+(record>=n/2) as u8,civilization:roster.get(record).map(|p|p.1),name:Some(roster.get(record).map(|p|p.0.clone()).unwrap_or_else(||format!("Gracz {}",record+1))),..Default::default()
  }).collect(),..Default::default()}
 }
 pub fn viewpoint(m:&mut MissionWorld,k:u8){
@@ -90,8 +97,8 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  let s=lock.as_mut().ok_or("Brak sesji")?;
  if s.failed.is_some(){return Ok(false)}
  let result=(||->crate::Result<bool>{
-    s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));
-    if !s.sent{
+    if s.tick>=s.replay{s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));}
+    if !s.sent && s.tick>=s.replay{
         if s.tick==0{s.last=std::time::Instant::now();}
 
         let mut h=blake3::Hasher::new();
@@ -155,6 +162,17 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         let standing=&sim.gameplay.script.kingdoms;
         if (1..=s.count).any(|p|standing[p].defeated) {
             sim.gameplay.script.over=Some((!standing[s.slot as usize].defeated,at));
+        }
+    }
+    if !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
+        let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
+        if lost(0)!=lost(1){
+            let winner=if lost(0){2}else{1};
+            let data=serde_json::to_vec(&(&m.objects,&sim.gameplay.script.kingdoms,sim.ticks))?;
+            let packet=serde_json::json!({"Tick":s.tick+1,"Hash":blake3::hash(&data).to_hex().to_string(),"Winner":winner});
+            writeln!(s.out,"{}",packet)?;
+            s.voted=true;
+            if let Some(mut extra)=s.line()?{extra.push(10);extra.append(&mut s.buf);s.buf=extra;}
         }
     }
     viewpoint(m,s.slot);

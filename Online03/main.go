@@ -136,7 +136,11 @@ func main(){
  host:=flag.String("bind","127.0.0.1","Prywatny adres IPv4")
  folder:=flag.String("duel","","Folder Tzara, start dwoch klientow")
  check:=flag.Bool("test",false,"Test lokalny")
+ addr:=flag.String("secure","","TLS address");cert:=flag.String("cert","cert.pem","TLS certificate");key:=flag.String("key","key.pem","TLS key")
+ remote:=flag.String("client","","TEST10 host:port");ca:=flag.String("ca","","CA");src:=flag.String("source",".","Game");harness:=flag.Bool("harness",false,"CI")
  flag.Parse()
+ if *remote!=""{client(*remote,*ca,*src,*harness);return}
+ if *addr!=""{secure(*addr,*cert,*key);return}
  if *check{if e:=selftest();e!=nil{log.Fatal(e)};return}
  ip:=net.ParseIP(*host)
  if ip.To4()==nil||(!ip.IsLoopback()&&!ip.IsPrivate())||(*folder!=""&&*host!="127.0.0.1"){log.Fatal("Wymagany lokalny IPv4")}

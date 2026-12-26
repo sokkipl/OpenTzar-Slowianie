@@ -9,6 +9,11 @@ fn ot04_duel() {
         std::thread::sleep(Duration::from_millis(2));
     };
     assert_eq!(count,n*2);
+    if std::env::var_os("OT10_PORT").is_some(){
+        let setup=online::setup(count);
+        for k in &setup.kingdoms{assert!(k.civilization.is_some());}
+        println!("TEAM {slot} {:?}",setup.kingdoms.iter().map(|k|(&k.name,k.team,k.civilization)).collect::<Vec<_>>());
+    }
     let (c,lib)=if let Some(root)=std::env::var_os("OT_WDT") {
         let a=GameAssets::open(std::path::Path::new(&root)).unwrap();
         (Catalog::load(&a).unwrap(),ObjectLibrary::load(&a,"grass").unwrap())
@@ -83,7 +88,7 @@ fn ot04_duel() {
     while step<12001 {
         let mut batch=vec![];
         if !sent {
-            if step==12000 {
+            if step==12000 || (step==limit-1 && std::env::var_os("OT10_END").is_some()) {
                 let mut scores=[0u64;2];
                 for i in 0..count {scores[i/n]+=sim.gameplay.score.get(&(i as u8+1)).copied().unwrap_or(0);}
                 println!("TIMER teams={scores:?} raw={:?}",sim.gameplay.score);

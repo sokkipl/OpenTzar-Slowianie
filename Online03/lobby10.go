@@ -1,0 +1,79 @@
+package main
+import(
+ "net"
+ "strings"
+ "time"
+ "encoding/json"
+ "crypto/tls"
+ "bufio"
+ "strconv"
+ "log"
+)
+func secure(addr,cert,key string){
+ pair,e:=tls.LoadX509KeyPair(cert,key);if e!=nil{log.Fatal(e)}
+ if e=initDB("accounts10.json");e!=nil{log.Fatal(e)}
+ l,e:=tls.Listen("tcp",addr,&tls.Config{Certificates:[]tls.Certificate{pair},MinVersion:tls.VersionTLS13})
+ if e!=nil{log.Fatal(e)}
+ log.Print("TEST10 TLS ",l.Addr())
+ for{c,e:=l.Accept();if e!=nil{return};go db.accept(c)}
+}
+func reject(p *player){p.send([]int{-3});p.close()}
+func(h *hub)accept(c net.Conn){
+ p:=&player{c,bufio.NewReaderSize(c,131072),make(chan []byte,128),make(chan struct{}),make(chan struct{})}
+ c.SetDeadline(time.Now().Add(10*time.Second))
+ b,e:=p.r.ReadSlice('\n')
+ if e!=nil||len(b)>2048{p.close();return}
+ var v []json.RawMessage
+ var op string
+ if json.Unmarshal(b,&v)==nil&&len(v)==3&&json.Unmarshal(v[0],&op)==nil&&op=="resume09"{resume09(p,v);return}
+ var a login
+ ip,_,_:=net.SplitHostPort(c.RemoteAddr().String())
+ if json.Unmarshal(b,&a)!=nil||!h.auth(a,ip){reject(p);return}
+ id:=strings.ToLower(a.Nick)
+ c.SetDeadline(time.Time{})
+ switch a.Action{
+ case "register","board":p.send(h.board());p.close();return
+ case "back":
+ h.Lock();key:=h.live[id];h.Unlock()
+ if key==""{reject(p);return}
+ raw,_:=json.Marshal(key)
+ resume09(p,[]json.RawMessage{nil,raw,[]byte("-1")});return
+ case "join":
+ default:reject(p);return
+ }
+ n:=a.Size
+ if n<1||n>4||a.Civ<0||a.Civ>4||a.Team<0||a.Team>2||
+ (a.Mode!="normal"&&a.Mode!="ranked")||(a.Room!=""&&!roomRE.MatchString(a.Room))||
+ (a.Mode=="ranked"&&(a.Team!=0||a.Room!="")){reject(p);return}
+ key:=a.Mode+strconv.Itoa(n)+"/"+a.Room
+ h.Lock()
+ if h.busy[id]{h.Unlock();reject(p);return}
+ q:=h.queues[key]
+ count:=[3]int{}
+ for _,x:=range q{count[x.team]++}
+ if a.Team!=0&&count[a.Team]>=n{h.Unlock();reject(p);return}
+ x:=&entry{p,id,a.Civ,a.Team,make(chan struct{})}
+ h.busy[id]=true
+ go p.read()
+ q=append(q,x)
+ if len(q)<2*n{
+ h.queues[key]=q;h.Unlock()
+ select{case <-x.paired:return;case <-p.done:case <-time.After(5*time.Minute):}
+ h.Lock();defer h.Unlock()
+ for i,y:=range h.queues[key]{if x==y{qq:=h.queues[key];h.queues[key]=append(qq[:i],qq[i+1:]...);if len(qq)==1{delete(h.queues,key)};delete(h.busy,id);p.close();break}}
+ return
+ }
+ delete(h.queues,key)
+ var teams [3][]*entry
+ for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
+ for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
+ g:=&game10{ranked:a.Mode=="ranked"}
+ var ps []*player
+ for _,y:=range append(teams[1],teams[2]...){
+ ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
+ }
+ h.Unlock()
+ run09(ps,g)
+ h.Lock();defer h.Unlock()
+ for _,id:=range g.ids{delete(h.busy,id);delete(h.live,id)}
+}

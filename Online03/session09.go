@@ -10,7 +10,7 @@ import (
 )
 
 const historySize=1500
-type packet09 struct { Tick int; Hash string; Orders []json.RawMessage }
+type packet09 struct { Tick int; Winner int; Hash string; Orders []json.RawMessage }
 type event09 struct { i int; p *player; input *packet09; resume bool; from int }
 type match09 struct { events chan event09; done chan struct{} }
 type ticket09 struct { m *match09; i int }
@@ -19,7 +19,7 @@ var tickets sync.Map
 func resume09(p *player,h []json.RawMessage){
  var key string
  var t int
- if len(h)!=3||json.Unmarshal(h[1],&key)!=nil||json.Unmarshal(h[2],&t)!=nil||t<0{p.close();return}
+ if len(h)!=3||json.Unmarshal(h[1],&key)!=nil||json.Unmarshal(h[2],&t)!=nil||t< -1{p.close();return}
  entry,ok:=tickets.Load(key)
  if !ok{p.send([]any{-2});p.close();return}
  v:=entry.(ticket09)
@@ -78,7 +78,10 @@ func (s *seat09) push(line []byte){
  if s.p==nil{return}
  select{case s.out<-line: default:s.disconnect()}
 }
-func play09(q []*player){
+func play09(q []*player){run09(q,nil)}
+func run09(q []*player,g *game10){
+ votes:=make(map[int]int)
+ winner,end:=0,-1
  m:=match09{make(chan event09,256),make(chan struct{})}
  seats:=make([]seat09,len(q))
  defer func(){close(m.done); for i:=range seats{tickets.Delete(seats[i].key);seats[i].disconnect()}}()
@@ -91,7 +94,13 @@ func play09(q []*player){
   seats[i]=seat09{last:-1,lead:2,key:key}
   tickets.Store(key,ticket09{&m,i})
   m.attach(&seats[i],p,i)
-  if p.send([]any{seed,len(q),i+1,key})!=nil{return}
+  start:=[]any{seed,len(q),i+1,key}
+  if g!=nil{
+   start=append(start,g.roster,0)
+   g.start=append(g.start,start)
+   db.Lock();db.live[g.ids[i]]=key;db.Unlock()
+  }
+  if p.send(start)!=nil{return}
  }
  tick:=0
  future:=map[int][]any{}
@@ -105,12 +114,30 @@ func play09(q []*player){
  case ev:=<-m.events:
   s:=&seats[ev.i]
   if ev.resume{
+   if ev.from<0&&(g==nil||g.expired){reject(ev.p);continue}
    if s.ai||ev.from>tick||tick-ev.from>historySize||s.p==nil&&!time.Now().Before(s.until){
     ev.p.send([]any{-2});ev.p.close();continue
    }
    s.disconnect()
+   if ev.from<0{
+    start:=g.start[ev.i];start[5]=tick
+    ev.p.SetWriteDeadline(time.Now().Add(20*time.Second))
+    if ev.p.send(start)!=nil{ev.p.close();continue}
+    ev.from=tick
+   }
    go ev.p.read()
    m.attach(s,ev.p,ev.i)
+   if g!=nil&&g.start[ev.i][5]==tick&&tick>0{
+    replay:=g.replay[:len(g.replay):len(g.replay)]
+    out:=s.out
+    s.out=make(chan []byte,historySize+64)
+    next:=s.out
+    go func(){
+     for _,b:=range replay{select{case out<-b:case <-ev.p.stop:return}}
+     for{select{case b:=<-next:select{case out<-b:case <-ev.p.stop:return};case <-ev.p.stop:return}}
+    }()
+    g.start[ev.i][5]=0
+   }
    for j:=ev.from;j<tick;j++{s.push(history[j%historySize])}
    log.Printf("RESUME slot=%d replay=%d",ev.i+1,tick-ev.from)
    continue
@@ -119,6 +146,14 @@ func play09(q []*player){
   in:=ev.input
   if in==nil{s.disconnect();continue}
   t:=in.Tick
+  if g!=nil&&in.Winner!=0{
+   if t>tick||t<1||in.Winner<1||in.Winner>2||len(in.Hash)!=64{return}
+   if end<0{end=t;winner=in.Winner;hashes[-1]=in.Hash}
+   if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT");return}
+   votes[ev.i]=winner
+   if len(votes)==len(q){log.Print("CONSENSUS ",winner," saved=",db.finish(g,winner));return}
+   continue
+  }
   if t<=s.last{continue}
   if t>tick||tick-t>=historySize||t%20==0&&len(in.Hash)!=64{s.disconnect();continue}
   s.heard=time.Now()
@@ -157,12 +192,16 @@ func play09(q []*player){
    if s.ai{state=2}else{active=true;if s.p==nil{state=1}}
    status[i]=[4]int{s.rtt,s.lead,state,s.last}
   }
-  if !active{return}
+  if !active||end>=0&&tick>end+1200{return}
   batch:=future[tick]
   if batch==nil{batch=[]any{}}
   line,err:=json.Marshal([]any{tick,batch,status})
   if err!=nil||len(line)>1100000{return}
   line=append(line,10)
+  if g!=nil&&!g.expired{
+   g.bytes+=len(line)
+   if g.bytes>64<<20||tick>=144000{g.replay=nil;g.expired=true}else{g.replay=append(g.replay,line)}
+  }
   history[tick%historySize]=line
   sent[tick%historySize]=time.Now()
   for i:=range seats{seats[i].push(line)}
