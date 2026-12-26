@@ -24,17 +24,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          git merge-base --is-ancestor 4140878d2ec2fa2510b56e46253a9fbc008e1117 HEAD
+          git merge-base --is-ancestor 4810c8d16a54e52dd690b6f43ae47386ef58f9e3 HEAD
           if($LASTEXITCODE){throw 'Wrong test base'}
-          $changes=@(git diff --name-only 4140878d2ec2fa2510b56e46253a9fbc008e1117 HEAD)
+          $changes=@(git diff --name-only 4810c8d16a54e52dd690b6f43ae47386ef58f9e3 HEAD)
           if($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/wmp-1714[.]yml|campaign_guard_public/[^/]+)$'}).Count -gt 0){throw 'Unexpected publication scope'}
           if((Get-Content campaign_guard_public/READY -Raw).Trim() -ne 'PUBLISH-1714'){throw 'Missing publication marker'}
-          $run=gh api repos/${{ github.repository }}/actions/runs/51954763289 | ConvertFrom-Json
-          if($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.head_sha -ne '4140878d2ec2fa2510b56e46253a9fbc008e1117'){throw 'Candidate tests not successful'}
+          $run=gh api repos/${{ github.repository }}/actions/runs/51956985516 | ConvertFrom-Json
+          if($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.head_sha -ne '4810c8d16a54e52dd690b6f43ae47386ef58f9e3'){throw 'Candidate tests not successful'}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
-          run-id: 51954763289
+          run-id: 51956985516
           name: Campaign-Guard-SI-TEST01
           path: tested
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
