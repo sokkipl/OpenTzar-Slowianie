@@ -29,8 +29,8 @@
       "after": "c2e1ae654823c2d04f28dd1731bc622dff4ec623e65b306ae162f00b1539ac2f"
     },
     "src/gameplay/movement.rs": {
-      "before": "6991772d51903a9d687ae4f5e3692901841ad6636e3ca762380aa0fd155662ad",
-      "after": "d356d5f5eb68ef4314ab7d6d6bb25af47e8ca3415d354635e334ec55450f5b4a"
+      "before": "166ddedb47e972962a94e563f7a920abe71e48492fb0a68767653f3d0276336c",
+      "after": "30bd00d4900dc9b8da7dd0f9d88d4f64e5e62db503bf99bf3a6bb1d1e6ae9ff9"
     },
     "src/gameplay/perf_p0.rs": {
       "before": null,
@@ -71,7 +71,7 @@
     "src/world/editor_catalog/templates.rs": "dbe0324fa7e579902a13db486fb99c97869ba14e6060a885df0fb9d42c6a4b2e",
     "src/main.rs": "1c209c0c12bde2ae1483e5f5aea5cc09ed951327cdd08246f04c49c14cef9b2d",
     "src/wrota.rs": "1b1e0b38843b8d4db9560e148f3eb5b27b4b806c3ba4b045046f36403c7c9121",
-    "src/gameplay/pathing.rs": "8691a88880f0343453ce95f9e8c876a285011f0b99e8c6bfa12b69b0af0b8ff9"
+    "src/gameplay/pathing.rs": "280a73ac537c93fa28445c9f335cda67726c31dcbcf3c04ba75cb83338559a89"
   },
-  "payload_sha256": "11037cb804cb010f2950b9e5386e2b0edd6058bb27f1ce1d0dc7c0574f46d39f"
+  "payload_sha256": "b13b123cf6add2cf2e37cd4a231d65bf2f03550445a38c270bfc249e3d19f3dc"
 }
