@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: test-campaign-guard-ai
+  group: test-campaign-guard-ai-items
   cancel-in-progress: false
 jobs:
   game:
@@ -60,6 +60,8 @@ jobs:
           if ($LASTEXITCODE) {throw 'Approved FIX6 source overlay mismatch'}
           python campaign_guard/apply.py
           if ($LASTEXITCODE) {throw 'Guard patch mismatch'}
+          python campaign_guard/apply_items.py
+          if ($LASTEXITCODE) {throw 'Item catalogue patch mismatch'}
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -100,7 +102,7 @@ jobs:
         shell: pwsh
         run: |
           cd build-editor/src
-          foreach ($case in @('campaign_guard_ai_off', 'relations_merge_like_the_native_negotiation', 'forest1710_', 'magic165_', 'patch173_', 'review174_', 'candidate175_', 'world::slavic_light::', 'editor_', 'polish_native_terrain_names_are_not_windows_1252_mojibake', 'ghost_keeps_transparent_pixels_and_relief')) {
+          foreach ($case in @('editor_item_catalog_keeps_native_order_and_friendly_names', 'campaign_guard_ai_off', 'relations_merge_like_the_native_negotiation', 'forest1710_', 'magic165_', 'patch173_', 'review174_', 'candidate175_', 'world::slavic_light::', 'editor_', 'polish_native_terrain_names_are_not_windows_1252_mojibake', 'ghost_keeps_transparent_pixels_and_relief')) {
             cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib $case -- --test-threads=1 | Tee-Object -FilePath tests.log
             if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '... ok' -Quiet)) {throw "Regression $case"}
           }
@@ -112,6 +114,8 @@ jobs:
           Remove-Item Env:OT_PF_MOD
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_ -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Editor UI regressions'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_item_tree_keeps_every_brush_and_group_index -- --test-threads=1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '1 passed' -Quiet)) {throw 'Item tree regression'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar native_anchor_follows_cell_without_changing_size -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Placement ghost anchor regression'}
           cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
