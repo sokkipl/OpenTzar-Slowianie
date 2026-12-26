@@ -10,7 +10,18 @@ struct Panel {
  rx:Option<mpsc::Receiver<(String,Value)>>
 }
 static UI:LazyLock<Mutex<Panel>>=LazyLock::new(||Mutex::new(Panel::default()));
-pub fn clear(){*UI.lock().unwrap()=Panel::default();}
+fn logout(u:&mut Panel){
+ if !u.session.is_empty(){
+  let req=json!({"Action":"logout","Nick":u.nick,"Session":u.session});
+  std::thread::spawn(move||{if let Ok(mut c)=crate::online::bridge(){
+    let _=c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let _=writeln!(c,"{req}");
+    let _=std::io::BufReader::new(c).read_line(&mut String::new());
+  }});
+ }
+ *u=Panel::default();
+}
+pub fn clear(){logout(&mut UI.lock().unwrap());}
 fn short(s:&str,n:usize)->String{s.chars().skip(s.chars().count().saturating_sub(n)).collect()}
 pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
  let u=UI.lock().unwrap();
@@ -60,7 +71,7 @@ pub(super) fn labels()->Vec<(i32,String)>{
    }
    if u.rows.is_empty(){rows.push((130,"Brak rozegranych meczów".into()));}
  }
- rows.push((231,if !u.note.is_empty(){u.note.clone()}else if u.page==3{format!("{}   |   Pusty kod = gra publiczna",u.nick)}else{String::new()}));
+ rows.push((231,if !u.note.is_empty(){u.note.clone()}else if u.page==3{format!("{}   |   Pusty kod = gra publiczna",u.nick)}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else{String::new()}));
  rows
 }
 pub fn key(t:&str){
@@ -80,7 +91,7 @@ pub fn back()->bool{
  let mut u=UI.lock().unwrap();
  if crate::online::busy(){crate::online::cancel();return true}
  if u.page==0{*u=Panel::default();return false}
- if u.page==4{u.page=3;u.field=4;}else{*u=Panel::default();}
+ if u.page==4{u.page=3;u.field=4;}else{logout(&mut u);}
  true
 }
 pub fn action(id:i16){
@@ -95,7 +106,7 @@ pub fn action(id:i16){
   31=>{u.ranked=!u.ranked;u.team=0;u.values[4].clear();return}
   32=>{u.civ=(u.civ+1)%5;return}
   33=>{if !u.ranked{u.team=(u.team+1)%3}return}
-  37=>{*u=Panel::default();return}
+  37=>{logout(&mut u);return}
   38=>{u.offset=u.offset.saturating_sub(6);return}
   39=>{if u.offset+6<u.rows.len(){u.offset+=6}return}
   _=>{}

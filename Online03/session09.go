@@ -205,7 +205,8 @@ func run09(q []*player,g *game10){
    if w<0{log.Print("BOTH LEFT");return}
    if w>0{
     ok:=db.finish(g,w);log.Print("FORFEIT winner=",w," saved=",ok)
-    for i:=range seats{if ok{seats[i].push([]byte("[-6]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
+    notice,_:=json.Marshal([]int{-6,w})
+    for i:=range seats{if ok{seats[i].push(append(notice,10))}else{seats[i].push([]byte("[-5]\n"))}}
     time.Sleep(time.Second/4)
     return
    }

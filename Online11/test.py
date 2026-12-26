@@ -101,6 +101,16 @@ try:
  board=ask(req(5));print(board)
  assert len(board)==8 and sum(x['W'] for x in board)==sum(x['L'] for x in board)==5 and sum(x['Elo'] for x in board)==8000
  assert pw not in Path('accounts11.json').read_text()
+ pair=[]
+ for nick in ("Test5","Test6"):
+  pair.append(sp.Popen([str(base/("duel.exe" if os.name=="nt" else "duel")),"menu11_extra::pair11","--nocapture","--test-threads=1"],stdout=sp.PIPE,env=dict(os.environ,OT11_PLAYER=nick,OT11_CI_PW=pw),text=True))
+ starts=[]
+ for client in pair:
+  output=client.communicate(timeout=50)[0]
+  assert client.returncode==0 and "PAIR11 " in output,output
+  starts.append(output.split('PAIR11 ')[1].splitlines()[0].split())
+ assert starts[0][0]==starts[1][0] and sorted(x[1] for x in starts)==['1','2']
+ print("Menu login, TOP 100 paging, both players entered same seed",starts)
  forfeit.walkover(req,ask,ctx)
  new=ask(req(6))
  for nick,field in [('Test2','L'),('Test3','W')]:

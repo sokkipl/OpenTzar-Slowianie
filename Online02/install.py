@@ -109,3 +109,5 @@ edit(p,'            script_reply(world, scene, &mut sim, &game);\n            le
             if !paused && !online {''')
 edit(p,'if let Some(relations) = diplomacy.as_ref().filter(|relations| relations.len() == 64) {','if retzar::online::slot()==0 && let Some(relations) = diplomacy.as_ref().filter(|relations| relations.len() == 64) {')
 edit(p,'        for line in &said {\n            retzar::gameplay::ai::chat','        for line in said.iter().filter(|_|retzar::online::slot()==0) {\n            retzar::gameplay::ai::chat')
+
+edit(p,'        && sim.ticks * retzar::gameplay::TICK_MS >= at + retzar::gameplay::END_DELAY_MS','        && (retzar::online::ended() || sim.ticks * retzar::gameplay::TICK_MS >= at + retzar::gameplay::END_DELAY_MS)')

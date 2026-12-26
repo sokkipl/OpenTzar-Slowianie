@@ -92,6 +92,7 @@ pub fn poll()->crate::Result<Option<Start>>{
     let Some(s)=lock.as_mut() else{return Ok(None)};
     if s.slot!=0{return Ok(None)}
     let Some(line)=s.line()? else{return Ok(None)};
+    if line==b"[-7]"{return Err("Blokada rankingu po wyjściu (5 minut)".into())}
     if line==b"[-3]"{return Err("Odmowa logowania, kolejki lub powrotu".into())}
     let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64)>(&line){
         if roster.len()!=b{return Err("Skład".into())}
@@ -152,7 +153,14 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
             return Ok(false);
         }
     };
-    if line==b"[-6]"{return Err("Walkower: przekroczono czas powrotu".into())}
+    if line==b"[-6,1]"||line==b"[-6,2]"{
+        let team=1+(s.slot as usize-1)/(s.count/2);
+        let won=team==(line[4]-b'0') as usize;
+        sim.gameplay.script.over=Some((won,sim.ticks*gameplay::TICK_MS));
+        sim.gameplay.script.end_text=if won{"Wygrana walkowerem"}else{"Przegrana walkowerem"}.to_owned();
+        s.failed=Some("Walkower".into());
+        return Ok(false)
+    }
     if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
     if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
     if line==b"[-1]"{return Err("Utrata synchronizacji".into())}
@@ -229,3 +237,5 @@ pub fn interrupt_test(){
  let lock=NET.lock().unwrap();
  lock.as_ref().unwrap().socket.as_ref().unwrap().shutdown(std::net::Shutdown::Both).unwrap();
 }
+
+pub fn ended()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|matches!(s.failed.as_deref(),Some("Walkower"|"Mecz zakończony")))}

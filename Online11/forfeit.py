@@ -14,7 +14,9 @@ def walkover(req,ask,ctx):
  before=time.monotonic();a.close();x.close()
  while True:
   row=json.loads(b.readline())
-  if row==[-6]:break
+  if row[0]==-6:
+   assert row[1] in (1,2)
+   break
   assert row[0]<1350
   send(y,row[0]+1)
  elapsed=time.monotonic()-before

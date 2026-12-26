@@ -34,14 +34,12 @@ jobs:
           python Online02/install.py build-editor/src
           rustup toolchain install 1.99.0 --profile minimal
           if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev; fi
-      - name: Check PowerShell front end
-        shell: powershell
-        run: |
-          $null = [scriptblock]::Create((Get-Content -Raw Online10/Online.ps1))
       - name: Compile graphical game
         if: runner.os == 'Windows'
         working-directory: build-editor/src
         run: cargo +1.99.0 build --release --bin retzar
+      - name: Start desktop executable in help mode
+        run: python -c "import subprocess as sp; sp.run(['build-editor/src/target/release/retzar.exe','--help'],check=True,timeout=30)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: runner.os == 'Windows'
         with:

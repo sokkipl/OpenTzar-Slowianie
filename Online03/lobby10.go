@@ -39,6 +39,9 @@ func(h *hub)accept(c net.Conn){
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
+ case "logout":
+  h.Lock();delete(h.sessions,a.Session);h.Unlock()
+  p.send([]int{1});p.close();return
  case "login":
   token:=rand.Text()
   h.Lock()
