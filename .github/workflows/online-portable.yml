@@ -1,0 +1,57 @@
+name: Online TEST03 portable relay
+on:
+  push:
+    branches: [test/online-server-03]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Online03
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile static server
+        run: |
+          go version
+          gofmt -w main.go selftest.go
+          go vet ./...
+          if ($LASTEXITCODE) { exit 1 }
+          go build -trimpath -ldflags="-s -w" -o OpenTzarServer.exe .
+      - name: Standalone test without developer tools in PATH
+        run: |
+          $env:PATH="$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:PYTHONHOME,Env:PYTHONPATH -ErrorAction SilentlyContinue
+          .\OpenTzarServer.exe -test
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash OpenTzarServer.exe
+      - name: Verify twin launch with two dummy clients
+        run: |
+          $ErrorActionPreference='Stop'
+          $cs='using System; using System.IO; class Stub {static void Main(string[] a){if(a.Length!=7 || a[0]!="--skip-intro" || a[1]!="--source" || a[3]!="--root" || a[5]!="--screen" || a[6]!="Multiplayer" || Environment.GetEnvironmentVariable("OT_SERVER")!="127.0.0.1") Environment.Exit(7); File.WriteAllText(Path.Combine(a[4],"ready.txt"),a[2]);}}'
+          $cs | Set-Content stub.cs -Encoding ASCII
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /out:OpenTzar.exe stub.cs
+          if ($LASTEXITCODE) {exit 1}
+          $folder=(New-Item -ItemType Directory 'Test z odstepem').FullName
+          cmd /c TEST_1v1.cmd "$folder"
+          if (!(Test-Path Gracz1/ready.txt) -or !(Test-Path Gracz2/ready.txt)) {throw 'Missing clients'}
+          foreach ($n in 1,2) { if ((Get-Content "Gracz$n/ready.txt") -ne $folder) {throw 'Wrong source'} }
+      - name: Cross compile same server for local WDT checks
+        run: |
+          $env:GOOS='linux'
+          go build -trimpath -ldflags="-s -w" -o relay-linux .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenTzarServer-TEST03
+          path: |
+            Online03/OpenTzarServer.exe
+            Online03/relay-linux
+          if-no-files-found: error
+          retention-days: 7
