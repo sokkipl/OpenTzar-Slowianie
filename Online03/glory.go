@@ -65,7 +65,7 @@ func key12(v Run12)string{return fmt.Sprint(v.Map,"/",v.Digest,"/",v.Version,v.D
 func faster(a,b Run12)bool{return a.Ticks<b.Ticks||a.Ticks==b.Ticks&&a.Score>b.Score}
 var hash12=regexp.MustCompile("^[0-9a-f]{64}$")
 func valid12(v Run12)bool{
- return v.Version==12&&v.Kind>=0&&v.Kind<2&&v.Difficulty>=0&&v.Difficulty<=2&&v.Ticks>0&&v.Ticks<=17280000&&v.Score<=1e12&&!v.Cheats&&hash12.MatchString(v.Map)&&hash12.MatchString(v.Digest)&&len([]rune(v.Title))<=50&&strings.TrimSpace(v.Title)!=""&&!strings.Contains(v.Title,"|")&&strings.IndexFunc(v.Title,unicode.IsControl)<0
+ return (v.Version==12||v.Version==13)&&v.Kind>=0&&v.Kind<2&&v.Difficulty>=0&&v.Difficulty<=2&&v.Ticks>0&&v.Ticks<=17280000&&v.Score<=1e12&&!v.Cheats&&hash12.MatchString(v.Map)&&hash12.MatchString(v.Digest)&&len([]rune(v.Title))<=50&&strings.TrimSpace(v.Title)!=""&&!strings.Contains(v.Title,"|")&&strings.IndexFunc(v.Title,unicode.IsControl)<0
 }
 func find12(u account,match string)*Battle{
  for i:=range u.History{if u.History[i].Match==match{return &u.History[i]}}
@@ -130,12 +130,19 @@ func(h *hub)social(id string,a login)any{
   r:=a.Run
   if !valid12(r){return msg("Nieprawidłowy wynik lub użyto kodów")}
   pending:=0
+  if a.verified{
+   v.Solo=slices.DeleteFunc(v.Solo,func(x Run12)bool{
+    return key12(x)==key12(r)&&!faster(x,r)&&(x.Status=="Oczekuje"||x.Status=="Uznano"&&faster(r,x))
+   })
+  }
   for _,x:=range v.Solo{
    if x.Status=="Oczekuje"{pending++}
-   if key12(x)==key12(r)&&!faster(r,x)&&x.Status!="Odrzucono"{return msg("Ten sam lub lepszy wynik już istnieje")}
+   if key12(x)==key12(r)&&!faster(r,x)&&x.Status!="Odrzucono"&&(!a.verified||x.Status!="Oczekuje"){return msg("Ten sam lub lepszy wynik już istnieje")}
   }
-  if pending>=20{return msg("Limit 20 oczekujących wyników")}
-  r.ID=rand.Text();r.Status="Oczekuje";v.Solo=append(v.Solo,r);note="Wynik czeka na weryfikację"
+  if !a.verified&&pending>=20{return msg("Limit 20 oczekujących wyników")}
+  r.ID=rand.Text();r.Status="Oczekuje";note="Wynik czeka na weryfikację"
+  if a.verified{r.Status="Uznano";note="Potwierdzono! Wynik jest w rankingu"}
+  v.Solo=append(v.Solo,r)
  case "appeal":
   if b==nil||now-b.Decided>=7*day||b.Status!="Potwierdzono"&&b.Status!="Ostrzeżenie"{return msg("Brak możliwości odwołania")}
   b.Status="Odwołanie";note="Przyjęto odwołanie"

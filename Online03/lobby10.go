@@ -15,7 +15,7 @@ func secure(addr,cert,key string){
  if e=initDB("accounts11.json");e!=nil{log.Fatal(e)}
  l,e:=tls.Listen("tcp",addr,&tls.Config{Certificates:[]tls.Certificate{pair},MinVersion:tls.VersionTLS13})
  if e!=nil{log.Fatal(e)}
- log.Print("TEST12 TLS ",l.Addr())
+ log.Print("TEST13 TLS ",l.Addr())
  for{c,e:=l.Accept();if e!=nil{return};go db.accept(c)}
 }
 func reject(p *player){p.send([]int{-3});p.close()}
@@ -45,7 +45,9 @@ func(h *hub)accept(c net.Conn){
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
- case "profile","glory","recent","cases","mine","submit","appeal","report","praise":
+ case "submit":
+  p.send(h.submit13(p,id,a));p.close();return
+ case "profile","glory","recent","cases","mine","appeal","report","praise":
   c.SetDeadline(time.Now().Add(10*time.Second))
   p.send(h.social(id,a));p.close();return
  case "logout":

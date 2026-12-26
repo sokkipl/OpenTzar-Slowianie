@@ -1,0 +1,46 @@
+use retzar::{assets::GameAssets,gameplay::Catalog,menu::Selection,world::{GameRules,GameSetup,ObjectLibrary},scenario::ScenarioCatalog,replay13::{Run,Proof},game,Result};
+use std::{io::Read,path::Path,sync::Arc,collections::BTreeMap};
+#[derive(serde::Deserialize)]
+#[serde(rename_all="PascalCase")]
+struct Input {run:Run,proof:Proof}
+fn verify(root:&Path)->Result<String>{
+ let mut data=Vec::new();
+ std::io::stdin().take(2_010_000).read_to_end(&mut data)?;
+ let Input{run:r,proof:p}=serde_json::from_slice(&data)?;
+ if r.kind>1||r.version!=13||r.difficulty>2||r.cheats{return Err("header".into())}
+ let maps=ScenarioCatalog::load(root)?;
+ let matching=|id:&str|blake3::hash(id.as_bytes()).to_hex().as_str()==r.map;
+ let (campaign,index,sc)=if r.kind==0{
+  maps.campaigns.iter().enumerate().find_map(|(i,c)|c.missions.iter().enumerate()
+   .find(|(_,s)|matching(&s.id)).map(|(j,s)|(Some(i),j,s))).ok_or("campaign")?
+ }else{maps.missions.iter().enumerate().find(|(_,s)|matching(&s.id)).map(|(j,s)|(None,j,s)).ok_or("map")?};
+ let selection=Selection::Scenario{campaign,mission:index};
+ let assets=GameAssets::open(root)?;
+ let mut rules=GameRules::from_header(&sc.container()?.get(&sc.header)?);
+ rules.difficulty=r.difficulty;
+ let mut setup=GameSetup{options:Some(rules),..Default::default()};
+ if campaign.is_none(){
+  let original=game::open(&assets,&selection,Some(sc.clone()),None)?;
+  setup.human=Some(original.mission.player() as usize-1);
+ }
+ let game::Opened{mut grid,mut mission,biome,container,title,..}=game::open(&assets,&selection,Some(sc.clone()),Some(&setup))?;
+ let src=container.ok_or("source")?;
+ let mut entries=BTreeMap::new();
+ for e in &src.entries{entries.insert(e.name.clone(),Arc::new(src.read(e.inode)?));}
+ let lib=ObjectLibrary::load(&assets,&biome)?;
+ let climate=retzar::terrain::Climate::load(&assets,&biome)?;
+ game::start_with_assets(&assets,&mut mission,&grid,&lib,&biome,&selection,Some(&setup),climate)?;
+ let mut sim=mission.simulation.take().ok_or("simulation")?;
+ let canonical=retzar::menu::panel11::result12(&sim,&mission,&entries,&title,&sc.id,campaign.is_some(),0);
+ if canonical["Digest"].as_str()!=Some(r.digest.as_str()){return Err("digest".into())}
+ let c=Catalog::load(&assets)?;
+ retzar::replay13::replay(&mut sim,&mut mission,&mut grid,&lib,&c,&r,&p)?;
+ Ok(canonical["Title"].as_str().ok_or("title")?.to_owned())
+}
+fn main(){
+ let Some(root)=std::env::args_os().nth(1)else{std::process::exit(2)};
+ match verify(Path::new(&root)){
+  Ok(title)=>println!("{}",serde_json::json!({"Verified":true,"Title":title})),
+  Err(e)=>{eprintln!("Unverified: {e}");std::process::exit(1)}
+ }
+}

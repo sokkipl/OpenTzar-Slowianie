@@ -17,7 +17,7 @@ import (
  "unicode/utf8"
 )
 
-type login struct {Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+type login struct {Bytes int; verified bool; Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
 type score struct {Nick string; Elo,W,L int; Title string; Points int;Counts [4]int}
 type account struct {Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
 type entry struct {p *player; id string; civ,team int; paired chan struct{}}
