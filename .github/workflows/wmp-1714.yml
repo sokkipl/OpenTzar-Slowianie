@@ -1,0 +1,238 @@
+name: OpenTzar WMP-1.7.14 campaign AI correction
+on:
+  push:
+    branches: [fix/campaign-guard-ai-test01]
+    paths: ['campaign_guard_public/READY']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: public-game-b3-release
+  cancel-in-progress: false
+jobs:
+  game:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact successful candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          git merge-base --is-ancestor d5246bfb5b8d9d4234755f634d4f5503b8a79ed0 HEAD
+          if($LASTEXITCODE){throw 'Wrong test base'}
+          $changes=@(git diff --name-only d5246bfb5b8d9d4234755f634d4f5503b8a79ed0 HEAD)
+          if($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/wmp-1714[.]yml|campaign_guard_public/[^/]+)$'}).Count -gt 0){throw 'Unexpected publication scope'}
+          if((Get-Content campaign_guard_public/READY -Raw).Trim() -ne 'PUBLISH-1714'){throw 'Missing publication marker'}
+          $run=gh api repos/${{ github.repository }}/actions/runs/51954488600 | ConvertFrom-Json
+          if($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.head_sha -ne 'd5246bfb5b8d9d4234755f634d4f5503b8a79ed0'){throw 'Candidate tests not successful'}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51954488600
+          name: Campaign-Guard-SI-TEST01
+          path: tested
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Package exact reviewed executable and run final checks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download launcher-public-channel -p update.json -O previous.json
+          if($LASTEXITCODE){throw 'Could not verify old channel'}
+          gh release download wmp-public-1-7-13 -p OpenTzar_WMP_1_7_13_Windows_x64.zip -O previous.zip --clobber
+          if($LASTEXITCODE){throw 'Base ZIP missing'}
+          python campaign_guard_public/pack.py
+          if($LASTEXITCODE){throw 'Candidate mismatch'}
+          python campaign_guard_public/channel.py --previous previous.json --zip OpenTzar_WMP_1_7_14_Windows_x64.zip --tag wmp-public-1-7-14 --version WMP-1.7.14 --channel PUBLICZNY --channel-tag launcher-public-channel --out channel
+          if($LASTEXITCODE){throw 'Manifest error'}
+          Expand-Archive -LiteralPath OpenTzar_WMP_1_7_14_Windows_x64.zip -DestinationPath exact-game
+          $exe=(Resolve-Path exact-game/OpenTzar.exe).Path
+          $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if($result.ExitCode -ne 0){throw "Game validation without gates failed"}
+          if(!(Test-Path exact-game/runtime-art-v1.ok)){throw 'Missing game validation marker'}
+          Remove-Item exact-game/runtime-art-v1.ok
+          $env:OT_MAGIC_GATEWAYS=(Resolve-Path exact-game/Mods/MagiczneWrota).Path
+          $result=Start-Process $exe -WorkingDirectory (Resolve-Path exact-game).Path -ArgumentList '--ot-check-assets' -Wait -PassThru
+          if($result.ExitCode -ne 0){throw 'Gate pack validation failed'}
+          Remove-Item Env:OT_MAGIC_GATEWAYS
+          if($result.ExitCode -ne 0 -or !(Test-Path exact-game/runtime-art-v1.ok)){throw 'Installed game resource validation failed'}
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal'){throw 'Defender unavailable'}
+          # A platform update may restart WinDefend and disconnect the PowerShell RPC client.
+          $ready=$false
+          for($attempt=0;$attempt -lt 6;$attempt++){
+            try {
+              if($attempt -eq 0){
+                Update-MpSignature -ErrorAction Stop
+              } else {
+                $updater=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+                & $updater -SignatureUpdate -MMPC
+                if($LASTEXITCODE){throw "Signature update returned $LASTEXITCODE"}
+              }
+              $status=Get-MpComputerStatus -ErrorAction Stop
+              if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or $status.DefenderSignaturesOutOfDate -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender is restarting or definitions are stale'}
+              Write-Host "Defender ready $($status.AntivirusSignatureVersion) $($status.AntivirusSignatureLastUpdated)"
+              $ready=$true
+              break
+            } catch {
+              Write-Warning $_.Exception.Message
+              Start-Sleep -Seconds 20
+            }
+          }
+          if(!$ready){throw 'No successful update with fresh active definitions'}
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $since=Get-Date
+          foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_WMP_1_7_14_Windows_x64.zip).Path)){
+            $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
+            if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            $complete=$false
+            for($i=0;$i -lt 45;$i++){
+              $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
+              if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
+              foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev | Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}; Start-Sleep 2
+            }
+            if(!$complete){throw 'Defender scan completion not found'}
+          }
+          if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
+          $m=Get-Content channel/update.json -Raw | ConvertFrom-Json
+          if((Get-FileHash OpenTzar_WMP_1_7_14_Windows_x64.zip).Hash.ToLowerInvariant() -ne $m.full_sha256){throw 'Game ZIP changed'}
+          gh release download wmp-public-1-7-13 -p Cargo.lock -O Cargo.lock
+          if($LASTEXITCODE){throw "Missing approved Cargo.lock"}
+          Write-Host "Approved ZIP SHA256 $($m.full_sha256)"
+          $m.full_sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-GAME.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: campaign1714-reviewed
+          path: |
+            OpenTzar_WMP_1_7_14_Windows_x64.zip
+            channel/
+            previous.json
+            Cargo.lock
+            DEFENDER-APPROVED-GAME.txt
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/fix/campaign-guard-ai-test01' && github.event.forced == false
+    timeout-minutes: 10
+    needs: game
+    outputs:
+      digest: ${{ steps.published.outputs.digest }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: campaign_guard_public/public.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: campaign1714-reviewed
+          path: approved
+      - name: Publish WMP-1.7.14 after validation
+        id: published
+        working-directory: approved
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash ../campaign_guard_public/public.sh
+
+  notify:
+    needs: publish
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ZIP_DIGEST: ${{ needs.publish.outputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - name: Confirm these exact public release assets and announce once
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys, urllib.request, urllib.error
+          from urllib.parse import urlsplit
+          repo = os.environ['GITHUB_REPOSITORY']
+          token = os.environ['GH_TOKEN']
+          webhook = os.environ.get('DISCORD_WEBHOOK_URL', '')
+          u = urlsplit(webhook)
+          if u.scheme != 'https' or u.hostname not in ('discord.com', 'discordapp.com') or not re.fullmatch(r'/api/webhooks/[0-9]+/[A-Za-z0-9_.-]+', u.path) or u.query or u.fragment:
+              sys.exit('DISCORD_WEBHOOK_URL is missing or invalid.')
+          def send(payload):
+              req = urllib.request.Request(webhook + '?wait=true', data=json.dumps(payload, ensure_ascii=False).encode(), headers={'Content-Type':'application/json','User-Agent':'OpenTzar-Release-Notifier'}, method='POST')
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      if res.status not in (200, 204):
+                          raise RuntimeError('Discord rejected the message')
+                      return json.load(res) if res.status == 200 else {}
+              except urllib.error.HTTPError as e:
+                  sys.exit(f'Discord HTTP {e.code}; check webhook or permissions.')
+              except Exception:
+                  sys.exit('Discord connection failed; check webhook or retry.')
+          def api(path, method='GET', data=None, missing_ok=False):
+              req = urllib.request.Request('https://api.github.com/repos/' + repo + ('/' + path if path else ''),
+                  data=json.dumps(data).encode() if data is not None else None,
+                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'OpenTzar-Release-Notifier'}, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      return json.load(res)
+              except urllib.error.HTTPError as e:
+                  if missing_ok and e.code == 404:
+                      return None
+                  raise RuntimeError(f'GitHub API HTTP {e.code}') from None
+          assert repo == 'sokkipl/OpenTzar-Slowianie' and not api('')['private']
+          specs = [('wmp-public-1-7-14','OpenTzar_WMP_1_7_14_Windows_x64.zip',os.environ['ZIP_DIGEST'],'OpenTzar WMP-1.7.14')]
+          state_path = 'contents/discord-announced.json'
+          state_branch = 'discord-notify-state'
+          state = api(state_path + '?ref=' + state_branch)
+          sent = set(json.loads(base64.b64decode(state['content']))['release_ids'])
+          links = []
+          new = []
+          for tag, filename, digest, label in specs:
+              release = api('releases/tags/' + tag)
+              i = release['id']
+              assert release['published_at'] and not release['draft'] and not release['prerelease']
+              url = 'https://github.com/' + repo + '/releases/download/' + tag + '/' + filename
+              assert any(a['state']=='uploaded' and a['size']>0 and a['name']==filename and a['digest']=='sha256:'+digest and a['browser_download_url']==url for a in release['assets'])
+              if i not in sent:
+                  links.append('['+label+' (ZIP)]('+url+')')
+                  new.append(i)
+          if not new:
+              print('This release ID is already recorded as announced.')
+              sys.exit(0)
+          try:
+              with urllib.request.urlopen(urllib.request.Request(webhook, headers={'User-Agent':'OpenTzar-Release-Notifier'}), timeout=15) as res:
+                  target = json.load(res)
+          except Exception:
+              sys.exit('Could not verify the Discord channel.')
+          assert target.get('channel_id') == '1576888703664656445', 'Webhook targets a different channel'
+          description = "Publiczna aktualizacja **WMP-1.7.14**! 🐦‍⬛\n\n• P0: scenariusze z domyślnymi ustawieniami zachowują tryby SI autora mapy. Wyłączona SI nie włącza się samoczynnie.\n• Zachowano poprawioną dyplomację, Pathfinding, szyki i edytor 2.0.\n• Testy regresji oraz kontrola plików zaliczone.\n\nUruchomcie launcher i wybierzcie **Aktualizacje**. Dziękujemy za zgłoszenie!\n\n" + links[0]
+          result = send({'allowed_mentions': {'parse': []},
+                         'embeds': [{'title':'🛠️ OpenTzar • Poprawka SI kampanii', 'description':description, 'color':13937221}]})
+          assert result.get('id') and result.get('channel_id') == target['channel_id']
+          guild = target.get('guild_id')
+          if guild:
+              print('Discord message confirmed: https://discord.com/channels/' + guild + '/' + result['channel_id'] + '/' + result['id'])
+          else:
+              print('Discord message confirmed: channel=' + result['channel_id'] + ' message=' + result['id'])
+          api(state_path, 'PUT', {'message':'Record confirmed Discord release announcement [skip ci]', 'branch':state_branch,
+              'sha':state['sha'], 'content':base64.b64encode(json.dumps({'release_ids':sorted(sent.union(new))},indent=2).encode()).decode()})
+          print('Recorded new release IDs:', new)
+          PY
