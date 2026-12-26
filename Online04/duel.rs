@@ -3,11 +3,16 @@
 fn ot04_duel() {
     use crate::online;
     use std::{io::Write,time::Duration};
-    let n:usize=std::env::var("SIZE").unwrap().parse().unwrap();online::join(n);
-    let (seed,count,slot)=loop {
+    let review=std::env::var_os("OT14_REVIEW").is_some();
+
+    let h:serde_json::Value=if review{serde_json::from_str(&std::io::BufRead::lines(std::io::stdin().lock()).next().unwrap().unwrap()).unwrap()}else{serde_json::Value::Null};
+    let n:usize=if review{h["Roster"].as_array().unwrap().len()/2}else{std::env::var("SIZE").unwrap().parse().unwrap()};
+    if !review{online::join(n);}
+
+    let (seed,count,slot)=if review{(1,n*2,1)}else{loop {
         if let Some(start)=online::poll().unwrap(){break start}
         std::thread::sleep(Duration::from_millis(2));
-    };
+    }};
     assert_eq!(count,n*2);
     if std::env::var_os("OT10_PORT").is_some(){
         let setup=online::setup(count);
@@ -71,6 +76,31 @@ fn ot04_duel() {
     sync(&mut sim,&mut m,&lib);
     for i in 0..count {sim.objects[i*18+1].mana=100;}
     online::viewpoint(&mut m,slot);
+    online::first_view(&mut sim,&mut m,80,slot);
+    assert!(sim.fog.at(if slot as usize<=n{6}else{73},6+20*((slot as usize-1)%n)).1);
+    assert!(!sim.fog.at(if slot as usize<=n{73}else{6},6+20*((slot as usize-1)%n)).0);
+    if review{
+        let mut views=online::Views::default();
+        let limit=h["Ticks"].as_u64().unwrap();
+        assert!(matches!((count,limit),(2,200)|(8,1800)|(8,6000)));
+        for (t,line) in std::io::BufRead::lines(std::io::stdin().lock()).enumerate(){
+            let (tick,batch,status):online::Frame14=serde_json::from_str(&line.unwrap()).unwrap();
+            assert_eq!(t as u64,tick);
+            if tick==limit-1{
+                let mut scores=[0u64;2];
+                for i in 0..count{scores[i/n]+=sim.gameplay.score.get(&(i as u8+1)).copied().unwrap_or(0);}
+                let lost=if scores[0]<scores[1]{0}else{1};
+                assert_eq!(h["Winner"],2-lost);
+                for k in 1..=count{if (k-1)/n==lost{sim.gameplay.script.kingdoms[k].resigned=true;}}
+                sim.gameplay.script.end_due=true;
+            }
+            online::advance14(&mut views,&mut sim,&mut m,&mut g,&lib,&c,tick,1,batch,&status);
+        }
+        assert!(sim.gameplay.script.over.is_some());
+        assert_eq!(h["Hash"],blake3::hash(&online::final14(&sim,&m).unwrap()).to_hex().as_str());
+        println!("REFEREE_MATCH_OK");
+        return
+    }
     let control=std::env::var_os("OT04_CONTROL").is_some();
     let mut trace=std::io::BufWriter::new(std::fs::File::create(format!("trace{slot}-{control}.txt")).unwrap());
     let me=slot as usize-1;

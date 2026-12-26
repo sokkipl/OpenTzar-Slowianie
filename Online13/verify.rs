@@ -39,8 +39,41 @@ fn verify(root:&Path)->Result<String>{
 }
 fn main(){
  let Some(root)=std::env::args_os().nth(1)else{std::process::exit(2)};
- match verify(Path::new(&root)){
+ let test=if std::env::args_os().nth(2).is_some(){referee}else{verify};
+ match test(Path::new(&root)){
   Ok(title)=>println!("{}",serde_json::json!({"Verified":true,"Title":title})),
   Err(e)=>{eprintln!("Unverified: {e}");std::process::exit(1)}
  }
+}
+
+use retzar::online;
+#[derive(serde::Deserialize)]
+#[serde(rename_all="PascalCase")]
+struct Match14{seed:u64,roster:Vec<(String,u8)>,ticks:u64,winner:usize,hash:String,side:usize}
+fn referee(root:&Path)->Result<String>{
+ use std::io::BufRead;
+ let mut lines=std::io::stdin().lock().lines();
+ let h:Match14=serde_json::from_str(&lines.next().ok_or("header")??)?;
+ let n=h.roster.len();
+ if !matches!(n,2|4|6|8)||!matches!(h.side,128|192|256)||h.ticks==0||h.ticks>144000{return Err("limits".into())}
+ let selection=Selection::Random{side:h.side,seed:h.seed};
+ let setup=online::roster_setup(n,&h.roster);
+ let a=GameAssets::open(root)?;
+ let game::Opened{mut grid,mut mission,biome,..}=game::open(&a,&selection,None,Some(&setup))?;
+ let lib=ObjectLibrary::load(&a,&biome)?;
+ let c=Catalog::load(&a)?;
+ let climate=retzar::terrain::Climate::load(&a,&biome)?;
+ game::start_with_assets(&a,&mut mission,&grid,&lib,&biome,&selection,Some(&setup),climate)?;
+ let mut sim=mission.simulation.take().ok_or("simulation")?;
+ let mut views=online::Views::default();
+ for t in 0..h.ticks{
+  let (tick,batch,status):online::Frame14=serde_json::from_str(&lines.next().ok_or("truncated")??)?;
+  if t!=tick||status.len()!=n||sim.gameplay.script.over.is_some(){return Err("timeline".into())}
+  online::advance14(&mut views,&mut sim,&mut mission,&mut grid,&lib,&c,t,1,batch,&status);
+  sim.sounds.clear();sim.flashes.clear();sim.bolts.clear();sim.gameplay.notices.clear();sim.gameplay.script.outbox.0.clear();
+ }
+ let lost=|team:usize| (1..=n).filter(|i|(i-1)/(n/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
+ if sim.gameplay.script.over.is_none()||lost(0)==lost(1)||h.winner!=if lost(0){2}else{1}||
+ blake3::hash(&online::final14(&sim,&mission)?).to_hex().as_str()!=h.hash{return Err("verdict".into())}
+ Ok("ranked".to_owned())
 }

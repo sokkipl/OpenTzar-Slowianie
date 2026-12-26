@@ -85,9 +85,10 @@ edit(p,'    let effect = world.resource_mut::<MenuState>().activate(a)?;', '''  
     let effect = world.resource_mut::<MenuState>().activate(a)?;''')
 edit('frontend/scene.rs','    // The mission panel shows the scenario description, as the original.', '''    let slot=retzar::online::slot();
     if slot!=0 {
-        retzar::online::viewpoint(&mut mission,slot);
-        mission.game_rules.no_fog=true;
-        if let Some(sim)=mission.simulation.as_mut(){sim.fog.explore_all();}
+        if let Some(mut sim)=mission.simulation.take(){
+            retzar::online::first_view(&mut sim,&mut mission,grid.side,slot);
+            mission.simulation=Some(sim);
+        }
     }
     // The mission panel shows the scenario description, as the original.''')
 p='frontend/gameplay.rs'

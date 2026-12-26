@@ -151,10 +151,18 @@ func run09(q []*player,g *game10){
   if g!=nil&&in.Winner!=0{
    if s.last<0||t>tick||t<1||in.Winner<1||in.Winner>2||len(in.Hash)!=64{return}
    if end<0{end=t;winner=in.Winner;hashes[-1]=in.Hash}
-   if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT");return}
+   if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT")
+    for j:=range seats{seats[j].push([]byte("[-1]\n"))}
+    time.Sleep(time.Second/4);return}
    votes[ev.i]=winner
    if len(votes)==len(q){
-    g.steps=end;saved:=db.finish(g,winner)
+    g.steps=end
+    if g.ranked&&!verify14(g,seed,winner,hashes[-1]){
+     for i:=range seats{seats[i].push([]byte("[-8]\n"))}
+     time.Sleep(time.Second/4)
+     return
+    }
+    saved:=db.finish(g,winner)
     log.Print("CONSENSUS ",winner," saved=",saved)
     for i:=range seats{if saved{seats[i].push([]byte("[-4]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
     time.Sleep(time.Second/4)
@@ -202,7 +210,7 @@ func run09(q []*player,g *game10){
    if s.ai{state=2}else{active=true;if s.p==nil{state=1}}
    status[i]=[4]int{s.rtt,s.lead,state,s.last}
   }
-  if g!=nil&&g.ranked&&tick>0{
+  if g!=nil&&g.ranked&&tick>0&&end<0{
    w:=forfeit(g,seats,votes)
    if w<0{log.Print("BOTH LEFT");return}
    if w>0{

@@ -17,7 +17,7 @@ p=src/'online.rs'
 s=p.read_text(encoding='utf8')
 orig='let _=gameplay::issue(sim,m,g,lib,c,&r);'
 assert s.count(orig)==1
-p.write_text(s.replace(orig,'println!("ORDER {} {} {} {:?}",s.tick,owner,r.order,gameplay::issue(sim,m,g,lib,c,&r));'),encoding='utf8')
+p.write_text(s.replace(orig,'println!("ORDER {} {} {} {:?}",tick,owner,r.order,gameplay::issue(sim,m,g,lib,c,&r));'),encoding='utf8')
 p=src/'gameplay.rs'
 s=p.read_text(encoding="utf8")
 start=s.index('fn blow(')

@@ -2,7 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
-    secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+    views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
@@ -15,7 +15,7 @@ pub fn join(size:usize){enter(size,serde_json::Value::Null)}
 pub fn enter(size:usize,req:serde_json::Value){
     let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
 pub fn bridge()->crate::Result<TcpStream>{
     use std::{process::{Command,Stdio,Child},io::BufRead};
@@ -106,6 +106,9 @@ pub fn poll()->crate::Result<Option<Start>>{
 pub fn setup(n:usize)->GameSetup{
  let lock=NET.lock().unwrap();
  let roster=lock.as_ref().map(|s|s.roster.as_slice()).unwrap_or_default();
+ roster_setup(n,roster)
+}
+pub fn roster_setup(n:usize,roster:&[(String,u8)])->GameSetup{
  GameSetup{players:Some(n),human:Some(0),kingdoms:(0..n).map(|record|KingdomChoice{
     record,color:record as u8+1,team:1+(record>=n/2) as u8,civilization:roster.get(record).map(|p|p.1),name:Some(roster.get(record).map(|p|p.0.clone()).unwrap_or_else(||format!("Gracz {}",record+1))),..Default::default()
  }).collect(),..Default::default()}
@@ -123,7 +126,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         writeln!(s.out,"{}",serde_json::json!({"Tick":s.tick,"Replaying":true}))?;
         s.sent=true;
     }
-    if !s.sent && s.tick>=s.replay{
+    if !s.voted && !s.sent && s.tick>=s.replay{
         if s.tick==0{s.last=std::time::Instant::now();}
 
         let mut h=blake3::Hasher::new();
@@ -138,7 +141,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         if !s.pending.is_empty() || s.tick%20==0{s.unacked.insert(s.tick,line);}
         s.pending.clear();s.sent=true;
     }
-    let idle=s.last.elapsed().as_secs();
+    let idle=if s.voted{s.last.elapsed().as_secs().saturating_sub(155)}else{s.last.elapsed().as_secs()};
     let line=match s.line(){
         Ok(Some(line))=>line,
         Ok(None) if idle<if s.tick==0{120}else{6}=>return Ok(false),
@@ -162,9 +165,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         return Ok(false)
     }
     if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
+    if line==b"[-8]"{return Err("Nie potwierdzono meczu. Elo bez zmian".into())}
     if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
     if line==b"[-1]"{return Err("Utrata synchronizacji".into())}
     if line==b"[-2]"{return Err("Sesja wygasła".into())}
+    if s.voted{return Ok(false)}
     let (tick,batch,status):(i64,Vec<(u8,Request)>,Vec<[i64;4]>)=serde_json::from_slice(&line)?;
     if status.len()!=s.count{return Err("Niepoprawny skład".into())}
     let ack=status[s.slot as usize-1][3];
@@ -172,41 +177,12 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
     s.last=std::time::Instant::now();s.reconnect=None;
     s.status=status;
     if tick!=s.tick as i64{return Err("Utrata synchronizacji".into())}
-    if s.tick==0 {let _=gameplay::ai::command(sim,m,1,"off");}
-    sim.gameplay.selected.clear();
-    for (owner,r) in batch{
-        if owner==0||owner as usize>s.count||r.order=="cheat"||r.cheat.is_some()||r.selected.is_empty()||
-           r.selected.iter().any(|&i|m.objects.get(i).is_none_or(|o|o.owner!=owner))||
-           r.target.into_iter().chain(r.origin).chain(r.targets.iter().copied()).any(|i|i>=m.objects.len())||
-           r.cell.iter().chain(r.waypoints.iter()).any(|p|p.iter().any(|&v|v as usize>=g.side)){continue}
-        viewpoint(m,owner);
-        let _=gameplay::issue(sim,m,g,lib,c,&r);
-    }
-    viewpoint(m,1);
-    for (i,p) in s.status.iter().enumerate(){
-        if p[2]==2 && !gameplay::ai::controls(sim,i as u8+1){
-            let _=gameplay::ai::command(sim,m,i as u8+1,"full");
-            #[cfg(test)] println!("TAKEOVER {} {} {}",s.tick,i+1,gameplay::ai::controls(sim,i as u8+1));
-        }
-    }
-    #[cfg(test)] if s.tick%20==0 {println!("NET {} {:?}",s.tick,s.status);}
-    sim.speed=10;
-    gameplay::advance(sim,m,g,lib,c,Duration::from_millis(50),10,true);
-    // The common simulation steps from seat 1. The end screen is local.
-    if let Some((_,at))=sim.gameplay.script.over {
-        let standing=&sim.gameplay.script.kingdoms;
-        let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|standing[i].defeated);
-        if lost(0)||lost(1){
-            sim.gameplay.script.over=Some((!lost((s.slot as usize-1)/(s.count/2)),at));
-        }else if standing[1].defeated{
-            sim.gameplay.script.over=None;
-        }
-    }
+    advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
     if !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
         let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
         if lost(0)!=lost(1){
             let winner=if lost(0){2}else{1};
-            let data=serde_json::to_vec(&(&m.objects,&sim.gameplay.script.kingdoms,sim.ticks))?;
+            let data=final14(sim,m)?;
             let packet=serde_json::json!({"Tick":s.tick+1,"Hash":blake3::hash(&data).to_hex().to_string(),"Winner":winner});
             writeln!(s.out,"{}",packet)?;
             s.voted=true;
@@ -239,3 +215,75 @@ pub fn interrupt_test(){
 }
 
 pub fn ended()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|matches!(s.failed.as_deref(),Some("Walkower"|"Mecz zakończony")))}
+
+use crate::simulation::{Fog,Memory};
+type View=(Fog,std::collections::BTreeMap<usize,Memory>);
+#[derive(Default)]
+pub struct Views{current:u8, stored:Vec<View>}
+impl Views{
+ fn show(&mut self,sim:&mut Simulation,m:&mut MissionWorld,k:u8){
+    if self.current!=k {
+        let v=&mut self.stored[(self.current-1) as usize];
+        std::mem::swap(&mut sim.fog,&mut v.0);
+        std::mem::swap(&mut sim.memory,&mut v.1);
+        let v=&mut self.stored[(k-1) as usize];
+        std::mem::swap(&mut sim.fog,&mut v.0);
+        std::mem::swap(&mut sim.memory,&mut v.1);
+        self.current=k;
+    }
+    viewpoint(m,k);
+ }
+}
+pub fn first_view(sim:&mut Simulation,m:&mut MissionWorld,side:usize,k:u8){
+    m.game_rules.no_fog=false;m.game_rules.explored=false;
+    viewpoint(m,k);sim.memory.clear();sim.fog=Fog::new(side);
+    sim.refresh_visibility(m,None);
+}
+pub fn final14(sim:&Simulation,m:&MissionWorld)->crate::Result<Vec<u8>>{
+ Ok(serde_json::to_vec(&(&m.objects,&sim.gameplay.script.kingdoms,crate::record13::state(sim,m)))?)
+}
+pub type Frame14=(u64,Vec<(u8,Request)>,Vec<[i64;4]>);
+pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,c:&Catalog,tick:u64,slot:u8,batch:Vec<(u8,Request)>,status:&[[i64;4]]){
+ let count=status.len();
+ if views.current==0{
+    views.stored=(0..count).map(|_|(Fog::new(g.side),Default::default())).collect();
+    views.current=1;
+    first_view(sim,m,g.side,1);
+    for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_visibility(m,None);}
+ }
+ views.show(sim,m,1);
+    if tick==0 {let _=gameplay::ai::command(sim,m,1,"off");}
+    sim.gameplay.selected.clear();
+    for (owner,r) in batch{
+        if owner==0||owner as usize>count||r.order=="cheat"||r.cheat.is_some()||r.selected.is_empty()||
+           r.selected.iter().any(|&i|m.objects.get(i).is_none_or(|o|o.owner!=owner))||
+           r.target.into_iter().chain(r.origin).chain(r.targets.iter().copied()).any(|i|i>=m.objects.len())||
+           r.cell.iter().chain(r.waypoints.iter()).any(|p|p.iter().any(|&v|v as usize>=g.side)){continue}
+        views.show(sim,m,owner);
+        let _=gameplay::issue(sim,m,g,lib,c,&r);
+    }
+    views.show(sim,m,1);
+    for (i,p) in status.iter().enumerate(){
+        if p[2]==2 && !gameplay::ai::controls(sim,i as u8+1){
+            let _=gameplay::ai::command(sim,m,i as u8+1,"full");
+            #[cfg(test)] println!("TAKEOVER {} {} {}",tick,i+1,gameplay::ai::controls(sim,i as u8+1));
+        }
+    }
+    #[cfg(test)] if tick%20==0 {println!("NET {} {:?}",tick,status);}
+    sim.speed=10;
+    gameplay::advance(sim,m,g,lib,c,Duration::from_millis(50),10,true);
+    // The common simulation steps from seat 1. The end screen is local.
+    if let Some((_,at))=sim.gameplay.script.over {
+        let standing=&sim.gameplay.script.kingdoms;
+        let lost=|team:usize| (1..=count).filter(|i|(i-1)/(count/2)==team).all(|i|standing[i].defeated);
+        if lost(0)||lost(1){
+            sim.gameplay.script.over=Some((!lost((slot as usize-1)/(count/2)),at));
+        }else if standing[1].defeated{
+            sim.gameplay.script.over=None;
+        }
+    }
+
+ // Update all local views in the same order, independent of the client seat.
+ for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_visibility(m,None);}
+ views.show(sim,m,slot);
+}
