@@ -57,6 +57,10 @@ func (l *lobby) join(c net.Conn){
  for i,a:=range l.q[size]{if a==p{l.q[size]=append(l.q[size][:i],l.q[size][i+1:]...);p.close();break}}
 }
 func play(q []*player){
+ lost:=make(chan struct{},1)
+ for _,p:=range q{
+  go func(p *player){select{case <-p.done:select{case lost<-struct{}{}:default:};case <-p.stop:}}(p)
+ }
  seed:=1+rand.IntN(999999999)
  defer func(){for _,p:=range q{p.close()};log.Print("Koniec meczu ",seed)}()
  for i,p:=range q{if p.send([]int{seed,len(q),i+1})!=nil{return}}
@@ -70,7 +74,7 @@ func play(q []*player){
   batch:=make([]any,0)
   for i,p:=range q{
    var b []byte
-   select{case b=<-p.lines:case <-p.done:return;case <-time.After(time.Until(deadline)):return}
+   select{case b=<-p.lines:case <-lost:return;case <-p.done:return;case <-time.After(time.Until(deadline)):return}
    var parts []json.RawMessage
    var t int
    var h string
