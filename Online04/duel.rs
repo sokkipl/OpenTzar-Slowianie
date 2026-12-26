@@ -24,7 +24,8 @@ fn ot04_duel() {
         c.menus=Ini::parse(&[include_bytes!("../chram/menu.ini").as_slice(),
           b"\n[ci_castle]\ne_peon=P\nte_learning=L\n[ci_peon]\ne_house=H\nmove=M\nattack=A\nstop=S\n[ci_footman]\nattack=A\nmove=M\nstop=S\n"].concat());
         for (object,menu) in [("castle","ci_castle"),("peon","ci_peon"),("footman","ci_footman"),("leszy","sl_leszy_menu")] {
-            lib.objects.insert(object.into(),Ini::parse(format!("[comm]\nmenu={menu}\n[general]\nteren=1\n").as_bytes()));
+            let attack=if object=="footman" {"image_attack=sl_anim_leszy_attack"}else{""};
+            lib.objects.insert(object.into(),Ini::parse(format!("[comm]\nmenu={menu}\n{attack}\n[general]\nteren=1\n").as_bytes()));
         }
         (c,lib)
     };
@@ -123,5 +124,7 @@ fn ot04_duel() {
     }
     trace.flush().unwrap();
     println!("RESULT seed={seed} slot={slot} steps={step} events={ok:?} gold={:?}",m.kingdoms[0].resources);
+    println!("OUTCOME slot={slot} shared_over={:?} local_defeated={}",sim.gameplay.script.over,sim.gameplay.script.kingdoms[slot as usize].defeated);
+    assert_eq!(sim.gameplay.script.kingdoms[slot as usize].defeated,slot==2);
     assert!(ok.iter().all(|v|*v));
 }
