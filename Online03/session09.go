@@ -10,7 +10,7 @@ import (
 )
 
 const historySize=1500
-type packet09 struct { Tick int; Winner int; Hash string; Orders []json.RawMessage }
+type packet09 struct { Tick int; Winner int; Replaying bool; Hash string; Orders []json.RawMessage }
 type event09 struct { i int; p *player; input *packet09; resume bool; from int }
 type match09 struct { events chan event09; done chan struct{} }
 type ticket09 struct { m *match09; i int }
@@ -115,11 +115,12 @@ func run09(q []*player,g *game10){
   s:=&seats[ev.i]
   if ev.resume{
    if ev.from<0&&(g==nil||g.expired){reject(ev.p);continue}
-   if s.ai||ev.from>tick||tick-ev.from>historySize||s.p==nil&&!time.Now().Before(s.until){
+   if s.ai||ev.from>tick||ev.from>=0&&tick-ev.from>historySize||s.p==nil&&!time.Now().Before(s.until){
     ev.p.send([]any{-2});ev.p.close();continue
    }
+   restart:=ev.from<0
    s.disconnect()
-   if ev.from<0{
+   if restart{
     start:=g.start[ev.i];start[5]=tick
     ev.p.SetWriteDeadline(time.Now().Add(20*time.Second))
     if ev.p.send(start)!=nil{ev.p.close();continue}
@@ -127,7 +128,7 @@ func run09(q []*player,g *game10){
    }
    go ev.p.read()
    m.attach(s,ev.p,ev.i)
-   if g!=nil&&g.start[ev.i][5]==tick&&tick>0{
+   if restart&&tick>0{
     replay:=g.replay[:len(g.replay):len(g.replay)]
     out:=s.out
     s.out=make(chan []byte,historySize+64)
@@ -139,19 +140,26 @@ func run09(q []*player,g *game10){
     g.start[ev.i][5]=0
    }
    for j:=ev.from;j<tick;j++{s.push(history[j%historySize])}
-   log.Printf("RESUME slot=%d replay=%d",ev.i+1,tick-ev.from)
+   if restart{log.Printf("RESTART slot=%d replay=%d",ev.i+1,tick)}else{log.Printf("RESUME slot=%d replay=%d",ev.i+1,tick-ev.from)}
    continue
   }
   if s.p!=ev.p{continue}
   in:=ev.input
   if in==nil{s.disconnect();continue}
   t:=in.Tick
+  if g!=nil&&in.Replaying && t<tick && len(in.Orders)==0{s.heard=time.Now();continue}
   if g!=nil&&in.Winner!=0{
-   if t>tick||t<1||in.Winner<1||in.Winner>2||len(in.Hash)!=64{return}
+   if s.last<0||t>tick||t<1||in.Winner<1||in.Winner>2||len(in.Hash)!=64{return}
    if end<0{end=t;winner=in.Winner;hashes[-1]=in.Hash}
    if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT");return}
    votes[ev.i]=winner
-   if len(votes)==len(q){log.Print("CONSENSUS ",winner," saved=",db.finish(g,winner));return}
+   if len(votes)==len(q){
+    saved:=db.finish(g,winner)
+    log.Print("CONSENSUS ",winner," saved=",saved)
+    for i:=range seats{if saved{seats[i].push([]byte("[-4]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
+    time.Sleep(time.Second/4)
+    return
+   }
    continue
   }
   if t<=s.last{continue}

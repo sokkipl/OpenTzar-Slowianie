@@ -98,6 +98,10 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  if s.failed.is_some(){return Ok(false)}
  let result=(||->crate::Result<bool>{
     if s.tick>=s.replay{s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));}
+    if !s.sent && s.tick<s.replay && s.tick%20==0{
+        writeln!(s.out,"{}",serde_json::json!({"Tick":s.tick,"Replaying":true}))?;
+        s.sent=true;
+    }
     if !s.sent && s.tick>=s.replay{
         if s.tick==0{s.last=std::time::Instant::now();}
 
@@ -128,6 +132,8 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
             return Ok(false);
         }
     };
+    if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
+    if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
     if line==b"[-1]"{return Err("Utrata synchronizacji".into())}
     if line==b"[-2]"{return Err("Sesja wygasła".into())}
     let (tick,batch,status):(i64,Vec<(u8,Request)>,Vec<[i64;4]>)=serde_json::from_slice(&line)?;
@@ -160,8 +166,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
     // The common simulation steps from seat 1. The end screen is local.
     if let Some((_,at))=sim.gameplay.script.over {
         let standing=&sim.gameplay.script.kingdoms;
-        if (1..=s.count).any(|p|standing[p].defeated) {
-            sim.gameplay.script.over=Some((!standing[s.slot as usize].defeated,at));
+        let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|standing[i].defeated);
+        if lost(0)||lost(1){
+            sim.gameplay.script.over=Some((!lost((s.slot as usize-1)/(s.count/2)),at));
+        }else if standing[1].defeated{
+            sim.gameplay.script.over=None;
         }
     }
     if !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
@@ -182,6 +191,9 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  result
 }
 
+pub fn replaying()->bool{
+ NET.lock().unwrap().as_ref().is_some_and(|s|s.tick<s.replay)
+}
 pub fn latency()->String{
  let lock=NET.lock().unwrap();
  let Some(s)=lock.as_ref() else{return String::new()};

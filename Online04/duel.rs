@@ -88,6 +88,10 @@ fn ot04_duel() {
     while step<12001 {
         let mut batch=vec![];
         if !sent {
+            if step==120 && n==3 && std::env::var_os("OT10_END").is_some(){
+                sim.gameplay.script.kingdoms[1].resigned=true;
+                sim.gameplay.script.end_due=true;
+            }
             if step==12000 || (step==limit-1 && std::env::var_os("OT10_END").is_some()) {
                 let mut scores=[0u64;2];
                 for i in 0..count {scores[i/n]+=sim.gameplay.score.get(&(i as u8+1)).copied().unwrap_or(0);}
@@ -159,7 +163,14 @@ fn ot04_duel() {
                 println!("CUT {slot}");
                 std::thread::sleep(Duration::from_millis(v.parse().unwrap()));
             }
-            if step==limit {trace.flush().unwrap();return;}
+            if step==limit {
+                trace.flush().unwrap();
+                if std::env::var_os("OT10_END").is_some(){
+                    assert!(sim.gameplay.script.over.is_some());
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                return;
+            }
         }
         if step%1200==0 || step==12001 {
             let army:Vec<_>=(1..=count).map(|k|m.objects.iter().filter(|o|o.owner as usize==k&&alive(o)&&roster(civ(k-1)).contains(&o.class)).count()).collect();

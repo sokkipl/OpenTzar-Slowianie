@@ -8,6 +8,7 @@ import (
  "encoding/json"
  "math"
  "os"
+ "path/filepath"
  "regexp"
  "sort"
  "strings"
@@ -44,7 +45,7 @@ func initDB(path string)error{
 func(h *hub)save()bool{
  b,e:=json.Marshal(h.users)
  if e!=nil{return false}
- f,e:=os.CreateTemp(".","ot10-*")
+ f,e:=os.CreateTemp(filepath.Dir(h.path),"ot10-*")
  if e!=nil{return false}
  defer os.Remove(f.Name())
  _,e=f.Write(b)

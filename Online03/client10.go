@@ -25,6 +25,7 @@ func client(host,ca,source string,harness bool){
  if e!=nil{log.Fatal(e)}
  return c
  }
+ if !harness&&(a.Action=="join"||a.Action=="back"){ c:=dial();check:=a;check.Action="board";c.SetDeadline(time.Now().Add(15*time.Second));json.NewEncoder(c).Encode(check);var rows []score;if json.NewDecoder(c).Decode(&rows)!=nil{log.Fatal("Odmowa logowania")};c.Close() }
  if a.Action=="register"||a.Action=="board"{
   c:=dial();defer c.Close()
   c.SetDeadline(time.Now().Add(15*time.Second))
@@ -58,6 +59,7 @@ func client(host,ca,source string,harness bool){
  base,_:=os.Executable()
  base=filepath.Dir(base)
  cmd:=exec.Command(filepath.Join(base,"OpenTzar.exe"),"--skip-intro","--source",source,"--root",filepath.Join(base,"OT10-"+strings.ToLower(a.Nick)),"--screen","Multiplayer")
+ if !harness{if e:=os.MkdirAll(filepath.Join(base,"OT10-"+strings.ToLower(a.Nick)),0700);e!=nil{log.Fatal(e)}}
  if harness{cmd=exec.Command(filepath.Join(base,"duel"),"ot04_duel","--nocapture","--test-threads=1")}
  cmd.Env=append(os.Environ(),fmt.Sprint("OT10_PORT=",l.Addr().(*net.TCPAddr).Port),"OT10_LOCAL="+secret,fmt.Sprint("SIZE=",a.Size))
  cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr

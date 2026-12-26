@@ -26,12 +26,13 @@ def ask(d):
   return json.loads(c.makefile('rb').readline())
 children=[]
 def game(n,mode,room='',restart=False):
+ limit=1800 if restart else 200
  folder=root/(mode+str(n))
  folder.mkdir(exist_ok=True)
  def spawn(i,back=False):
   f=folder/(str(i)+('b' if back else '')+'.log')
   with f.open('w') as log:
-   p=sp.Popen([exe,'-client',addr,'-ca',ca,'-harness'],stdin=sp.PIPE,cwd=folder,stdout=log,stderr=sp.STDOUT,env=dict(os.environ,OT_NET_TEST='1',OT_LIMIT='200',OT10_END='1'))
+   p=sp.Popen([exe,'-client',addr,'-ca',ca,'-harness'],stdin=sp.PIPE,cwd=folder,stdout=log,stderr=sp.STDOUT,env=dict(os.environ,OT_NET_TEST='1',OT_LIMIT=str(limit),OT10_END='1'))
    children.append(p)
    p.stdin.write(json.dumps(req(i,'back' if back else 'join',Size=n,Mode=mode,Room=room,Civ=i%4+1,Team=(i%2+1 if room else 0))).encode())
    p.stdin.close()
@@ -42,8 +43,8 @@ def game(n,mode,room='',restart=False):
   time.sleep(.15)
  if restart:
   p,f=group[0]
-  deadline=time.monotonic()+30
-  while 'CLOCK 60 ' not in f.read_text():
+  deadline=time.monotonic()+115
+  while 'CLOCK 1560 ' not in f.read_text():
    assert time.monotonic()<deadline and p.poll()==None,f.read_text()[-500:]
    time.sleep(.05)
   pid=int(f.read_text().split('PID ')[1].split()[0])
@@ -54,9 +55,12 @@ def game(n,mode,room='',restart=False):
  for p,f in group:
   assert p.wait(timeout=45)==0,f.read_text()[-800:]
   assert 'TEAM ' in f.read_text()
+  if room:
+   row=next(l for l in f.read_text().splitlines() if 'TEAM ' in l)
+   for i in range(2*n):assert f'(Some("Test{i}"), {i%2+1}, Some({i%4+1}))' in row,row
  traces=[p.read_bytes() for p in folder.glob('trace*-false.txt')]
- assert len(traces)==2*n and len(set(traces))==1 and len(traces[0].splitlines())==200
- print(mode,n,'restart',restart,'traces',len(traces),'OK')
+ assert len(traces)==2*n and len(set(traces))==1 and len(traces[0].splitlines())==limit
+ print(mode,n,limit,'restart',restart,'traces',len(traces),'OK')
  time.sleep(.5)
 try:
  for i in range(8):assert ask(req(i,'register'))==[]
@@ -65,6 +69,8 @@ try:
  print('Duplicate, wrong password, private ranked, 5v5 and stale resume rejected')
  game(2,'normal','PrivateInvite123')
  assert ask(req(3))==[]
+ game(3,'normal')
+ assert ask(req(4))==[]
  game(1,'ranked')
  board=ask(req(4))
  print(board)
