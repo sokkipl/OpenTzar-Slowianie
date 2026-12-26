@@ -168,12 +168,17 @@ jobs:
           $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
           if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
           $since=Get-Date
+          $auditLog='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $auditLog -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
           foreach($item in @((Resolve-Path exact-game).Path,$exe,(Resolve-Path OpenTzar_Kampania_SI_TEST01_Windows_x64.zip).Path)){
-            $before=Get-Date; & $scan -Scan -ScanType 3 -File $item
+            # Bookmark EventRecordID before the command, not wall-clock milliseconds.
+            $beforeId=(Get-WinEvent -LogName $auditLog -MaxEvents 1 -ErrorAction Stop).RecordId
+            & $scan -Scan -ScanType 3 -File $item
             if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
             $complete=$false
             for($i=0;$i -lt 45;$i++){
-              $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';StartTime=$before;ID=1000,1001,1002,1116,1117,1118,1119,5008} -ErrorAction SilentlyContinue)
+              $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+              $ev=@(Get-WinEvent -LogName $auditLog -FilterXPath $xpath -ErrorAction SilentlyContinue)
               if($ev | Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender audit failure'}
               foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($item,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
                 $scanId=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
@@ -181,7 +186,12 @@ jobs:
               }
               if($complete){break}; Start-Sleep 2
             }
-            if(!$complete){throw 'Defender scan completion not found'}
+            if(!$complete){
+              Write-Host "Defender audit bookmark $beforeId; new events: $(@($ev | ForEach-Object {\"$($_.Id):$($_.RecordId)\"}) -join ', ')"
+              foreach($e in ($ev | Where-Object {$_.Id -in @(1000,1001)})){Write-Host $e.ToXml()}
+              throw 'Defender scan completion not found'
+            }
+            Write-Host "Defender audited successful scan for $item"
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
           $digest=(Get-FileHash OpenTzar_Kampania_SI_TEST01_Windows_x64.zip).Hash.ToLowerInvariant()
