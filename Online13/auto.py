@@ -24,7 +24,7 @@ def ask(d):
   c.sendall(json.dumps(d).encode()+b'\n')
   return json.loads(c.makefile('rb').readline())
 try:
- for i in range(4):
+ for i in range(10):
   email=f"test{i}@example.test"
   assert ask(req(i,"verify",Email=email))==[1]
   path=Path("skrzynka-testowa.txt")
@@ -36,7 +36,7 @@ try:
   assert ask(req(i,"register",Email=email,Code=code))==[]
 
 
- sessions=[ask(req(i,"login"))["Session"] for i in range(4)]
+ sessions=[ask(req(i,"login"))["Session"] for i in range(10)]
  sample=json.loads((base/'art/test13.json').read_text())
  run=sample['Run'];proof=sample['Proof']
  def send(i,r=run,v=proof,**extra):
@@ -91,6 +91,17 @@ try:
  print("TEST13 guest -> sign in -> WCM replay -> automatic entry through Rust panel OK")
  srv.terminate();srv.wait();srv=start()
  assert len(public())==3 and ask(req(0))==[]
+ import threading,concurrent.futures as cf
+ sessions=[ask(req(i,"login"))["Session"] for i in range(10)]
+ barrier=threading.Barrier(6)
+ def burst(i):
+  barrier.wait(timeout=20)
+  return send(i,campaign["Run"],campaign["Proof"])
+ with cf.ThreadPoolExecutor(6) as pool:
+  answers=list(pool.map(burst,range(4,10)))
+ assert all("Potwierdzono!" in x['Message'] for x in answers),answers
+ assert len(public())==9
+ print("TEST13 REPLAY QUEUE 6/6 without retry")
  print("Rechecking pending entry, canonical title, duplicates, loaded split, restart, unchanged Elo OK")
 finally:
  srv.terminate();srv.wait()

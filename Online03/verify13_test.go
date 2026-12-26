@@ -1,5 +1,5 @@
 package main
-import("encoding/json";"strings";"testing";"path/filepath")
+import("time";"encoding/json";"strings";"testing";"path/filepath")
 func TestAuto13(t *testing.T){
  path:=filepath.Join(t.TempDir(),"state")
  if initDB(path)!=nil{t.Fatal()}
@@ -17,4 +17,16 @@ func TestAuto13(t *testing.T){
  q.Run.Ticks=80;db.social("test",q)
  q.Run.Ticks=90;db.social("test",q)
  if initDB(path)!=nil||len(db.users["test"].Solo)!=1||db.users["test"].Solo[0].Ticks!=80{t.Fatal()}
+}
+
+func TestReplayQueue13(t *testing.T){
+ if !reserve13(time.Second)||!reserve13(time.Second){t.Fatal()}
+ if reserve13(20*time.Millisecond){t.Fatal("third worker")}
+ received:=make(chan bool,1)
+ go func(){received<-reserve13(time.Second)}()
+ select{case <-received:t.Fatal("skipped queue");case <-time.After(30*time.Millisecond):}
+ <-replaySlots
+ if !<-received{t.Fatal("lost waiting job")}
+ <-replaySlots
+ <-replaySlots
 }

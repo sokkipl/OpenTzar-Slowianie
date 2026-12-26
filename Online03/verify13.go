@@ -14,7 +14,13 @@ import (
 )
 
 // A client can request a replay but cannot select the verifier, maps or assets.
+var replayQueue=make(chan struct{},10)
 var replaySlots=make(chan struct{},2)
+func reserve13(timeout time.Duration)bool{
+ timer:=time.NewTimer(timeout)
+ defer timer.Stop()
+ select{case replaySlots<-struct{}{}:return true;case <-timer.C:return false}
+}
 func trusted13()string{
  root:=os.Getenv("OT13_SOURCE")
  if root==""&&localMail{
@@ -33,7 +39,7 @@ func(h *hub)submit13(p *player,id string,a login)any{
  ok:=h.allow("proof:"+id,8)
  h.Unlock()
  if !ok{return msg("Limit prób. Spróbuj za minutę")}
- select{case replaySlots<-struct{}{}:defer func(){<-replaySlots}();default:return msg("Weryfikator zajęty. Spróbuj ponownie")}
+ select{case replayQueue<-struct{}{}:defer func(){<-replayQueue}();default:return msg("Weryfikator zajęty. Spróbuj ponownie")}
  p.SetReadDeadline(time.Now().Add(15*time.Second))
  b:=make([]byte,a.Bytes)
  if _,e:=io.ReadFull(p.r,b);e!=nil||!json.Valid(b){return msg("Niepełna powtórka")}
@@ -45,6 +51,8 @@ func(h *hub)submit13(p *player,id string,a login)any{
  if _,err=os.Stat(tool);err!=nil{return h.social(id,a)}
  data,err:=json.Marshal(struct{Run Run12;Proof json.RawMessage}{a.Run,b})
  if err!=nil{return msg("Błąd powtórki")}
+ if !reserve13(12*time.Second){return msg("Weryfikator zajęty. Spróbuj ponownie")}
+ defer func(){<-replaySlots}()
  ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second)
  defer cancel()
  cmd:=exec.CommandContext(ctx,tool,root)
