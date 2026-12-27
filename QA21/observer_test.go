@@ -74,7 +74,7 @@ func TestTVChat21(t *testing.T){
  data,e:=io.ReadAll(r);if e!=nil||strings.Contains(string(data),"test"){t.Fatal("chat in replay")}
 }
 func TestTVModes21(t *testing.T){
- h:=hub{users:map[string]account{"one":{},"two":{}}}
+ h:=hub{users:map[string]account{"one":{Score:score{Nick:"One"}},"two":{Score:score{Nick:"Two"}}}}
  create:=h.rooms15("one",login{Action:"create",Size:1,Side:128,Room:"a-long-secret"}).(room15)
  if create.TV!=-1{t.Fatal("default visibility")}
  h.rooms15("two",login{Action:"enter",Match:create.ID,Room:"a-long-secret"})
