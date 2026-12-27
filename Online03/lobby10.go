@@ -50,6 +50,8 @@ func(h *hub)accept(c net.Conn){
  case "rooms","create","enter","change","leave","ready","chat","invite","poll":
   c.SetDeadline(time.Now().Add(10*time.Second))
   p.send(h.rooms15(id,a));p.close();return
+ case "tv21":p.send(h.list21(id,a));p.close();return
+ case "spectate":h.view21(id,a,p);return
  case "watch":h.watch16(id,a,p);return
  case "stats","history","contacts","friend","ignore","portrait":
   p.send(h.profile16(id,a));p.close();return
@@ -115,7 +117,13 @@ func(h *hub)accept(c net.Conn){
  for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
  g:=&game10{side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
- if a.Match!=""{delete(h.rooms,a.Match)}
+ g.tvOff=a.Room!=""
+ if a.Match!=""{
+  r:=h.rooms[a.Match]
+  g.tvOff=r.TV<0;g.delay21=r.TV;g.cup21=r.TV>=300&&r.Cup
+  if r.Private{g.pin21=r.pin;g.invite21=r.invite}
+  delete(h.rooms,a.Match)
+ }
  var ps []*player
  for _,y:=range append(teams[1],teams[2]...){
  g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})

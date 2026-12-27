@@ -12,6 +12,8 @@ import(
 
 type guest15 struct{ Nick string; Civ,Team,Color,Ping int; Ready bool; seen time.Time }
 type room15 struct{
+ TV int
+ Cup bool
  ID,Host string
  Size,Side int
  Private,Start bool
@@ -61,6 +63,7 @@ func (h *hub)rooms15(id string,a login)any{
    if len(h.rooms)>=128||a.Size<1||a.Size>4||a.Side!=128&&a.Side!=192&&a.Side!=256||a.Room!=""&&!roomRE.MatchString(a.Room){return msg("Sprawdź rozmiar i hasło (12–48 znaków)")}
    r=&room15{ID:rand.Text(),Size:a.Size,Side:a.Side,Private:a.Room!="",pin:sha256.Sum256([]byte(a.Room)),invite:map[string]bool{}}
    if a.Match!=""{b:=find12(h.users[id],a.Match);if b==nil{return msg("Brak meczu")};r.Private=true;r.pin=sha256.Sum256([]byte(rand.Text()));for _,x:=range b.Players{if !slices.Contains(h.users[x].Blocked,id){r.invite[x]=true}}}
+   if r.Private{r.TV=-1}
    h.rooms[r.ID]=r
   }else if r==nil||r.Start||len(r.Players)>=2*r.Size||r.Private&&!r.invite[id]&&r.pin!=sha256.Sum256([]byte(a.Room)){return msg("Pokój niedostępny")}
   var used [9]bool
@@ -86,6 +89,15 @@ func (h *hub)rooms15(id string,a login)any{
   if r.Start{r.until=now.Add(90*time.Second)}
  case "change":
   switch a.Kind{
+  case 3:
+   if i!=0{return msg("Tylko gospodarz zmienia TV")}
+   switch{
+   case r.TV<0:r.TV=0
+   case r.TV<300:r.TV+=60
+   case !r.Cup:r.Cup=true
+   case r.TV<600:r.TV+=60
+   default:r.TV=-1;r.Cup=false
+   }
   case 0:p.Civ=(p.Civ+1)%5
   case 1:
    for j:=0;j<3;j++{p.Team=(p.Team+1)%3;n:=0;for _,x:=range r.Players{if x.Team==p.Team{n++}};if p.Team==0||n<=r.Size{break}}
@@ -111,3 +123,4 @@ func (h *hub)rooms15(id string,a login)any{
  for _,line:=range r.Chat{if !slices.Contains(h.users[id].Blocked,strings.SplitN(line," ",2)[0]){out.Chat=append(out.Chat,line)}}
  return out
 }
+

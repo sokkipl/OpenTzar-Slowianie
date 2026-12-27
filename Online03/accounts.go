@@ -101,7 +101,7 @@ func(h *hub)board()[]score{
  if len(rows)>100{return rows[:100]}
  return rows
 }
-type game10 struct{ colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
+type game10 struct{ feed *feed21; tvOff,cup21 bool; delay21 int; pin21 [32]byte; invite21 map[string]bool; colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
 func(h *hub)finish(g *game10,w int)bool{
  h.Lock();defer h.Unlock()
  if g.private&&g.side==0||g.settled&&!g.ranked{return true}
@@ -110,6 +110,7 @@ func(h *hub)finish(g *game10,w int)bool{
   g.settled=true;g.ranked=false;return false
  }
  match:=rand.Text()
+ if g.feed!=nil{match=g.feed.Match}
  n:=len(g.ids)/2
  old:=map[string]account{}
  diff:=0

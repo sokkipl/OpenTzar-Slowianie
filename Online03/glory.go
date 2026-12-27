@@ -3,6 +3,8 @@ import("crypto/rand";"encoding/json";"fmt";"os";"regexp";"sort";"strings";"time"
 type Chronicle struct{Prints []string;History []Battle; Solo []Run12}
 type Vote12 struct{From string;Kind int;At int64}
 type Battle struct{
+ Public21,Cup21 bool
+ Views21 int
  Won,Ranked bool
  Civ,Steps,Side int
  Match,Group string
@@ -34,6 +36,10 @@ func title12(p int)string{
 func record12(u account,match string,g *game10,i int,win bool)account{
  ids:=slices.Clone(g.ids);sort.Strings(ids)
  b:=Battle{Won:win,Ranked:g.ranked,Steps:g.steps,Side:g.side,Match:match,Group:strings.Join(ids,"/"),Players:g.ids,At:time.Now().Unix(),Active:g.active[i],Left:g.leavers[i]}
+ if g.feed!=nil&&!g.feed.Private{
+  b.Public21=true;b.Cup21=g.cup21
+  tv21.Lock();b.Views21=len(tv21.seen[match]);tv21.Unlock()
+ }
  if i<len(g.roster){b.Civ,_=g.roster[i][1].(int)}
  repeats,leaves:=0,0
  for _,v:=range u.History{
@@ -227,3 +233,4 @@ func(h *hub)repeat14(g *game10)bool{
  }
  return n>=3
 }
+

@@ -91,8 +91,15 @@ func(h *hub)watch16(id string,a login,p *player){
  defer p.close()
  h.Lock()
  b:=find12(h.users[id],a.Match)
+ if b==nil{
+  for _,u:=range h.users{
+   if row:=find12(u,a.Match);row!=nil&&row.Public21{b=row;break}
+  }
+ }
  if b==nil||!h.allow("watch:"+id,6)||time.Now().Unix()-b.At>7*day{h.Unlock();return}
  slot:=slices.Index(b.Players,id)+1
+ if slot==0&&b.Public21{slot=1}
+ tv21.Lock();seen21(b.Match,id);tv21.Unlock()
  path:=h.file16(b.Match)
  h.Unlock()
  if slot==0{return}

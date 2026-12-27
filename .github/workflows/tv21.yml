@@ -34,7 +34,11 @@ jobs:
           python Online12/install.py build-editor/src
           python Online13/install.py build-editor/src
           cd build-editor/src/src
-          grep -nE 'fn |keys|chat|said|camera|research|population|Simulation' frontend/gameplay.rs | head -95
-          grep -nE 'pub .*([Kk]ill|[Tt]ech|[Uu]nit|[Pp]opulation|[Rr]esearch|[Ll]oss|[Ss]tats|[Ss]core|[Aa]rmy)' gameplay.rs simulation.rs world.rs | head -100
-          grep -B3 'pub struct MissionWorld\|pub struct MapGrid\|pub struct Simulation ' simulation.rs map.rs world.rs
-          grep -nE 'pub fn|struct Fog' simulation.rs | grep -E 'fog|visible|explore|Fog'
+          grep -nE 'pub fn |pub struct ' simulation.rs | grep -E '^9|^10|^11'
+          grep -nE 'researches|killed|kills|pub fn scores|pub fn population' gameplay.rs | grep -E 'm\\.|kingdom|pub fn|killed|kills' | head -38
+          grep -nE 'pub mod class|pub fn is_unit|pub const PEON' world.rs
+          grep -A10 'pub fn scores(' gameplay.rs
+          grep -n -E 'KeyCode::|ButtonInput|had_orders' frontend/gameplay.rs | head -25
+      - name: Test delayed feed and authorization
+        working-directory: Online03
+        run: go test -v .

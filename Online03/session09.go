@@ -105,6 +105,7 @@ func run09(q []*player,g *game10){
   }
   if p.send(start)!=nil{return}
  }
+ if g!=nil{g.open21();defer g.publish21(true)}
  tick:=0
  future:=map[int][]any{}
  hashes:=map[int]string{}
@@ -248,6 +249,7 @@ func run09(q []*player,g *game10){
    g.bytes+=len(line)
    if g.bytes>384<<20||tick>=504000||g.spool.write(line)!=nil{log.Printf("EXPIRY step=%d size=%d",tick,g.bytes);g.spool.close();g.expired=true}
   }
+  if g!=nil&&g.feed!=nil{g.publish21(false)}
   history[tick%historySize]=line
   sent[tick%historySize]=time.Now()
   for i:=range seats{seats[i].push(line)}
