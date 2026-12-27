@@ -286,14 +286,14 @@ index 326c2aa..0e85a9d 100644
 +    panic!("no shot");
 +}
 diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
-index 8c4ea10..dbe3874 100644
+index e279344..98cc80f 100644
 --- a/src/gameplay/movement.rs
 +++ b/src/gameplay/movement.rs
 @@ -142,6 +142,9 @@ fn group_path(
      range: u32,
      target: Option<usize>,
  ) -> Option<(VecDeque<[u16; 2]>, Option<[i32; 4]>)> {
-+    if range>0 && pf_mod::enabled() && matches!(sim.gameplay.actors[i].intent,Some(Intent::Attack(_)|Intent::AttackGround(_))) && !super::ai_managed(sim,m,i) {
++    if range>0 && m.objects[i].flags & FLAG_LOCKED == 0 && pf_mod::enabled() && matches!(sim.gameplay.actors[i].intent,Some(Intent::Attack(_)|Intent::AttackGround(_))) && !super::ai_managed(sim,m,i) {
 +        return None;
 +    }
      if target.is_none() && range == 0 && let Some(slot) = point_slot(sim,i) {
@@ -304,7 +304,7 @@ index 8c4ea10..dbe3874 100644
      }
      let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
 -    let p = &mut sim.gameplay.pathing;
-+    if range>0 && pf_mod::enabled() && q.cost==Cost::Land && footprint(lib,o)==[1,1]
++    if range>0 && m.objects[i].flags & FLAG_LOCKED == 0 && pf_mod::enabled() && q.cost==Cost::Land && footprint(lib,o)==[1,1]
 +        && matches!(sim.gameplay.actors[i].intent,Some(Intent::Attack(_)|Intent::AttackGround(_)))
 +        && !super::ai_managed(sim,m,i)
 +        && (o.x as i32-rect[0]).abs().max((o.y as i32-rect[1]).abs())<=range as i32+24 {
@@ -314,24 +314,24 @@ index 8c4ea10..dbe3874 100644
 +        }
 +    }
 +    let p=&mut sim.gameplay.pathing;
-     let path = pathing::search(&p.cells, &mut p.regions, &q);
-     // The native single-unit path is still the fallback. Only ordinary point
-     // moves by one-cell ground units may prefer a less wall-adjacent route.
+     // A script may lock a hero and wait for an arrival through a diagonal
+     // passage allowed by original Tzar. The optional corner rule can sever it.
+     let locked = o.flags & FLAG_LOCKED != 0;
 diff --git a/src/gameplay/pathing.rs b/src/gameplay/pathing.rs
-index d6a1100..f4c035a 100644
+index 8298e8c..fcc5de7 100644
 --- a/src/gameplay/pathing.rs
 +++ b/src/gameplay/pathing.rs
-@@ -511,15 +511,25 @@ pub(crate) fn arrives(side: usize, q: &Query, p: [i32; 2]) -> bool {
- /// that runs out of nodes leads to the generated node of least f; `None`
- /// when that is the start itself.
- pub(crate) fn search(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<Vec<[u16; 2]>> {
-+    search_inner(cells,regions,q,false)
+@@ -529,15 +529,25 @@ pub(crate) fn search_native(cells: &Cells, regions: &mut Regions, q: &Query) ->
+     search_with_corners(cells, regions, q, false)
+ }
+ fn search_with_corners(cells: &Cells, regions: &mut Regions, q: &Query, strict_corners: bool) -> Option<Vec<[u16; 2]>> {
++    search_inner(cells,regions,q,strict_corners,false)
 +}
 +// Try firing positions on our side of a wall before routing to the enemy region.
 +pub(super) fn firing_position(cells:&Cells, regions:&mut Regions,q:&Query)->Option<Vec<[u16;2]>>{
-+    search_inner(cells,regions,q,true)
++    search_inner(cells,regions,q,true,true)
 +}
-+fn search_inner(cells:&Cells, regions:&mut Regions,q:&Query,firing:bool)->Option<Vec<[u16;2]>> {
++fn search_inner(cells:&Cells, regions:&mut Regions,q:&Query,strict_corners:bool,firing:bool)->Option<Vec<[u16;2]>> {
      let rect = clamped(cells.side, q.rect);
      let point = centre(rect);
 -    let goal = |p: [i32; 2]| arrives(cells.side, q, p);
@@ -348,7 +348,7 @@ index d6a1100..f4c035a 100644
          Cost::Land => {
              if regions.side != cells.side || regions.sectors.is_empty() {
                  regions.refresh(cells);
-@@ -651,6 +661,7 @@ pub(crate) fn search(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<
+@@ -669,6 +679,7 @@ fn search_with_corners(cells: &Cells, regions: &mut Regions, q: &Query, strict_c
          }
          next = heap.pop(&nodes);
      }
@@ -356,7 +356,7 @@ index d6a1100..f4c035a 100644
      let end = match found {
          Some(n) => n as usize,
          None => {
-@@ -1335,6 +1346,18 @@ mod tests {
+@@ -1353,6 +1364,18 @@ mod tests {
          assert_eq!(heap.pop(&nodes), None);
      }
  
