@@ -34,6 +34,9 @@ jobs:
           python Online12/install.py build-editor/src
           python Online13/install.py build-editor/src
           cd build-editor/src/src
+          grep -nE "researches|research\b|kills|losses" gameplay.rs | head -24
+          grep -A10 "pub fn explore_all" simulation.rs
+          grep -nE "resources:|researches:" world.rs | head -15
           grep -nE 'pub fn |pub struct ' simulation.rs | grep -E '^9|^10|^11'
           grep -nE 'researches|killed|kills|pub fn scores|pub fn population' gameplay.rs | grep -E 'm\\.|kingdom|pub fn|killed|kills' | head -38
           grep -nE 'pub mod class|pub fn is_unit|pub const PEON' world.rs
@@ -41,4 +44,4 @@ jobs:
           grep -n -E 'KeyCode::|ButtonInput|had_orders' frontend/gameplay.rs | head -25
       - name: Test delayed feed and authorization
         working-directory: Online03
-        run: go test -v .
+        run: go test -race -v .

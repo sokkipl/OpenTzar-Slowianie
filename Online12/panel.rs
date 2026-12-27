@@ -4,7 +4,7 @@ use serde_json::{Value,json};
 use std::io::{BufRead,Write};
 #[derive(Default)]
 struct Panel {
- room:Value,side:usize,ping:u64,poll:Option<std::time::Instant>,started:Option<std::time::Instant>,
+ tv:usize, tv_target:String, room:Value,side:usize,ping:u64,poll:Option<std::time::Instant>,started:Option<std::time::Instant>,
  post_solo:bool,origin:u8,local:Vec<Value>,record:usize,index:usize,kind:usize,choice:i16,pending:bool,reports:bool,
  page:u8, field:usize, values:[String;5], session:String, nick:String,
  size:usize, civ:usize, team:usize, ranked:bool,
@@ -35,7 +35,7 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
  };
  if !crate::online::busy()&&u.rx.is_none(){
  let mut input=|i:usize,row:i32,label:&str|{
-    let v=if i==1||i==4&&matches!(u.page,3|20){"*".repeat(u.values[i].chars().count())}else{u.values[i].clone()};
+    let v=if i==1||i==4&&matches!(u.page,3|20|26){"*".repeat(u.values[i].chars().count())}else{u.values[i].clone()};
     add(10+i as i16,0,row,format!("{label}  {}",short(&v,26)));
  };
  match u.page{
@@ -54,14 +54,14 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
    add(32,0,1,["Losowa nacja","Europa","Arabia","Azja","Słowianie"][u.civ].into());
    add(33,1,1,["Drużyna auto","Drużyna A","Drużyna B"][u.team].into());
    add(34,0,3,"Szukaj gry".into());add(35,1,3,"Wróć do meczu".into());
-   add(91,0,5,"Pokoje".into());add(92,1,5,"Historia bitew".into());
+   add(91,0,5,"Pokoje".into());add(111,1,5,"TV Tzar".into());
    add(36,0,4,"Ranking TOP 100".into());add(50,1,4,"Kronika chwały".into());
   }
   6=>{
    for (row,a,b,left,right) in [(0,51,52,"Sława graczy","Mój profil"),(1,53,54,"Oceń graczy","Moje kary"),(2,57,55,"Tytuły","Single Player"),(3,36,37,"Ranking Elo","Wyloguj")]{
     add(a,0,row,left.into());add(b,1,row,right.into());
    }
-   if u.origin==0{add(56,0,4,"Graj online".into());}add(92,1,4,"Historia bitew".into());
+   add(111,0,5,"TV Tzar".into());if u.origin==0{add(56,0,4,"Graj online".into());}add(92,1,4,"Historia bitew".into());
   }
   7=>{
    add(59,0,1,"Poprzedni".into());add(58,1,1,"Następny".into());
@@ -103,6 +103,10 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
   }
   22=>{
    input(4,3,"Tekst lub nick");
+   let tv=u.room["TV"].as_i64().unwrap_or(-1);
+   if u.room["Host"].as_str().is_some_and(|x|x.eq_ignore_ascii_case(&u.nick)){
+    add(117,0,2,if tv<0{"TV wyłączona".into()}else{format!("{} · {} min",if u.room["Cup"]==true{"Turniej"}else{"TV"},tv/60)});
+   }
    add(102,0,4,"Wyślij".into());add(103,1,4,"Zaproś".into());
    add(104,0,5,"Zmień drużynę".into());add(105,1,5,"Zmień kolor".into());
   }
@@ -116,7 +120,16 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
    add(59,0,3,"Poprzedni".into());add(58,1,3,"Następny".into());
    add(109,0,4,"Dodaj / usuń".into());add(110,1,4,"Ignoruj / odblokuj".into());
   }
+  26=>{
+   input(4,3,"Kod prywatny");
+   add(112,0,4,TV21[u.tv].into());add(113,1,4,"Odśwież".into());
+   add(59,0,5,"Poprzedni".into());add(58,1,5,"Następny".into());
+   if !u.rows.is_empty(){add(114,1,2,"Obserwuj".into());}
+   add(115,0,2,"Sterowanie TV".into());
+  }
+  27=>{}
   19=>{
+   add(116,0,5,"Obserwuj w TV".into());
    add(59,0,4,"Poprzedni".into());add(58,1,4,"Następny".into());
   }
   _=>for n in 1..=4{add(n,(n as i32-1)%2,(n as i32-1)/2,format!("{n}v{n} LAN"))}
@@ -126,12 +139,12 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
 }
 pub(super) fn title()->String{
  match UI.lock().unwrap().page{
-  0=>"Logowanie",1=>"Nowe konto",2=>"Odzyskaj konto",3=>"Gra online",4=>"Ranking TOP 100",6=>"Kronika chwały",7=>"Oceń uczestnika",8=>"Sława graczy",9=>"Mój profil",10=>"Wynik bitwy",11=>"Single Player",12=>"Ranking singla",13=>"Decyzje i odwołania",14=>"Rekordy mapy",15=>"Tytuły",16=>"Potwierdzenie",17=>"Wybierz mapę",18=>"Moje zgłoszenia",19=>"Profil gracza",20=>"Pokoje",21=>"Gotowość do bitwy",22=>"Czat i ustawienia",23=>"Ostatnie bitwy",24=>"Statystyki",25=>"Znajomi i ignorowani",_=>"Gra LAN"
+  0=>"Logowanie",1=>"Nowe konto",2=>"Odzyskaj konto",3=>"Gra online",4=>"Ranking TOP 100",6=>"Kronika chwały",7=>"Oceń uczestnika",8=>"Sława graczy",9=>"Mój profil",10=>"Wynik bitwy",11=>"Single Player",12=>"Ranking singla",13=>"Decyzje i odwołania",14=>"Rekordy mapy",15=>"Tytuły",16=>"Potwierdzenie",17=>"Wybierz mapę",18=>"Moje zgłoszenia",19=>"Profil gracza",20=>"Pokoje",21=>"Gotowość do bitwy",22=>"Czat i ustawienia",23=>"Ostatnie bitwy",24=>"Statystyki",25=>"Znajomi i ignorowani",26=>"TV Tzar",27=>"Sterowanie TV",_=>"Gra LAN"
  }.into()
 }
 pub(super) fn labels()->Vec<(i32,String)>{
  let u=UI.lock().unwrap();
- if crate::online::busy(){let pos=crate::online::position20();return vec![(125,if pos==0{"Oczekiwanie na graczy...".into()}else{format!("Kolejka meczów – miejsce {pos}")})]}
+ if crate::online::busy(){if let Some(sec)=crate::online::wait21(){return vec![(125,format!("TV Tzar • start za {}:{:02}",sec/60,sec%60))]}let pos=crate::online::position20();return vec![(125,if pos==0{"Oczekiwanie na graczy...".into()}else{format!("Kolejka meczów – miejsce {pos}")})]}
  if u.rx.is_some(){return vec![(125,"Łączenie z serwerem...".into())]}
  let mut rows=vec![];
  if u.page==4{
@@ -142,12 +155,12 @@ pub(super) fn labels()->Vec<(i32,String)>{
    if u.rows.is_empty(){rows.push((130,"Brak rozegranych meczów".into()));}
  }
  detail(&u,&mut rows);
- rows.push((if matches!(u.page,3|9|20|21|22){243}else{220},if matches!(u.page,3|9|20|21|22)&&!u.note.is_empty(){u.note.clone()}else if matches!(u.page,3|9|20|21|22)||matches!(u.page,4|8)&&!u.rows.is_empty(){String::new()}else if !u.note.is_empty(){u.note.clone()}else if u.page==3{if u.ranked{format!("{}   -   Automatyczny dobór według Elo",u.nick)}else{format!("{}   -   Pusty kod = gra publiczna",u.nick)}}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else if u.page==0{"Tab zmienia pole. Kliknij Zaloguj, aby wejść.".into()}else{String::new()}));
+ rows.push((if matches!(u.page,3|9|20|21|22|26|19|6){243}else{220},if matches!(u.page,3|9|20|21|22|26|19|6)&&!u.note.is_empty(){u.note.clone()}else if matches!(u.page,3|9|20|21|22|26|19|6)||matches!(u.page,4|8)&&!u.rows.is_empty(){String::new()}else if !u.note.is_empty(){u.note.clone()}else if u.page==3{if u.ranked{format!("{}   -   Automatyczny dobór według Elo",u.nick)}else{format!("{}   -   Pusty kod = gra publiczna",u.nick)}}else if u.page==1{"Nick 3-16 znaków. Wpisz e-mail i wyślij kod.".into()}else if u.page==2{"Podaj nick, e-mail i nowe hasło.".into()}else if u.page==0{"Tab zmienia pole. Kliknij Zaloguj, aby wejść.".into()}else{String::new()}));
  rows
 }
 pub fn key(t:&str){
  let mut u=UI.lock().unwrap();
- if u.rx.is_some()||crate::online::busy()||(u.page>=4&&!matches!(u.page,20|22|25)){return}
+ if u.rx.is_some()||crate::online::busy()||(u.page>=4&&!matches!(u.page,20|22|25|26)){return}
  let i=u.field;
  if t=="\t"{u.field=match u.page{0=>1-i.min(1),1|2=>[2,3,1,0,0][i],_=>4};return}
  if i==4&&u.ranked&&u.page==3{return}
@@ -163,6 +176,8 @@ pub fn back()->bool{
  if crate::online::busy(){crate::online::cancel();return true}
  u.note.clear();u.rx=None;
  let dest=match u.page{
+  27=>26,
+  26=>{u.values[4].clear();if u.origin==0{3}else{6}},
   20=>{u.values[4].clear();3},
   21=>{let id=u.room["ID"].clone();send(&mut u,"leave",json!({"Match":id}));u.room=Value::Null;u.values[4].clear();3},
   22=>{u.values[4].clear();21},
@@ -313,9 +328,21 @@ fn submit(u:&mut Panel){
 const KINDS:[&str;4]=["Kampanie","Gotowe mapy","Przejęcie flagi","Oblężenie"];
 const AWARDS:[&str;4]=["Wierny sojusznik","Wybitny strateg","Godny przeciwnik","Urodzony dowódca"];
 const REPORTS:[&str;4]=["Porzucenie bitwy","Nadużycie zasobów","Sabotaż sojuszu","Oszustwo"];
+const TV21:[&str;6]=["Na żywo","TOP 100","Popularne powtórki","Znajomi","Turnieje","Powtórka tygodnia"];
 fn special(u:&mut Panel,id:i16)->bool{
  let v=pick(u);
  match id{
+  111|112|113|116=>{
+    if id==111||id==116{u.tv=0;u.tv_target=if id==116{text(&v,"Nick").into()}else{String::new()};u.field=4;u.values[4].clear();}
+    if id==112{u.tv=(u.tv+1)%6;u.tv_target.clear();}
+    let req=json!({"Kind":u.tv,"Room":u.values[4],"Target":u.tv_target});
+    send(u,"tv21",req);
+  }
+  114=>if !v.is_null(){
+   crate::online::enter(v["Size"].as_u64().unwrap_or(1) as usize,json!({"Action":if v["Live"]==true{"spectate"}else{"watch"},"Nick":u.nick,"Session":u.session,"Room":u.values[4],"Match":v["Match"]}));
+  },
+  115=>u.page=27,
+  117=>{let req=json!({"Match":u.room["ID"],"Kind":3});send(u,"change",req);}
   91=>{u.values[4].clear();u.field=4;send(u,"rooms",json!({}));}
   92=>send(u,"history",json!({})),
   93=>send(u,"stats",json!({})),
@@ -395,7 +422,7 @@ fn reply(u:&mut Panel,op:&str,data:&Value){
  if op=="poll"&&data["Message"]=="Pokój wygasł"{u.page=3;}
 
  if let Some(note)=data["Message"].as_str(){u.note=note.into();return}
- u.page=match op{"rooms"=>20,"history"=>23,"stats"=>24,"contacts"=>25,"glory"=>8,"recent"=>7,"profile"=>9,"cases"=>13,"overall"=>12,"records"=>14,"catalog"=>17,"mine"=>18,_=>return};
+ u.page=match op{"tv21"=>26,"rooms"=>20,"history"=>23,"stats"=>24,"contacts"=>25,"glory"=>8,"recent"=>7,"profile"=>9,"cases"=>13,"overall"=>12,"records"=>14,"catalog"=>17,"mine"=>18,_=>return};
  u.rows=data.as_array().cloned().unwrap_or_default();u.index=0;u.offset=0;
  if u.rows.is_empty(){u.note="Brak wpisów".into();}
 }
@@ -410,13 +437,27 @@ fn detail(u:&Panel,rows:&mut Vec<(i32,String)>){
     if !v.is_null(){rows.push((97,format!("{} · {}v{} · {} / {} · {} · {}",text(&v,"Host"),v["Size"],v["Size"],v["Players"].as_array().map_or(0,Vec::len),v["Size"].as_u64().unwrap_or(0)*2,v["Side"],if v["Private"]==true{"Hasło"}else{"Otwarty"})));}
   }
   21=>{
+   let tv=u.room["TV"].as_i64().unwrap_or(-1);
+   rows.push((58,if tv<0{"TV wyłączona".into()}else{format!("{} • opóźnienie {} min",if u.room["Cup"]==true{"Turniej"}else{"TV"},tv/60)}));
    if let Some(list)=u.room["Players"].as_array(){
     for (i,p) in list.iter().enumerate(){
      rows.push((73+i as i32*14,format!("{} · {} · {} · {} · K{} · {} ms",if p["Ready"]==true{"OK"}else{"–"},text(p,"Nick"),nation(p),["Auto","A","B"][p["Team"].as_u64().unwrap_or(0).min(2) as usize],p["Color"],p["Ping"])));
     }
    }
   }
-  22=>if let Some(lines)=u.room["Chat"].as_array(){for (i,line) in lines.iter().rev().take(5).rev().enumerate(){rows.push((74+i as i32*16,clean(line.as_str().unwrap_or(""))));}},
+  26=>{
+   if !v.is_null(){
+    let sec=v["Steps"].as_u64().unwrap_or(0)/20;
+    let delay=v["Delay"].as_u64().unwrap_or(0)/60;
+    let mode=if v["Tournament"]==true{"Turniej"}else if v["Ranked"]==true{"Ranking"}else{"Zwykły"};
+    let n=v["Size"].as_u64().unwrap_or(1) as usize;
+    let status=if v["Live"]==true{format!("TV -{delay} min • {} widz.",v["Viewers"])}else{format!("Powtórka • {} widz.",v["Views"])};
+    rows.push((72,format!("{}/{}  {mode} {n}v{n}  {}:{:02}  {status}",u.index+1,u.rows.len(),sec/60,sec%60)));
+    if let Some(players)=v["Players"].as_array(){for (i,team) in players.chunks(n).enumerate(){rows.push((90+i as i32*16,team.iter().map(|x|x.as_str().unwrap_or("").chars().take(10).collect::<String>()).collect::<Vec<_>>().join(" • ")));}}
+   }else{rows.push((91,"Brak dostępnych transmisji w tej kategorii".into()));}
+  }
+  27=>for (i,t) in ["F6 • następny gracz     F7 • mgła wojny","F8 • statystyki / badania     F9 • cofnij 30 s","F10 • przyspiesz / wróć do 1×","Enter • czat widzów podczas transmisji","Kamera • jak w grze     Esc • menu","Rankingi • minimum 5 min opóźnienia","Kod pokoju + Odśwież • prywatna TV","Filtr zmienisz przyciskiem nad Poprzedni"].iter().enumerate(){rows.push((76+17*i as i32,(*t).into()));},
+  22=>if let Some(lines)=u.room["Chat"].as_array(){for (i,line) in lines.iter().rev().take(3).rev().enumerate(){rows.push((74+i as i32*16,clean(line.as_str().unwrap_or(""))));}},
   23 if !v.is_null()=>{
     rows.push((75,format!("{} / {} · {} · {}v{} · {}",u.index+1,u.rows.len(),if v["Ranked"]==true{"Ranking"}else{"Zwykły"},v["Size"],v["Size"],if v["Won"]==true{"Wygrana"}else{"Porażka"})));
     rows.push((96,format!("{} · mapa {} · {} s",nation(&v),v["Side"],v["Steps"].as_u64().unwrap_or(0)/20)));
