@@ -15,6 +15,7 @@ func secure(addr,cert,key string){
  if e=initDB("accounts11.json");e!=nil{log.Fatal(e)}
  l,e:=tls.Listen("tcp",addr,&tls.Config{Certificates:[]tls.Certificate{pair},MinVersion:tls.VersionTLS13})
  if e!=nil{log.Fatal(e)}
+ go monitor20()
  log.Print("TEST13 TLS ",l.Addr())
  for{c,e:=l.Accept();if e!=nil{return};go db.accept(c)}
 }
@@ -41,6 +42,7 @@ func(h *hub)accept(c net.Conn){
   if !ok{reject(p);return}
   p.send(h.social("",a));p.close();return
  }
+ c.SetDeadline(time.Now().Add(85*time.Second))
  if !h.auth(a,ip){reject(p);return}
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
@@ -63,7 +65,7 @@ func(h *hub)accept(c net.Conn){
   token:=rand.Text()
   h.Lock()
   for k,v:=range h.sessions{if time.Now().After(v.expires){delete(h.sessions,k)}}
-  h.sessions[token]=session11{id,time.Now().Add(2*time.Hour)}
+  h.sessions[token]=session11{id,time.Now().Add(8*time.Hour)}
   h.Unlock()
   p.send(map[string]string{"Session":token});p.close();return
  case "register","reset","board":p.send(h.board());p.close();return
@@ -82,7 +84,7 @@ func(h *hub)accept(c net.Conn){
  key:=a.Mode+strconv.Itoa(n)+"/"+a.Room
  h.Lock()
  if a.Mode=="ranked"&&h.users[id].BanUntil>time.Now().Unix(){p.send([]int{-7});p.close();h.Unlock();return}
- if h.busy[id]{h.Unlock();reject(p);return}
+ if len(h.busy)>=max20()+160||h.busy[id]{h.Unlock();reject(p);return}
  color:=0;side:=128
  if a.Match!=""{
   r:=h.rooms[a.Match]
@@ -119,7 +121,7 @@ func(h *hub)accept(c net.Conn){
  g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
  }
  h.Unlock()
- run09(ps,g)
+ if wait20(ps,g){kind:=category20(g);run09(ps,g);release20(g,kind)}else{for _,p:=range ps{p.close()}}
  h.Lock();defer h.Unlock()
  for _,id:=range g.ids{delete(h.busy,id);delete(h.live,id)}
 }

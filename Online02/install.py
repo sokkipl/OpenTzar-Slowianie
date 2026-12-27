@@ -66,11 +66,12 @@ edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world
     if retzar::menu::panel11::refresh(){world.resource_mut::<MenuState>().dirty=true;}
     if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
         let start=(|| -> Result<()> {
+            let old_pos=retzar::online::position20();
             if let Some((seed,count,_))=retzar::online::poll()? {
                 let selection=Selection::Random{side:retzar::online::side(),seed};
                 world.resource_mut::<MenuState>().setup=Some(retzar::online::setup(count));
                 start_load(world,selection,None)?;
-            }
+            }else if retzar::online::position20()!=old_pos{world.resource_mut::<MenuState>().dirty=true;}
             Ok(())
         })();
         if let Err(e)=start {

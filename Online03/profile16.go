@@ -68,9 +68,11 @@ func(h *hub)profile16(id string,a login)any{
 func(h *hub)file16(match string)string{return filepath.Join(filepath.Dir(h.path),"replays16",match+".gz")}
 // Compressed public battle frames only. Excludes sessions, passwords, chat and resume keys.
 func(h *hub)archive16(match string,g *game10){
- if g.expired||g.steps<1||g.steps>len(g.replay)||g.seed==0{return}
+ if g.expired||g.steps<1||g.steps>g.spool.frames||g.seed==0{return}
+ r,err:=g.spool.snapshot(g.steps);if err!=nil{return}
  path:=h.file16(match)
  go func(){
+  defer r.Close()
   dir:=filepath.Dir(path)
   if os.MkdirAll(dir,0700)!=nil{return}
   f,e:=os.CreateTemp(dir,"tmp");if e!=nil{return}
@@ -79,11 +81,10 @@ func(h *hub)archive16(match string,g *game10){
   colors:=slices.Clone(g.colors)
   for i,c:=range colors{if c==0{colors[i]=i+1}}
   e=json.NewEncoder(z).Encode([]any{g.seed,len(g.ids),0,"",g.roster,g.steps,g.side,colors})
-  for _,line:=range g.replay[:g.steps]{if e!=nil{break};_,e=z.Write(line)}
+  if e==nil{e=r.copyFrames(z)}
   a,b:=z.Close(),f.Close()
   if e==nil&&a==nil&&b==nil{os.Rename(f.Name(),path)}
-  files,_:=os.ReadDir(dir)
-  for _,file:=range files{if strings.HasSuffix(file.Name(),".gz"){if info,e:=file.Info();e==nil&&time.Since(info.ModTime())>7*24*time.Hour{os.Remove(filepath.Join(dir,file.Name()))}}}
+  prune20(dir,2<<30)
  }()
 }
 func(h *hub)watch16(id string,a login,p *player){

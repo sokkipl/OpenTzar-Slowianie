@@ -131,7 +131,7 @@ pub(super) fn title()->String{
 }
 pub(super) fn labels()->Vec<(i32,String)>{
  let u=UI.lock().unwrap();
- if crate::online::busy(){return vec![(125,"Oczekiwanie na graczy...".into())]}
+ if crate::online::busy(){let pos=crate::online::position20();return vec![(125,if pos==0{"Oczekiwanie na graczy...".into()}else{format!("Kolejka meczów – miejsce {pos}")})]}
  if u.rx.is_some(){return vec![(125,"Łączenie z serwerem...".into())]}
  let mut rows=vec![];
  if u.page==4{

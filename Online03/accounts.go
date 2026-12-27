@@ -37,8 +37,8 @@ type hub struct {
 var db hub
 var nickRE=regexp.MustCompile("^[A-Za-z][A-Za-z0-9_]{2,15}$")
 var roomRE=regexp.MustCompile("^[A-Za-z0-9_-]{12,48}$")
-var queue12=make(chan struct{},64)
-var capacity=make(chan struct{},4)
+var queue12=make(chan struct{},192)
+var capacity=make(chan struct{},2)
 func initDB(path string)error{
  db=hub{codes:map[string]challenge{},sessions:map[string]session11{},path:path,users:map[string]account{},queues:map[string][]*entry{},busy:map[string]bool{},live:map[string]string{}}
  b,e:=os.ReadFile(path)
@@ -70,7 +70,7 @@ func(h *hub)auth(a login,ip string)bool{
  h.Unlock()
  if !allowed||utf8.RuneCountInString(a.Password)<15||len(a.Password)>512{return false}
  select{case queue12<-struct{}{}:defer func(){<-queue12}();default:return false}
- select{case capacity<-struct{}{}:defer func(){<-capacity}();case <-time.After(7*time.Second):return false}
+ select{case capacity<-struct{}{}:defer func(){<-capacity}();case <-time.After(75*time.Second):return false}
  salt:=u.Salt
  if !ok||a.Action=="reset"{salt=make([]byte,16);rand.Read(salt)}
  k,e:=pbkdf2.Key(sha256.New,a.Password,salt,600000,32)
@@ -101,7 +101,7 @@ func(h *hub)board()[]score{
  if len(rows)>100{return rows[:100]}
  return rows
 }
-type game10 struct{ colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; replay [][]byte; bytes int; expired bool }
+type game10 struct{ colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
 func(h *hub)finish(g *game10,w int)bool{
  h.Lock();defer h.Unlock()
  if g.private&&g.side==0||g.settled&&!g.ranked{return true}

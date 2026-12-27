@@ -2,6 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
+    position:usize,
     side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
@@ -15,7 +16,7 @@ pub fn join(size:usize){enter(size,serde_json::Value::Null)}
 pub fn enter(size:usize,req:serde_json::Value){
     let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{position:0,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
 pub fn bridge()->crate::Result<TcpStream>{
     use std::{process::{Command,Stdio,Child},io::BufRead};
@@ -87,11 +88,16 @@ impl Session {
     }
  }
 }
+pub fn position20()->usize{NET.lock().unwrap().as_ref().map_or(0,|s|s.position)}
 pub fn poll()->crate::Result<Option<Start>>{
     let mut lock=NET.lock().unwrap();
     let Some(s)=lock.as_mut() else{return Ok(None)};
     if s.slot!=0{return Ok(None)}
     let Some(line)=s.line()? else{return Ok(None)};
+    if line.starts_with(b"[-20,"){
+        let (_,pos):(i32,usize)=serde_json::from_slice(&line)?;
+        s.position=pos;return Ok(None)
+    }
     if line==b"[-7]"{return Err("Blokada rankingu po wyjściu (5 minut)".into())}
     if line==b"[-3]"{return Err("Odmowa logowania, kolejki lub powrotu".into())}
     let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay,side,colors))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64,usize,Vec<u8>)>(&line){
@@ -148,7 +154,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         if !s.pending.is_empty() || s.tick%20==0{s.unacked.insert(s.tick,line);}
         s.pending.clear();s.sent=true;
     }
-    let idle=if s.voted{s.last.elapsed().as_secs().saturating_sub(155)}else{s.last.elapsed().as_secs()};
+    let idle=if s.voted{s.last.elapsed().as_secs().saturating_sub(3650)}else{s.last.elapsed().as_secs()};
     let line=match s.line(){
         Ok(Some(line))=>line,
         Ok(None) if idle<if s.tick==0{120}else{6}=>return Ok(false),

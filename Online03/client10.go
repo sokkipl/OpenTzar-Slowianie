@@ -25,10 +25,10 @@ func client(host,ca,source string,harness bool){
  if e!=nil{log.Fatal(e)}
  return c
  }
- if !harness&&(a.Action=="join"||a.Action=="back"){ c:=dial();check:=a;check.Action="board";c.SetDeadline(time.Now().Add(15*time.Second));json.NewEncoder(c).Encode(check);var rows []score;if json.NewDecoder(c).Decode(&rows)!=nil{log.Fatal("Odmowa logowania")};c.Close() }
+ if !harness&&(a.Action=="join"||a.Action=="back"){ c:=dial();check:=a;check.Action="board";c.SetDeadline(time.Now().Add(90*time.Second));json.NewEncoder(c).Encode(check);var rows []score;if json.NewDecoder(c).Decode(&rows)!=nil{log.Fatal("Odmowa logowania")};c.Close() }
  if a.Action=="register"||a.Action=="board"{
   c:=dial();defer c.Close()
-  c.SetDeadline(time.Now().Add(15*time.Second))
+  c.SetDeadline(time.Now().Add(90*time.Second))
   json.NewEncoder(c).Encode(a)
   var rows []score
   if json.NewDecoder(c).Decode(&rows)!=nil{log.Fatal("Odmowa. Sprawdź nick i hasło lub spróbuj później.")}

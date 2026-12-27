@@ -78,7 +78,7 @@ fn referee(root:&Path)->Result<String>{
  let mut lines=std::io::stdin().lock().lines();
  let h:Match14=serde_json::from_str(&lines.next().ok_or("header")??)?;
  let n=h.roster.len();
- if !matches!(n,2|4|6|8)||!matches!(h.side,128|192|256)||h.ticks==0||h.ticks>144000{return Err("limits".into())}
+ if !matches!(n,2|4|6|8)||!matches!(h.side,128|192|256)||h.ticks==0||h.ticks>504000{return Err("limits".into())}
  let selection=Selection::Random{side:h.side,seed:h.seed};
  let setup=online::roster_setup(n,&h.roster);
  let a=GameAssets::open(root)?;

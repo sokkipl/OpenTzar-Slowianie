@@ -80,6 +80,7 @@ func (s *seat09) push(line []byte){
 }
 func play09(q []*player){run09(q,nil)}
 func run09(q []*player,g *game10){
+ if g!=nil{defer g.spool.close()}
  votes:=make(map[int]int)
  winner,end:=0,-1
  m:=match09{make(chan event09,256),make(chan struct{})}
@@ -131,12 +132,16 @@ func run09(q []*player,g *game10){
    go ev.p.read()
    m.attach(s,ev.p,ev.i)
    if restart&&tick>0{
-    replay:=g.replay[:len(g.replay):len(g.replay)]
+    replay,e:=g.spool.snapshot(tick);if e!=nil{s.disconnect();continue}
     out:=s.out
     s.out=make(chan []byte,historySize+64)
     next:=s.out
     go func(){
-     for _,b:=range replay{select{case out<-b:case <-ev.p.stop:return}}
+     for replay.left>0{
+      b,e:=replay.next();if e!=nil{replay.Close();ev.p.Conn.Close();return}
+      select{case out<-b:case <-ev.p.stop:replay.Close();return}
+     }
+     replay.Close()
      for{select{case b:=<-next:select{case out<-b:case <-ev.p.stop:return};case <-ev.p.stop:return}}
     }()
     g.start[ev.i][5]=0
@@ -241,7 +246,7 @@ func run09(q []*player,g *game10){
   line=append(line,10)
   if g!=nil&&!g.expired{
    g.bytes+=len(line)
-   if g.bytes>64<<20||tick>=144000{g.replay=nil;g.expired=true}else{g.replay=append(g.replay,line)}
+   if g.bytes>384<<20||tick>=504000||g.spool.write(line)!=nil{log.Printf("EXPIRY step=%d size=%d",tick,g.bytes);g.spool.close();g.expired=true}
   }
   history[tick%historySize]=line
   sent[tick%historySize]=time.Now()
