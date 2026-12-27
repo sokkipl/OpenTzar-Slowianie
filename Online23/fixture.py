@@ -25,7 +25,7 @@ span('    fn pos(', '    fn civ(','''    fn pos(i:usize,n:usize,x:u16,y:u16)->[u
 ''')
 span('        let mut units=','        for (cls,x,y)', '''        let mut units=vec![(class::CASTLE,30,10)];
         for j in 0..8 {for r in 0..8 {
-            units.push((roster(civ(i))[j%4],110-2*j as u16,3+2*r));
+            units.push((roster(civ(i))[j%4],127-2*j as u16,3+2*r));
         }}
 ''')
 span('    let mut g=MapGrid','    if review{', '''    let mut g=crate::random_map::field23(seed,n);
@@ -46,7 +46,7 @@ span('            let step=t as usize;', '            online::advance14', '''   
                 assert_eq!(h["Winner"],if scores[0]<scores[1]{2}else{1});
             }
 ''')
-span('            if false && step==120', '            assert!(batch.len()', '''            if !spectator && step%100==10 {
+span('            if false && step==120', '            assert!(batch.len()', '''            if !spectator && step%100==0 {
                 let army:Vec<_>=m.objects.iter().enumerate().filter(|(_,o)|o.owner==slot && alive(o) && world::class::is_unit(o.class)).map(|(i,_)|i).collect();
                 for &i in army.iter().cycle().skip((step/100*8)%army.len().max(1)).take(army.len().min(8)){
                     let u=&m.objects[i];
@@ -62,7 +62,8 @@ span('        for obj in &mut m.objects','        let begin22','')
 span('        for i in 0..count {\n            let j=(i+n)%count;', '        if step%20==0 {', '''        if step%200==0 || sim.gameplay.script.over.is_some(){
             let soldiers=m.objects.iter().filter(|o|alive(o)&&world::class::is_unit(o.class)).count();
             let hurt=m.objects.iter().filter(|o|o.health<o.max_health && world::class::is_unit(o.class)).count();
-            println!("ARMY23 {} {} {}",step,soldiers,hurt);
+            let blows:usize=OT_BLOWS.iter().map(|x|x.load(std::sync::atomic::Ordering::Relaxed) as usize).sum();
+            println!("ARMY23 {} {} {} {}",step,soldiers,hurt,blows);
         }
 ''')
 s=s.replace('if step%1200==0 || step==limit','if step%1200==0 || sim.gameplay.script.over.is_some()')

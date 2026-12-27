@@ -213,6 +213,7 @@ def run(prefix,count,limit):
     if not alive:
      alive=[int(l.split()[2]) for l in lines if l.startswith('ARMY23 ')]
      hits=[int(l.split()[3]) for l in lines if l.startswith('ARMY23 ')]
+     strikes=max(int(l.split()[4]) for l in lines if l.startswith('ARMY23 '))
     ts=[int(l.split()[-1])/1000 for l in lines if l.startswith('CLOCK ')]
     assert len(ts)==limit
     spans.append(ts[-1]/1000)
@@ -229,7 +230,7 @@ def run(prefix,count,limit):
          phases[int(int(line.split()[1])>=limit//2)].append(rtt)
    print(prefix,j,'steps',limit,'seconds',round(max(spans),2),'orders',orders//len(dirs),'step p95/max',percentile(gaps,.95),round(max(gaps),2),'over200',sum(x>200 for x in gaps),'ack p50/p95',percentile(lat,.5),percentile(lat,.95),'sync',len(dirs))
    row=dict(size=len(dirs)//2,ranked=layout[j][1],p95_first=percentile(phases[0],.95),p95_second=percentile(phases[1],.95),p95_ack=percentile(lat,.95),p95_step=percentile(gaps,.95),max_step=round(max(gaps),2),frame_us_p95_windows=percentile(work,.95),seconds=round(max(spans),2))
-   row.update(steps=limit,hz=round(limit/max(spans),3),side=field[0][0],water=field[0][1],trees=field[0][2],initial=field[0][3],min_army=min(alive),end_army=alive[-1],damaged=max(hits))
+   row.update(steps=limit,hz=round(limit/max(spans),3),side=field[0][0],water=field[0][1],trees=field[0][2],initial=field[0][3],min_army=min(alive),end_army=alive[-1],damaged=max(hits),strikes=strikes)
    results.append(row)
    print('PHASE23',row)
    starts.append(max(spans));ends.append(min(spans))
@@ -265,3 +266,6 @@ for ranked in ('true','false'):
  print("TV21 ranked",ranked,"viewers",len(subset),"minimum age ms",age,"min live frames",min(int(r['live_frames']) for r in subset))
  if ranked=='true':assert age>=300000
 (out/'delays.json').write_text(json.dumps(records))
+battles=json.loads((out/'matches.json').read_text())
+print('BATTLE23 blows per match',[r['strikes'] for r in battles])
+assert all(r['strikes']>0 and (r['damaged']>0 or r['min_army']<r['initial']) for r in battles)
