@@ -1,0 +1,7 @@
+🚀 OpenTzar WMP-1.7.18 – Salwy azjatyckiej baszty rakietowej
+
+W launcherze zaktualizujcie grę na kanale publicznym. W zakładce Mody przełącznik „Ulepszona Baszta Artyleryjska” steruje teraz obiema basztami. Jeśli mod jest już włączony, salwy zadziałają od razu po aktualizacji.
+
+Włączony mod daje azjatyckiej baszcie salwę 3 rakiet co 3,5 s. Rakiety startują w odstępach 0,25 s, celują z wyprzedzeniem i w miarę możliwości rozdzielają ogień między przeciwników. Każda zadaje 26 obrażeń przy trafieniu i 13 w obszarze rażenia. Żar na ziemi pozostaje cechą artylerii.
+
+Po wyłączeniu moda obie baszty wracają do klasycznych zasad.

@@ -1,0 +1,123 @@
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -19,6 +19,7 @@
+ 
+ mod wrota_ext;
+ mod artillery;
++mod rockets;
+ pub mod myth;
+ pub use wrota_ext::water as mw_water;
+ pub const TICK_MS: u64 = 50;
+@@ -1014,6 +1015,8 @@
+ pub struct Runtime {
+     pub totals:[[u64;14];9],
+     pub ember_at:Vec<([u16;2],u64,[i32;2])>,
++    #[serde(default,skip_serializing_if="Vec::is_empty")]
++    pub rocket_salvos:Vec<rockets::Salvo>,
+     pub artillery_fires: Vec<([u16;2],u8,usize,u64)>,
+     pub actors: Vec<Actor>,
+     pub mist_fields: Vec<([u16;2],u64)>,
+@@ -6518,7 +6521,7 @@
+     // Towers (0x4dba30) and warships (0x4e8f00) fire on a fixed period,
+     // without an attack animation.
+     let fixed = if (39..=43).contains(&class) {
+-        Some(if artillery::active(&m.objects[i]) { 2700 } else if class >= 42 && !great_tower(&m.objects[i]) { 3000 } else { 1000 })
++        Some(if rockets::active(class) {3500} else if artillery::active(&m.objects[i]) { 2700 } else if class >= 42 && !great_tower(&m.objects[i]) { 3000 } else { 1000 })
+     } else if matches!(class, 23..=25) {
+         Some(ship_period(sim, m, i))
+     } else {
+@@ -6540,6 +6543,7 @@
+                 face(sim, m, lib, i, rect, Some("image_attack"));
+             }
+             blow(sim, m, g, lib, c, i, j);
++            if rockets::active(class) {rockets::start(sim,m,i,j);}
+             if great_tower(&m.objects[i]) {
+                 // Stable index order keeps clients in sync. The primary target
+                 // already received its arrow, even if it is the only enemy.
+@@ -6939,7 +6943,9 @@
+             let (start, end) = shot_points(lib, m, i, j, sim.gameplay.actors[i].direction);
+             let improved=artillery::active(&m.objects[i]);
+             let speed=if improved {artillery::SPEED} else {speed};
+-            let delta=if improved {artillery::predict(sim,m,g,j,start,end)} else {[0,0]};
++            let volley=rockets::active(class);
++            if volley {amount=26;}
++            let delta=if improved || volley {artillery::predict(sim,m,g,j,start,end,speed)} else {[0,0]};
+             let cell=[(cell[0] as i32+delta[0]) as u16,(cell[1] as i32+delta[1]) as u16];
+             let end=[end[0]+delta[0]*32,end[1]+delta[1]*32];
+             let pixels = ((end[0] - start[0]) as f64).hypot((end[1] - start[1]) as f64);
+@@ -13646,6 +13652,7 @@
+     }
+     expire_effects(sim, m, lib);
+     fly_flames(sim, m, g, lib, c);
++    rockets::tick(sim,m,g,lib,c);
+     land_projectiles(sim, m, g, lib, c);
+     artillery::burn(sim,m,g,lib,c);
+     sim.gameplay.ember_at.retain(|r|r.1>sim.ticks);
+--- a/src/gameplay/artillery.rs
++++ b/src/gameplay/artillery.rs
+@@ -9,7 +9,7 @@
+     o.class == 42 && !great_tower(o) && enabled()
+ }
+ pub(super) const SPEED: u32 = 260;
+-fn lead(distance: [i32; 2], direction: [i32; 2], step_ms: u32, elapsed_ms: u64) -> i32 {
++fn lead(distance: [i32; 2], direction: [i32; 2], step_ms: u32, elapsed_ms: u64, speed:u32) -> i32 {
+     if step_ms == 0 {
+         return 0;
+     }
+@@ -30,7 +30,7 @@
+         .min_by_key(|&z| {
+             let a = (x + 32 * dx * z) as i64;
+             let b = (y + 32 * dy * z) as i64;
+-            let flight = (((a * a + b * b) as u64).isqrt() * 1000 / SPEED as u64).div_ceil(TICK_MS)
++            let flight = (((a * a + b * b) as u64).isqrt() * 1000 / speed as u64).div_ceil(TICK_MS)
+                 * TICK_MS;
+             (elapsed_ms + flight).abs_diff(z as u64 * period + period / 2)
+         })
+@@ -43,6 +43,7 @@
+     j: usize,
+     start: [i32; 2],
+     end: [i32; 2],
++    speed:u32,
+ ) -> [i32; 2] {
+     let Some(w) = &s.gameplay.actors[j].walk else {
+         return [0, 0];
+@@ -59,7 +60,7 @@
+         [end[0] - start[0], end[1] - start[1]],
+         [dx, dy],
+         w.step_ms,
+-        (s.ticks * TICK_MS).saturating_sub(w.start_ms),
++        (s.ticks * TICK_MS).saturating_sub(w.start_ms),speed,
+     );
+     let delta = [dx * n, dy * n];
+     if [o.x as i32 + delta[0], o.y as i32 + delta[1]]
+@@ -139,14 +140,14 @@
+     fn artillery_lead_and_scope() {
+         assert_eq!(
+             [
+-                lead([400, 0], [-1, 0], 20, 0),
+-                lead([272, 0], [-1, 0], 20, 0),
+-                lead([176, 0], [-1, 0], 20, 0),
+-                lead([368, 0], [-1, 0], 0, 0)
++                lead([400, 0], [-1, 0], 20, 0,SPEED),
++                lead([272, 0], [-1, 0], 20, 0,SPEED),
++                lead([176, 0], [-1, 0], 20, 0,SPEED),
++                lead([368, 0], [-1, 0], 0, 0,SPEED)
+             ],
+             [2, 1, 0, 0]
+         );
+-        assert_eq!(lead([400, 0], [-1, 0], 100, 0), 0);
++        assert_eq!(lead([400, 0], [-1, 0], 100, 0,SPEED), 0);
+         assert_eq!(
+             enabled(),
+             std::env::var("OT_ARTILLERY").as_deref() == Ok("1")
+@@ -159,6 +160,10 @@
+         assert!(!active(&o));
+         o.civilization = 1;
+         o.class = 43;
++        assert_eq!(rockets::active(43),enabled());
++        assert!(!rockets::active(42));
++        let runtime:Runtime=serde_json::from_str("{}").unwrap();
++        assert!(runtime.rocket_salvos.is_empty());
+         assert!(!active(&o));
+         let a: Actor = serde_json::from_str("{}").unwrap();
+         assert_eq!(a.artillery_until, 0);
