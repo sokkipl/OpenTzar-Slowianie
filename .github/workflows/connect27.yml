@@ -1,0 +1,71 @@
+name: TEST27 encrypted link preflight
+on:
+  push:
+    branches: ['test/online-27-cluster']
+    paths: ['Online27/src/**','Online27/probe.py','.github/workflows/connect27.yml','Online27/Cargo.toml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [0,1]
+    env:
+      NODE: ${{ matrix.node }}
+      COUNT: 2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: Online27
+          persist-credentials: false
+      - name: Build transport
+        run: |
+          rustup toolchain install stable --profile minimal
+          CARGO_PROFILE_DEV_DEBUG=0 cargo +stable build --manifest-path Online27/Cargo.toml
+          cp Online27/target/debug/link27 .
+      - name: Save tested executable
+        if: matrix.node == 0
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: link27
+          path: |
+            link27
+            Online27/Cargo.lock
+          retention-days: 7
+      - name: Start temporary endpoint
+        run: |
+          mkdir public peers
+          ./link27 "$NODE" "$COUNT" >bridge.log 2>&1 & echo $! >bridge.pid
+          for i in {1..75}; do test -f "public/peer$NODE" && exit 0; kill -0 $(cat bridge.pid); sleep 1; done
+          exit 1
+      - name: Share public endpoint ID
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: peer27-${{ github.run_attempt }}-${{ matrix.node }}
+          path: public/
+          retention-days: 1
+      - name: Wait for participants in this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prefix="peer27-$GITHUB_RUN_ATTEMPT-"
+          for i in {1..90}; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name' | grep -c "^$prefix" || true)
+            if [ "$n" = "$COUNT" ]; then break; fi
+            sleep 8
+          done
+          test "$n" = "$COUNT"
+          gh run download "$GITHUB_RUN_ID" -p "$prefix*" -D links
+          find links -name 'peer[0-9]*' -type f -exec cp {} peers/ \;
+          touch peers/ready
+      - name: Verify round trip
+        run: python3 -u Online27/probe.py
+      - name: Stop temporary endpoint
+        if: always()
+        run: |
+          cat bridge.log || true
+          test ! -f bridge.pid || kill $(cat bridge.pid) || true
