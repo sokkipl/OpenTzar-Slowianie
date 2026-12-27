@@ -1,0 +1,76 @@
+name: TEST23 large armies 256 x 256
+on:
+  push:
+    branches: ['test/online-23-armies']
+    paths: ["Online23/**", "Online03/**", "Online02/**", "Online12/panel.rs", "Online13/verify.rs", ".github/workflows/armies23.yml"]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 39
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: tv, players: 80}
+    env:
+      CASE: ${{ matrix.case }}
+      CARGO_PROFILE_TEST_LTO: 'false'
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+      RUSTFLAGS: '-C target-cpu=native'
+      CARGO_PROFILE_TEST_STRIP: 'symbols'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          python Online02/install.py build-editor/src
+          python Online12/install.py build-editor/src
+          python Online13/install.py build-editor/src
+          rustup toolchain install 1.99.0 --profile minimal
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev iproute2 iputils-ping iptables; fi
+      - name: Compile TEST23 relay
+        working-directory: Online03
+        shell: bash
+        run: |
+          cp ../QA21/*_test.go ../QA22/*_test.go .
+          go test -race -v .
+          GOOS=windows GOARCH=amd64 go build -o ../relay22.exe .
+          if [ "$RUNNER_OS" = Windows ]; then go build -o ../server.exe .; else go build -o ../server .; fi
+      - name: Build menu and engine tests
+        run: |
+          python Online23/fixture.py
+          python Online04/setup.py
+          python Online13/setup.py
+          python Online04/build.py
+          python Online14/ci.py
+      - name: Run all clients for 610 seconds and validate results
+        run: |
+          mkdir -p metrics
+          sudo unshare --net bash Online23/run.sh "$(id -un)" "$PWD" "${{ matrix.players }}" "$CASE"
+      - name: Check standalone verifier
+        working-directory: build-editor/src
+        run: cargo +1.99.0 check --profile test --no-default-features --features arena --bin verify13
+      - name: Keep aggregate measurements only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TEST23-${{ matrix.case }}
+          path: metrics/
+          retention-days: 7
+
