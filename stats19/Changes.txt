@@ -1,0 +1,8 @@
+OpenTzar WMP-1.7.19 – Statystyki i obrona grodu
+
+• Z włączonym pathfindingiem łucznicy podchodzą do pozycji strzeleckiej za murem, gdy mogą stamtąd razić cel.
+• Ulepszenie drewnianej bramy lub muru obejmuje połączone odcinki i bramy tego samego gracza.
+• Poprawiliśmy czytelność czcionki i polskich znaków.
+• W rozgrywkach drużynowych gracze z takim samym numerem drużyny są sojusznikami. Nację przeciwnika można wybrać także w oblężeniu i przetrwaniu.
+• Zegary w prawym górnym rogu pokazują czas do końca rozgrywki i do następnej fali, zależnie od trybu.
+• Nowe podsumowanie bitwy pokazuje budynki wzniesione i zniszczone, wojsko wyszkolone, stracone i zabite oraz ilość każdego zebranego surowca.

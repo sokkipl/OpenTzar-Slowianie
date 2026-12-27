@@ -1,0 +1,1269 @@
+diff --git a/src/font.rs b/src/font.rs
+index 78b7801..06d5cbb 100644
+--- a/src/font.rs
++++ b/src/font.rs
+@@ -1041,3 +1041,44 @@ mod tests {
+         }
+     }
+ }
++
++/// Native-resolution interface glyphs, shared with the report preview.
++pub fn smooth_label(op:&TextOp,width:u32,height:u32)->Option<Vec<u8>> {
++    // Arial's capitals to descenders are about four fifths of the cell.
++    let size = (height as f32 * 0.8).round().max(4.) as u32;
++    let (mut w,mut h,mut cover)=arial(&op.text,size)?;
++    if w==0 || h==0 {return None;}
++    if w>width || h>height {
++        let factor=(width as f32/w as f32).min(height as f32/h as f32);
++        let fit=((size as f32*factor).floor() as u32).max(size*4/5).max(4);
++        (w,h,cover)=arial(&op.text,fit)?;
++    }
++    if w==0 || h==0 {return None;}
++    let (pw, ph) = (width.max(1), height.max(1));
++    let mut data = vec![0u8; (pw * ph * 4) as usize];
++    let top = (ph as i32 - h as i32) / 2;
++    let ink=w.min(pw);
++    let left=(pw-ink)/2;
++    let white = op.color.iter().all(|&channel| channel >= 235);
++    for y in 0..ph {
++        let sy = y as i32 - top;
++        if !(0..h as i32).contains(&sy) {
++            continue;
++        }
++        for x in left..left+ink {
++            let fx = ((x-left) as f32 + 0.5) * w as f32 / ink as f32 - 0.5;
++            let x0 = fx.floor().clamp(0., (w - 1) as f32) as u32;
++            let x1 = (x0 + 1).min(w - 1);
++            let t = (fx - x0 as f32).clamp(0., 1.);
++            let row = sy as u32 * w;
++            let c = cover[(row + x0) as usize] as f32 * (1. - t)
++                + cover[(row + x1) as usize] as f32 * t;
++            let at = ((y * pw + x) * 4) as usize;
++            data[at..at + 3].copy_from_slice(&op.color);
++            // Retain the antialiased edge but restore partially covered white strokes.
++            let alpha = if white { c + 0.35*c*(1.0-c/255.0) } else { c };
++            data[at + 3] = alpha.round() as u8;
++        }
++    }
++    Some(data)
++}
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index be1fe2e..9414ed9 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -1383,7 +1383,7 @@ fn script_shows(
+         ui.ended = true;
+         let next = sim.gameplay.script.next_map.is_some();
+         let mut menu = world.resource_mut::<MenuState>();
+-        menu.report_rows=retzar::gameplay::battle_report(sim,&scene.mission);
++        menu.collect_report(sim,&scene.mission);
+         menu.report_page=0;
+         menu.ending = Some((won, next));
+         menu.ending_text = sim.gameplay.script.end_text.clone();
+diff --git a/src/frontend/hd_text.rs b/src/frontend/hd_text.rs
+index f5f7f01..15c5cc2 100644
+--- a/src/frontend/hd_text.rs
++++ b/src/frontend/hd_text.rs
+@@ -64,34 +64,8 @@ pub struct HdText {
+ /// One text in Arial Bold, `width × height` screen pixels for the cell the
+ /// original font gives it.
+ fn picture(op: &TextOp, width: u32, height: u32) -> Option<Image> {
+-    // Arial's capitals to descenders are about four fifths of the cell.
+-    let size = (height as f32 * 0.8).round().max(4.) as u32;
+-    let (w, h, cover) = font::arial(&op.text, size)?;
+-    let (pw, ph) = (width.max(1), height.max(1));
+-    let mut data = vec![0u8; (pw * ph * 4) as usize];
+-    let top = (ph as i32 - h as i32) / 2;
+-    let white = op.color.iter().all(|&channel| channel >= 235);
+-    for y in 0..ph {
+-        let sy = y as i32 - top;
+-        if !(0..h as i32).contains(&sy) {
+-            continue;
+-        }
+-        for x in 0..pw {
+-            // Stretched across to the original font's width.
+-            let fx = (x as f32 + 0.5) * w as f32 / pw as f32 - 0.5;
+-            let x0 = fx.floor().clamp(0., (w - 1) as f32) as u32;
+-            let x1 = (x0 + 1).min(w - 1);
+-            let t = (fx - x0 as f32).clamp(0., 1.);
+-            let row = sy as u32 * w;
+-            let c = cover[(row + x0) as usize] as f32 * (1. - t)
+-                + cover[(row + x1) as usize] as f32 * t;
+-            let at = ((y * pw + x) * 4) as usize;
+-            data[at..at + 3].copy_from_slice(&op.color);
+-            // Retain the antialiased edge but restore partially covered white strokes.
+-            let alpha = if white { c + 0.35*c*(1.0-c/255.0) } else { c };
+-            data[at + 3] = alpha.round() as u8;
+-        }
+-    }
++    let (pw,ph)=(width.max(1),height.max(1));
++    let data=font::smooth_label(op,pw,ph)?;
+     let mut image = Image::new(
+         Extent3d {
+             width: pw,
+@@ -104,7 +78,7 @@ fn picture(op: &TextOp, width: u32, height: u32) -> Option<Image> {
+         RenderAssetUsages::RENDER_WORLD,
+     );
+     // The texture is rasterized at the final physical pixel size.
+-    image.sampler = bevy::image::ImageSampler::nearest();
++    image.sampler = bevy::image::ImageSampler::linear();
+     Some(image)
+ }
+ 
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index b091d2d..ed385fe 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -1014,6 +1014,8 @@ fn discord(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrary, j: u
+ #[serde(default)]
+ pub struct Runtime {
+     pub totals:[[u64;14];9],
++    #[serde(default,skip_serializing_if="Vec::is_empty")]
++    pub report_history:Vec<(u64,[u64;8])>,
+     pub ember_at:Vec<([u16;2],u64,[i32;2])>,
+     #[serde(default,skip_serializing_if="Vec::is_empty")]
+     pub rocket_salvos:Vec<rockets::Salvo>,
+@@ -3875,9 +3877,11 @@ fn issue_as(
+                     // counting ten (0x4fa710); the row then shares this
+                     // segment's queue (0x4fa580).
+                     let row = (actual == "upgrade"
+-                        && name == "to_wall_stone"
+-                        && o.class == class::WALL_WOOD)
++                        && matches!((name.as_str(),o.class),("to_wall_stone",class::WALL_WOOD)|("to_gate_stone",class::GATE_WOOD)))
+                         .then(|| wall_line(m, lib, i));
++                    if row.as_ref().is_some_and(|row|sim.gameplay.wall_rows.values().any(|busy|busy.iter().any(|k|row.contains(k)))) {
++                        return Err("Ten odcinek jest już ulepszany".into());
++                    }
+                     let cost = row.as_ref().map_or(stats.cost, |row| {
+                         if o.civilization == world::SLAVS {
+                             return slavic_wall_price(row.iter().map(|&k| m.objects[k].class == class::GATE_WOOD));
+@@ -3892,7 +3896,7 @@ fn issue_as(
+                                 }
+                             })
+                             .sum();
+-                        stats.cost.map(|n| n.saturating_mul(count))
++                        c.stats(&o,"to_wall_stone",researches(m,o.owner)).cost.map(|n|n.saturating_mul(count))
+                     });
+                     debit(c, m, o.owner, cost)?;
+                     if let Some(row) = row {
+@@ -3947,7 +3951,7 @@ fn issue_as(
+                     // The payment belongs to the job, even after a price change.
+                     credit(m, o.owner, job.paid);
+                     // Case 0x2f of 0x4fa810: the row breaks up.
+-                    if matches!(&job.kind, JobKind::Upgrade(n, _) if n == "to_wall_stone") {
++                    if matches!(&job.kind, JobKind::Upgrade(n, _) if n == "to_wall_stone" || n == "to_gate_stone") {
+                         sim.gameplay.wall_rows.remove(&i);
+                     }
+                     // Preserve every other paid job when the front changes.
+@@ -5355,35 +5359,35 @@ pub(crate) fn slavic_wall_preview(m: &MissionWorld, lib: &ObjectLibrary, i: usiz
+ /// A wooden wall row (0x4fa710 over the neighbours of 0x4fa480): `i` and
+ /// every finished wooden wall or gate reached through the cells left, right,
+ /// above and below each segment, of the same kingdom.
+-fn wall_line(m: &MissionWorld, lib: &ObjectLibrary, i: usize) -> Vec<usize> {
++pub(crate) fn wall_line(m: &MissionWorld, lib: &ObjectLibrary, i: usize) -> Vec<usize> {
+     let wooden = |x: &MapObject| {
+         alive(x)
+             && matches!(x.class, class::WALL_WOOD | class::GATE_WOOD)
+             && x.flags & FLAG_CONSTRUCTION == 0
+     };
+     let owner = m.objects[i].owner;
+-    let at = |p: [i32; 2]| {
+-        m.objects.iter().position(|x| {
+-            let [w, h] = footprint(lib, x).map(|n| n as i32);
+-            wooden(x)
+-                && x.owner == owner
+-                && (x.x as i32..x.x as i32 + w).contains(&p[0])
+-                && (x.y as i32..x.y as i32 + h).contains(&p[1])
+-        })
+-    };
++    let mut cells=BTreeMap::new();
++    for (id,o) in m.objects.iter().enumerate().filter(|(_,o)|o.owner==owner && wooden(o)){
++        let [w,h]=footprint(lib,o);
++        for y in 0..h.max(1) {for x in 0..w.max(1){
++            cells.entry([o.x as i32+x as i32,o.y as i32+y as i32]).or_insert(id);
++        }}
++    }
++    let at=|p|cells.get(&p).copied();
++    let mut visited=BTreeSet::from([i]);
+     let mut line = vec![i];
+     let mut k = 0;
+     while let Some(&j) = line.get(k) {
+         k += 1;
+         let [x, y] = [m.objects[j].x as i32, m.objects[j].y as i32];
+-        let [w,h] = if m.objects[i].civilization == world::SLAVS && m.objects[j].class == class::GATE_WOOD {
++        let [w,h] = if m.objects[j].class == class::GATE_WOOD {
+             footprint(lib,&m.objects[j]).map(|v|v.max(1) as i32)
+         } else { [1,1] };
+         let border=(x..x+w).flat_map(|u| [[u,y-1],[u,y+h]])
+             .chain((y..y+h).flat_map(|v| [[x-1,v],[x+w,v]]));
+         for p in border {
+             if let Some(n) = at(p)
+-                && !line.contains(&n)
++                && visited.insert(n)
+             {
+                 line.push(n);
+             }
+@@ -9885,7 +9889,7 @@ fn complete(
+                         Some((class::GATE_WOOD, true)) => class::GATE_STONE,
+                         _ => continue,
+                     };
+-                    if m.objects[k].flags & FLAG_CONSTRUCTION == 0 {
++                    if m.objects[k].owner==o.owner && m.objects[k].flags & FLAG_CONSTRUCTION == 0 {
+                         change_class(sim, m, lib, k, to);
+                     }
+                 }
+@@ -11573,6 +11577,9 @@ fn work(
+             finish(sim, i);
+         }
+         Intent::Pick(j) | Intent::PickUse(j) | Intent::Board(j) => {
++            if sim.gameplay.trial.mode==1 && sim.gameplay.trial.bank.get(&j).is_some_and(|&owner|owner!=o.owner && allied(m,owner,o.owner)){
++                finish(sim,i);return;
++            }
+             if sim.gameplay.trial.mode==1 && m.objects.get(j).is_some_and(|x|x.class==class::ITEM_FLAG) && (o.class!=class::PEON || sim.objects[i].contents.iter().any(|&v|m.objects[v].class==class::ITEM_FLAG)) {finish(sim,i);return;}
+             if i == j || !m.objects.get(j).is_some_and(alive) || sim.objects[j].holder.is_some() {
+                 finish(sim, i);
+@@ -13666,6 +13673,10 @@ fn step(
+     ai::places::watch(sim, m, lib, c);
+     ai::think::watch(sim, m, g, lib, c);
+     trial::tick(sim,m,g,lib,c);
++    if sim.ticks%1200==0 {
++        let v=std::array::from_fn(|i|sim.gameplay.score.get(&(i as u8+1)).copied().unwrap_or(0));
++        sim.gameplay.report_history.push((sim.ticks,v));
++    }
+     fish_patches(sim, m, g, lib);
+     poach_cows(sim, m, lib);
+     let count = m.objects.len();
+@@ -13937,7 +13948,7 @@ fn capture_points(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrar
+             }
+             match taker {
+                 None => taker = Some(u.owner),
+-                Some(t) if t != u.owner => {
++                Some(t) if t != u.owner && !(sim.gameplay.trial.mode==5 && allied(m,t,u.owner)) => {
+                     mixed = true;
+                     break;
+                 }
+@@ -13947,6 +13958,7 @@ fn capture_points(sim: &mut Simulation, m: &mut MissionWorld, lib: &ObjectLibrar
+         if let Some(t) = taker
+             && !mixed
+             && t != o.owner
++            && !(sim.gameplay.trial.mode==5 && allied(m,t,o.owner))
+         {
+             if o.class == class::MAGIC_GATEWAY {
+                 let k = &m.kingdoms[t as usize - 1];
+diff --git a/src/gameplay/combat_tests.rs b/src/gameplay/combat_tests.rs
+index 326c2aa..0e85a9d 100644
+--- a/src/gameplay/combat_tests.rs
++++ b/src/gameplay/combat_tests.rs
+@@ -1083,3 +1083,30 @@ fn the_messiah_casts_its_spells_by_itself_while_it_fights() {
+     }
+     assert!(cast);
+ }
++
++#[test]
++#[ignore="Original archives and OT_PF_MOD=1"]
++fn p0_archer_fires_from_inside(){
++    assert!(pf_mod::enabled());
++    let (c,l,mut m,mut g,mut s)=setup(1);
++    s.fog.explore_all();
++    m.game_rules.no_fog=true;
++    m.kingdoms[1].computer=false;
++    for x in 20..=42 { building(&mut s,&mut m,&l,"wall_stone",1,[x,30]); }
++    let archer=new_unit(&mut s,&mut m,&l,4,1,1,[31,38]).unwrap();
++    let foe=new_unit(&mut s,&mut m,&l,3,2,1,[31,20]).unwrap();
++    let range=combat::max_range(&m,&c,archer);
++    let delta=movement::target_rect(&s,&m,&l,foe)[3]-20;
++    let ey=(31-range as i32-delta) as u16;
++    position(&mut m.objects[foe],[31,ey]);
++    s.gameplay.actors[foe].stance=2;
++    s.gameplay.actors[foe].frozen_until=1000;
++    issue(&mut s,&mut m,&g,&l,&c,&request("attack",vec![archer],[31,ey],Some(foe))).unwrap();
++    for _ in 0..400 {
++        ticks(&mut s,&mut m,&mut g,&l,&c,1);
++        let o=&m.objects[archer];
++        assert!(o.y>30 && (30..=32).contains(&o.x),"archer {},{}",o.x,o.y);
++        if !s.gameplay.projectiles.is_empty(){assert_eq!(o.y,31);return;}
++    }
++    panic!("no shot");
++}
+diff --git a/src/gameplay/movement.rs b/src/gameplay/movement.rs
+index 8c4ea10..dbe3874 100644
+--- a/src/gameplay/movement.rs
++++ b/src/gameplay/movement.rs
+@@ -142,6 +142,9 @@ fn group_path(
+     range: u32,
+     target: Option<usize>,
+ ) -> Option<(VecDeque<[u16; 2]>, Option<[i32; 4]>)> {
++    if range>0 && pf_mod::enabled() && matches!(sim.gameplay.actors[i].intent,Some(Intent::Attack(_)|Intent::AttackGround(_))) && !super::ai_managed(sim,m,i) {
++        return None;
++    }
+     if target.is_none() && range == 0 && let Some(slot) = point_slot(sim,i) {
+         let [x,y]=at(slot);
+         let id = sim.gameplay.actors[i].group?;
+@@ -1103,7 +1106,16 @@ fn request(
+         return chosen;
+     }
+     let q = query(lib, o, [o.x as i32, o.y as i32], rect, range, repath);
+-    let p = &mut sim.gameplay.pathing;
++    if range>0 && pf_mod::enabled() && q.cost==Cost::Land && footprint(lib,o)==[1,1]
++        && matches!(sim.gameplay.actors[i].intent,Some(Intent::Attack(_)|Intent::AttackGround(_)))
++        && !super::ai_managed(sim,m,i)
++        && (o.x as i32-rect[0]).abs().max((o.y as i32-rect[1]).abs())<=range as i32+24 {
++        let p=&mut sim.gameplay.pathing;
++        if let Some(route)=pathing::firing_position(&p.cells,&mut p.regions,&q){
++            return Some(route.into());
++        }
++    }
++    let p=&mut sim.gameplay.pathing;
+     let path = pathing::search(&p.cells, &mut p.regions, &q);
+     // The native single-unit path is still the fallback. Only ordinary point
+     // moves by one-cell ground units may prefer a less wall-adjacent route.
+diff --git a/src/gameplay/pathing.rs b/src/gameplay/pathing.rs
+index d6a1100..f4c035a 100644
+--- a/src/gameplay/pathing.rs
++++ b/src/gameplay/pathing.rs
+@@ -511,15 +511,25 @@ pub(crate) fn arrives(side: usize, q: &Query, p: [i32; 2]) -> bool {
+ /// that runs out of nodes leads to the generated node of least f; `None`
+ /// when that is the start itself.
+ pub(crate) fn search(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<Vec<[u16; 2]>> {
++    search_inner(cells,regions,q,false)
++}
++// Try firing positions on our side of a wall before routing to the enemy region.
++pub(super) fn firing_position(cells:&Cells, regions:&mut Regions,q:&Query)->Option<Vec<[u16;2]>>{
++    search_inner(cells,regions,q,true)
++}
++fn search_inner(cells:&Cells, regions:&mut Regions,q:&Query,firing:bool)->Option<Vec<[u16;2]>> {
+     let rect = clamped(cells.side, q.rect);
+     let point = centre(rect);
+-    let goal = |p: [i32; 2]| arrives(cells.side, q, p);
++    let goal = |p: [i32; 2]| if firing {
++        super::movement::arrived(p.map(|x|x as u16),q.rect,q.range as u32)
++    }else{arrives(cells.side, q, p)};
+     // Land searches follow the route between regions: the regions after the
+     // start's, less the last, then straight to the target point.
+     let mut limit: u32 = 0x80;
+     let mut guide: Vec<u32> = Vec::new();
+     let mut remaining = 0u32;
+     match q.cost {
++        Cost::Land if firing => {limit=256;}
+         Cost::Land => {
+             if regions.side != cells.side || regions.sectors.is_empty() {
+                 regions.refresh(cells);
+@@ -651,6 +661,7 @@ pub(crate) fn search(cells: &Cells, regions: &mut Regions, q: &Query) -> Option<
+         }
+         next = heap.pop(&nodes);
+     }
++    if firing && found.is_none(){return None;}
+     let end = match found {
+         Some(n) => n as usize,
+         None => {
+@@ -1335,6 +1346,18 @@ mod tests {
+         assert_eq!(heap.pop(&nodes), None);
+     }
+ 
++    #[test]
++    fn p0_archer_stays_inside_wall() {
++        let mut cells=open(32);
++        for x in 5..27 { cells.set([x,12],31<<11,true); }
++        let mut q=query([16,19],[16,8]);q.range=5;
++        let mut r=Regions::default();
++        let path=firing_position(&cells,&mut r,&q).unwrap();
++        assert_eq!(path.last(),Some(&[16,13]));
++        assert!(path.iter().all(|p|p[1]>12));
++        assert!(!arrives(32,&q,[16,13]));
++    }
++
+     #[test]
+     fn straight_paths_and_land_corner_clearance() {
+         let mut cells = open(16);
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index 2533a28..0b36bca 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -2959,3 +2959,38 @@ fn editor_native_book_mana_and_building_resistance(){
+     read_book(&mut sim,&mut m,&g,&lib,&c,mage,book,Some(patient),Some([32,30])).unwrap();
+     assert_eq!(sim.objects[mage].mana,0);assert_eq!(m.objects[book].word(102),1);
+ }
++
++#[test]
++#[ignore="Original archives"]
++fn p0_gate_both_directions(){
++ let (c,l,m0,g,s0)=setup(1);
++ for civ in 1..=4 {
++ for from_gate in [true,false]{
++    let (mut m,mut s)=(m0.clone(),s0.clone());
++    m.kingdoms[0].civilization=civ;
++    s.fog.explore_all();
++    finish_research(&mut s,&mut m,&l,1,"te_architecture");
++    let mut x=21;
++    let mut ids=Vec::new();
++    for class in [class::WALL_WOOD,class::GATE_WOOD,class::WALL_WOOD,class::GATE_WOOD,class::WALL_WOOD,class::WALL_WOOD] {
++      let k=new_unit(&mut s,&mut m,&l,class,1,civ,[x,25]).unwrap();
++      m.objects[k].flags &= !FLAG_CONSTRUCTION;
++      m.objects[k].health=m.objects[k].max_health;
++      x+=footprint(&l,&m.objects[k])[0] as u16;
++      ids.push(k);
++      if ids.len()==5 {x+=3;}
++    }
++    let i=ids[from_gate as usize];
++    let cmd=if from_gate{"to_sgate"}else{"to_swall"};
++    issue(&mut s,&mut m,&g,&l,&c,&Request::command(cmd,vec![i])).unwrap();
++    assert_eq!(s.gameplay.wall_rows[&i].len(),5);
++    for _ in 0..20000{
++        s.ticks+=1;production(&mut s,&mut m,&g,&l,&c,i);
++        if s.gameplay.actors[i].jobs.is_empty(){break;}
++    }
++    for (n,&id) in ids.iter().enumerate(){
++       assert_eq!(m.objects[id].class,match n {1|3=>class::GATE_STONE,5=>class::WALL_WOOD,_=>class::WALL_STONE});
++    }
++ }
++ }
++}
+diff --git a/src/gameplay/trial.rs b/src/gameplay/trial.rs
+index 0a2e449..4541b05 100644
+--- a/src/gameplay/trial.rs
++++ b/src/gameplay/trial.rs
+@@ -6,7 +6,7 @@ pub(crate) struct Trial {
+     bounds: [u16; 4],
+     limit: u64,
+     points: [u64; 9],
+-    bank: BTreeMap<usize, u8>,
++    pub(super) bank: BTreeMap<usize, u8>,
+     wave: BTreeMap<usize, (usize, u64)>,
+     n: u64,
+     #[serde(default)] pending_waves:BTreeMap<u64,usize>,
+@@ -166,7 +166,7 @@ fn wave(
+             } else {
+                 3
+             };
+-            if let Ok(i) = new_unit(s, m, l, k, 3, 1, [x as u16, y as u16]) {
++            if let Ok(i) = new_unit(s, m, l, k, 3, m.kingdoms[2].civilization, [x as u16, y as u16]) {
+                 for a in 0..2 {
+                     for b in 0..2 {
+                         used.insert([x + a, y + b]);
+@@ -288,7 +288,7 @@ fn flags(
+         s.gameplay.trial.points[p as usize] += 1;
+     }
+     if before != s.gameplay.trial.points {
+-        score(s);
++        score(s,m);
+     }
+     if new && loose.is_empty() {
+         let cells = movement::cells_now(s, m, g, l);
+@@ -316,7 +316,7 @@ fn flags(
+             .trial
+             .bank
+             .iter()
+-            .find(|&(_, p)| *p != player)
++            .find(|&(_, p)| !allied(m,*p,player))
+             .map(|(&i, _)| i);
+         if let Some(f) = theft.or_else(|| loose.first().copied()) {
+             if let Some((i, _)) = m
+@@ -336,14 +336,41 @@ fn flags(
+         }
+     }
+ }
+-fn score(s: &mut Simulation) {
+-    let a = s.gameplay.trial.points[1];
+-    let b = *s.gameplay.trial.points[2..].iter().max().unwrap();
+-    let n = s.gameplay.trial.limit;
+-    report(s, format!("Ty {a} | najlepsza SI {b} | cel {n}"));
+-    if a.max(b) >= n && a != b {
+-        outcome(s, a > b);
+-    }
++fn score(s:&mut Simulation,m:&MissionWorld){
++    let points=|p| (1..=8u8).filter(|&j|allied(m,p,j)).map(|j|s.gameplay.trial.points[j as usize]).sum::<u64>();
++    let a=points(1);
++    let b=(2..=8).filter(|&p|!allied(m,1,p)).map(points).max().unwrap_or(0);
++    let n=s.gameplay.trial.limit;
++    report(s,format!("My {a} | rywale {b} | cel {n}"));
++    if a.max(b)>=n && a!=b {outcome(s,a>b);}
++}
++pub(crate) fn duration(ticks:u64)->String{
++    let secs=ticks.div_ceil(1000/TICK_MS);
++    if secs>=3600 { format!("{}:{:02}:{:02}",secs/3600,secs/60%60,secs%60) }
++    else { format!("{:02}:{:02}",secs/60,secs%60) }
++}
++pub(crate) fn clocks(s:&Simulation,m:&MissionWorld)->[Option<String>;2]{
++    let t=&s.gameplay.trial;
++    let end=match t.mode {
++        2=>Some(72000),
++        4=>Some(t.limit*1200),
++        0 if m.game_rules.victory==2=>Some(m.game_rules.victory_limit as u64*1200),
++        _=>None,
++    };
++    let remaining=end.map(|v|v.saturating_sub(s.ticks));
++    let interval=t.limit.max(1)*1200;
++    let wave=interval-s.ticks%interval;
++    [remaining.map(|v|format!("Do końca  {}",duration(v))),
++    (matches!(t.mode,2|3)&&remaining.is_none_or(|v|wave<v)).then(||format!("Następna fala  {}",duration(wave)))]
++}
++#[test]
++fn p0_clock_units(){
++    assert_eq!(duration(1980),"01:39");
++    assert_eq!(duration(1200),"01:00");
++    assert_eq!(duration(1180),"00:59");
++    assert_eq!(duration(72000),"1:00:00");
++    assert_eq!(duration(1),"00:01");
++    assert_eq!(duration(0),"00:00");
+ }
+ pub(super) fn tick(
+     s: &mut Simulation,
+@@ -380,14 +407,14 @@ pub(super) fn tick(
+             }
+         }
+     }
+-    if matches!(mode, 1 | 5) && castles.len() == 1 {
++    if matches!(mode, 1 | 5) && castles.iter().all(|&i|allied(m,1,m.objects[i].owner)) {
+         return outcome(s, true);
+     }
+     match mode {
+         1 => {
+             flags(s, m, g, l, &castles);
+             if t % 600 == 0 {
+-                score(s);
++                score(s,m);
+             }
+         }
+         2 | 3 => {
+@@ -398,10 +425,10 @@ pub(super) fn tick(
+             if t % interval == 0 {
+                 wave(s, m, g, l, &castles);
+             }
+-            if t % 1200 == 0 && t % interval != 0 {
++            if t % 1200 == 0 && t % interval != 0 && (mode==3 || t+interval-t%interval<72000) {
+                 report(
+                     s,
+-                    format!("Następna fala za {} s", (interval - t % interval) / 20),
++                    format!("Następna fala za {}", duration(interval-t%interval)),
+                 );
+             }
+             assault(s, m, l);
+@@ -413,7 +440,7 @@ pub(super) fn tick(
+             if t % 1200 == 0 {
+                 report(
+                     s,
+-                    format!("Do końca {} min", s.gameplay.trial.limit - t / 1200),
++                    format!("Do końca {}",duration((s.gameplay.trial.limit*1200).saturating_sub(t))),
+                 );
+             }
+             if t % 200 == 0 {
+@@ -435,7 +462,7 @@ pub(super) fn tick(
+                                 g,
+                                 l,
+                                 c,
+-                                &Request::command("e_footman", vec![i]),
++                                &Request::command(match m.kingdoms[1].civilization {2=>"r_footman",3=>"a_rhonin",_=>"e_footman"}, vec![i]),
+                                 true,
+                             );
+                         }
+@@ -472,7 +499,7 @@ pub(super) fn tick(
+                             .skip(i % goals.len())
+                             .take(goals.len())
+                             .map(|&j| &m.objects[j])
+-                            .find(|b| b.owner != o.owner)
++                            .find(|b| !allied(m,b.owner,o.owner))
+                         else {
+                             continue;
+                         };
+@@ -487,7 +514,7 @@ pub(super) fn tick(
+                     .iter()
+                     .any(|&v| v >= s.gameplay.trial.limit)
+             {
+-                score(s);
++                score(s,m);
+             }
+         }
+         _ => {}
+@@ -512,6 +539,9 @@ fn replay_mechanics() {
+         .parse::<usize>()
+         .unwrap();
+     let setup = world::GameSetup {
++        kingdoms:std::env::var("TEST_ENEMY").ok().map(|n|vec![world::KingdomChoice{
++            record:1,team:2,color:2,civilization:Some(n.parse().unwrap()),name:None,ai:String::new()
++        }]).unwrap_or_default(),
+         trial: Some((mode, 5)),
+         options: Some(world::GameRules {
+             difficulty: d,
+@@ -603,6 +633,8 @@ fn replay_mechanics() {
+             };
+             let a = pos(s, m);
+             assert_eq!(a.len(), 10);
++            assert!(a.iter().all(|&(i,_,_)|m.objects[i].civilization==m.kingdoms[2].civilization));
++            assert_eq!(clocks(s,m)[1],Some(format!("Następna fala  {}", duration(interval))));
+             assert!(
+                 a.iter()
+                     .all(|&(_, x, y)| x < 44 || x > 84 || y < 44 || y > 84)
+diff --git a/src/hud.rs b/src/hud.rs
+index 7cc8d19..3a7a73b 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -2474,12 +2474,16 @@ pub fn commands(
+                         {
+                             return HudSkin::format_price(locale, civ, &name, researches, "150w");
+                         }
+-                        if civ_code == crate::world::SLAVS && name == "to_wall_stone"
++                        if matches!(&name[..],"to_wall_stone"|"to_gate_stone")
+                             && let [i] = state.selected[..]
+-                            && mission.objects[i].class == class::WALL_WOOD
++                            && matches!(mission.objects[i].class,class::WALL_WOOD|class::GATE_WOOD)
+                         {
+-                            let [_, stone, _, wood] = crate::gameplay::slavic_wall_preview(mission, library, i);
+-                            return HudSkin::format_price(locale, civ, &name, researches, &format!("{wood}w,{stone}s"));
++                            let [gold, stone, food, wood] = if civ_code==crate::world::SLAVS {crate::gameplay::slavic_wall_preview(mission, library, i)}
++                            else {let n:u32=crate::gameplay::wall_line(mission,library,i).iter().map(|&j|if mission.objects[j].class==class::GATE_WOOD {10}else{1}).sum();
++                            skin.researched_cost(civ,"to_wall_stone",researches).map(|p|p.saturating_mul(n))};
++                            let raw=[(wood,"w"),(stone,"s"),(gold,"g"),(food,"f")].into_iter()
++                                .filter(|(v,_)|*v!=0).map(|(v,k)|format!("{v}{k}")).collect::<Vec<_>>().join(",");
++                            return HudSkin::format_price(locale,civ,&name,&[],&raw);
+                         }
+                         if let Some(raw) = crate::gameplay::slavic_balance::cost(civ_code, &name) {
+                             HudSkin::format_price(locale, civ, &name, researches, raw)
+@@ -4300,6 +4304,15 @@ pub fn render(skin: &MenuSkin, classic: &HudSkin, base: Bitmap, v: HudView<'_>)
+ /// F4 (0x4f2903): the clock at the top right of the map view, and the
+ /// scoreboard above its bottom right corner, in Arial12B with a shadow.
+ fn clock(skin: &MenuSkin, classic: &HudSkin, b: &mut Bitmap, v: &HudView, play: Rect) {
++    if let Some(sim)=&v.mission.simulation {
++        for (i,line) in crate::gameplay::trial::clocks(sim,v.mission).into_iter().flatten().enumerate(){
++            let w=skin.small.measure(&line) as i32+12;
++            let x=play.x+play.w-w-10;
++            let y=play.y+10+if v.state.score!=0 {23}else{0}+i as i32*22;
++            fill(b,Rect{x,y,w,h:21},[32,26,18,235]);
++            map_text(&skin.small,b,&line,Rect{x:x+6,y:y+2,w:w-6,h:19},[234,193,118],v.map_text);
++        }
++    }
+     if v.state.score != 0
+         && let Some(sim) = &v.mission.simulation
+     {
+diff --git a/src/menu.rs b/src/menu.rs
+index 965b9ec..6d66b42 100644
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -18,6 +18,7 @@ use std::{
+ };
+ 
+ mod flags;
++mod report;
+ mod settings;
+ pub use settings::SettingsTab;
+ 
+@@ -94,6 +95,7 @@ pub struct Settings {
+     pub hd_text: bool,
+     #[serde(default)]
+     pub opentzar_classic_font_migrated: bool,
++    #[serde(default)] pub smooth_ui_1719:bool,
+     /// «Pacchetto HD»: the folder of the HD pack drawn ([`crate::hd`]),
+     /// none when empty; «Terreno HD»: its ground too, if it has one.
+     pub hd_pack: String,
+@@ -255,7 +257,8 @@ impl Default for Settings {
+             soft_fog: false,
+             living_world: false,
+             smooth_zoom: false,
+-            hd_text: false,
++            hd_text: true,
++            smooth_ui_1719:true,
+             opentzar_classic_font_migrated: true,
+             hd_pack: String::new(),
+             hd_terrain: true,
+@@ -302,8 +305,9 @@ impl Settings {
+             s.slavs_10_display_migrated=true;
+             s.save(path)?;
+         }
+-        if !s.opentzar_classic_font_migrated {
+-            s.hd_text = false;
++        if !s.smooth_ui_1719 || !s.opentzar_classic_font_migrated {
++            s.smooth_ui_1719=true;
++            s.hd_text = true;
+             s.opentzar_classic_font_migrated = true;
+             s.save(path)?;
+         }
+@@ -1138,6 +1142,7 @@ pub struct Menu {
+     pub ending: Option<(bool, bool)>,
+     /// The text the script gave the end window (`PlayerWin`, `PlayerLose`).
+     pub report_page:u8,
++    pub report: report::Details,
+     pub report_rows:Vec<(String,[u64;14])>,
+     pub ending_text: String,
+     /// Colours and teams of the game being played, chosen on the setup
+@@ -1351,7 +1356,7 @@ impl Menu {
+             moved: Vec::new(),
+             pointer: None,
+             ending: None,
+-            report_page:0,report_rows:vec![],
++            report_page:0,report:Default::default(),report_rows:vec![],
+             ending_text: String::new(),
+             setup: None,
+             setup_rows: Vec::new(),
+@@ -2270,7 +2275,7 @@ impl Menu {
+                 Effect::None
+             }
+             Action::Resume => Effect::Resume,
+-            Action::BattleReport(p) => { self.report_page=p.min(2); Effect::None }
++            Action::BattleReport(p) => { self.report_page=p.min(6); Effect::None }
+             Action::Restart => Effect::Restart,
+             Action::NextMap => Effect::NextMap,
+             Action::Exit => Effect::Exit,
+@@ -2932,7 +2937,7 @@ impl Menu {
+                     .random_rows
+                     .iter()
+                     .enumerate()
+-                    .take(match mode {2|3=>1,4=>2,_=>self.random_players.min(8)})
++                    .take(match mode {2..=4=>2,_=>self.random_players.min(8)})
+                 {
+                     // Controls of the row (0x4c7d42): colour, name, computer
+                     // icon, civilization, team.
+@@ -2978,7 +2983,7 @@ impl Menu {
+                     spin(
+                         &mut c,
+                         r(311, 23 + y, 180, 27),
+-                        if mode==4 && i==1 {"Europa".into()} else if row.race == usize::from(crate::world::SLAVS) {
++                        if row.race == usize::from(crate::world::SLAVS) {
+                             crate::lang::slavs_name().into()
+                         } else {
+                             locale.label(s, &format!("race_{}", row.race))
+@@ -2993,13 +2998,13 @@ impl Menu {
+                         r(511, 31 + y, 13, 13),
+                         format!("{} {}", row.name, row.team),
+                         Action::SetupTeam(i),
+-                        Style::Team(row.team_frame()),
++                        Style::Team(if matches!(mode,2..=4){i as u8}else{row.team_frame()}),
+                     );
+                     w.enabled = i < self.random_players;
+                     w.hint = Some("RM_PLAYER_TEAM");
+                     if special {
+                         for w in c.0.iter_mut().rev().take(7) {
+-                            if matches!(w.action,Action::SetupTeam(_)|Action::SetupPlayer(_)|Action::ChooseAi(_) ) || (mode==4 && matches!(w.action,Action::SetupRace(1,_))){w.enabled=false;}
++                            if matches!(w.action,Action::SetupPlayer(_)|Action::ChooseAi(_)) || (matches!(mode,2..=4) && matches!(w.action,Action::SetupTeam(_))){w.enabled=false;}
+                         }
+                     }
+                 }
+@@ -3514,8 +3519,8 @@ impl Menu {
+             }
+             Screen::End => {
+                 if self.report_page!=0 {
+-                    for (n,title,action) in [(0,"Bitwa",Action::BattleReport(1)),(1,"Gospodarka",Action::BattleReport(2)),(2,"Wyjście",Action::BattleReport(0))] {
+-                        c.add(r(55+n*240,500,210,27),title.into(),action,Style::Button("D_ENDGAME/BTN"));
++                    for (n,title) in report::TABS.iter().enumerate() {
++                        c.add(r(85+n as i32*90,517,87,34),title.to_string(),Action::BattleReport((n as u8+1)%7),Style::Button("D_ENDGAME/BTN"));
+                     }
+                     return c.0;
+                 }
+@@ -3793,19 +3798,6 @@ impl Menu {
+             }
+             Screen::End => {
+                 if self.report_page!=0 {
+-                    let battle=self.report_page==1;
+-                    let cols=if battle {[(0,"Budynki","ukończ."),(1,"Budynki","zburz."),(2,"Budynki","straty"),(3,"Wojsko","wyszk."),(4,"Wojsko","zabici"),(5,"Wojsko","straty"),(12,"Fale","odparte")]}
+-                    else {[(6,"Złoto",""),(7,"Kamień",""),(9,"Drewno",""),(8,"Żywność",""),(10,"Badania",""),(11,"Chłopi","wyszk."),(13,"Flagi","zdobyte")]};
+-                    out.push(Text{rect:r(25,60,750,36),text:if battle{"Statystyki bitwy"}else{"Gospodarka i cele"}.into(),face:Face::Title,color:color::GOLD,centered:true});
+-                    let mut cell=|x,y,w,text:String,header|out.push(Text{rect:r(x,y,w,22),text,face:Face::Small,color:if header{color::GOLD}else{color::WHITE},centered:true});
+-                    cell(26,121,150,"Gracz".into(),true);
+-                    for (i,&(_,a,b)) in cols.iter().enumerate(){let x=179+85*i as i32;cell(x,111,85,a.into(),true);cell(x,132,85,b.into(),true);}
+-                    for (i,(name,values)) in self.report_rows.iter().take(8).enumerate(){
+-                        let y=166+i as i32*36;
+-                        cell(26,y,150,name.clone(),false);
+-                        for (j,&(k,_,_)) in cols.iter().enumerate(){cell(179+j as i32*85,y,85,values[k].to_string(),false);}
+-                    }
+-                    cell(30,459,740,if battle{"Zabici to wrogowie. Straty dotyczą własnych oddziałów i budynków."}else{"Surowce dostarczone do magazynów. Flagi dostarczone do zamku."}.into(),true);
+                     return out;
+                 }
+                 // 0x449e49: two lines in cgb_22b and white (colour 11) right
+@@ -4313,11 +4305,7 @@ impl MenuSkin {
+             },
+         };
+         if menu.screen==Screen::End && menu.report_page!=0 {
+-            for y in 40..552 {for x in 16..784 {
+-                let rgb=if x==16 || x==783 || y==40 || y==551 || y==156 || y==452 {[174,136,77,255]}
+-                    else if (158..446).contains(&y) && (y-158)/36%2==0 {[58,47,34,255]}else{[32,27,22,255]};
+-                let i=(y*800+x)*4;out.rgba[i..i+4].copy_from_slice(&rgb);
+-            }}
++            return report::render(self,menu);
+         }
+         // The screen a dialog was opened from stays visible around it.
+         let beneath = match menu.screen {
+@@ -4466,7 +4454,7 @@ impl MenuSkin {
+             Screen::Random => {
+                 // Native draw 0x4ca360: only active rows, at (62, 20), 35 apart.
+                 let b = &self.art["S_SINGLERND/ROW BACK"];
+-                for i in 0..(match menu.trial_mode {2|3=>1,4=>2,_=>menu.random_players.min(8)}) as i32 {
++                for i in 0..(match menu.trial_mode {2..=4=>2,_=>menu.random_players.min(8)}) as i32 {
+                     blit(
+                         &mut out,
+                         b,
+diff --git a/src/menu/report.rs b/src/menu/report.rs
+new file mode 100644
+index 0000000..2f86135
+--- /dev/null
++++ b/src/menu/report.rs
+@@ -0,0 +1,404 @@
++use super::*;
++use crate::{gameplay, simulation::Simulation};
++pub(super) const TABS: [&str; 7] = [
++    "Ogólne", "Wojsko", "Budynki", "Surowce", "Drużyny", "Wykres", "Powrót",
++];
++const GOLD: [u8; 3] = [199, 131, 45];
++const TEXT: [u8; 3] = [231, 211, 172];
++const COLORS: [[u8; 3]; 8] = [
++    [81, 121, 223],
++    [211, 65, 56],
++    [65, 173, 81],
++    [228, 197, 58],
++    [175, 99, 214],
++    [69, 195, 191],
++    [228, 137, 52],
++    [204, 204, 204],
++];
++#[derive(Default)]
++pub struct Details {
++    ticks: u64,
++    mode: u8,
++    players: Vec<(usize, u8, u8, u64, u8)>,
++    history: Vec<(u64, [u64; 8])>,
++}
++impl Menu {
++    pub fn collect_report(&mut self, s: &Simulation, m: &MissionWorld) {
++        self.report_rows = gameplay::battle_report(s, m);
++        let mut d = Details {
++            ticks: s.ticks,
++            mode: s.gameplay.trial.mode,
++            history: s.gameplay.report_history.clone(),
++            ..Default::default()
++        };
++        let values =
++            std::array::from_fn(|i| s.gameplay.score.get(&(i as u8 + 1)).copied().unwrap_or(0));
++        if d.history.first().is_none_or(|a| a.0 <= 1200) {
++            d.history.insert(0, (0, [0; 8]));
++        }
++        d.history.push((s.ticks, values));
++        for (i, k) in m.kingdoms.iter().take(8).enumerate() {
++            if !k.active
++                && s.gameplay.totals[i + 1] == [0; 14]
++                && !m
++                    .objects
++                    .iter()
++                    .any(|o| o.owner as usize == i + 1 && o.class == 44)
++            {
++                continue;
++            }
++            d.players.push((
++                i,
++                crate::world::shown_team(k.team),
++                k.civilization,
++                (values[i] + 50) / 100,
++                k.color,
++            ));
++        }
++        self.report = d;
++    }
++}
++fn block(out: &mut Bitmap, x: i32, y: i32, w: i32, h: i32, c: [u8; 3]) {
++    for v in y.max(0)..(y + h).min(600) {
++        for u in x.max(0)..(x + w).min(800) {
++            let j = ((v * 800 + u) * 4) as usize;
++            out.rgba[j..j + 3].copy_from_slice(&c);
++        }
++    }
++}
++fn ink(k: u8) -> [u8; 3] {
++    COLORS[k.saturating_sub(1) as usize % 8]
++}
++pub(super) fn render(skin: &MenuSkin, m: &Menu) -> Bitmap {
++    static BG: std::sync::OnceLock<Bitmap> = std::sync::OnceLock::new();
++    let mut b = BG
++        .get_or_init(|| {
++            Bitmap::decode_png(include_bytes!("report.png"))
++                .unwrap()
++                .resample(800, 600)
++        })
++        .clone();
++    let d = &m.report;
++    let page = m.report_page;
++    let title = if m.ending.is_some_and(|e| e.0) {
++        "ZWYCIĘSTWO"
++    } else {
++        "PORAŻKA"
++    };
++    write(
++        &skin.title_font,
++        &mut b,
++        title,
++        r(262, 81, 268, 34),
++        GOLD,
++        true,
++    );
++    let mode = match d.mode {
++        1 => "Przejęcie flagi",
++        2 => "Obrona 60 min",
++        3 => "Przetrwanie",
++        4 => "Atak na gród",
++        5 => "Przejmij i utrzymaj",
++        _ => "Wyniki rozgrywki",
++    };
++    write(&skin.font, &mut b, mode, r(263, 118, 262, 24), TEXT, true);
++    write(
++        &skin.font,
++        &mut b,
++        &format!("Czas gry   {}", gameplay::trial::duration(d.ticks)),
++        r(262, 144, 264, 22),
++        TEXT,
++        true,
++    );
++    let heading = [
++        "Wyniki graczy",
++        "Wojsko",
++        "Budynki",
++        "Zebrane surowce",
++        "Wyniki drużyn",
++        "Przebieg punktacji",
++    ][page as usize - 1];
++    write(
++        &skin.font,
++        &mut b,
++        heading,
++        r(230, 182, 335, 36),
++        [223, 173, 91],
++        true,
++    );
++    let mut rows = Vec::new();
++    let mut teams = BTreeMap::<u8, [u64; 4]>::new();
++    for (i, (name, v)) in m.report_rows.iter().enumerate() {
++        let (_, team, civ, pts, col) = d.players.get(i).copied().unwrap_or_default();
++        let sum = teams
++            .entry(if team == 0 { 10 + i as u8 } else { team })
++            .or_default();
++        for (a, value) in sum.iter_mut().zip([pts, v[3], v[4], v[5]]) {
++            *a += value;
++        }
++        let values = match page {
++            1 => vec![
++                match civ {
++                    1 => "Europa",
++                    2 => "Arabia",
++                    3 => "Azja",
++                    4 => "Słowianie",
++                    _ => "–",
++                }
++                .to_owned(),
++                pts.to_string(),
++                match d.mode {
++                    1 => v[13],
++                    2 | 3 => v[12],
++                    _ => v[4],
++                }
++                .to_string(),
++                v[5].to_string(),
++            ],
++            2 => [3, 5, 4, 11].map(|j| v[j].to_string()).to_vec(),
++            3 => [0, 1, 2, 10].map(|j| v[j].to_string()).to_vec(),
++            _ => [9, 7, 6, 8].map(|j| v[j].to_string()).to_vec(),
++        };
++        rows.push((name.clone(), col, values));
++    }
++    if page == 5 {
++        rows = teams
++            .into_iter()
++            .map(|(k, v)| {
++                let label = if k >= 10 {
++                    m.report_rows[k as usize - 10].0.clone()
++                } else {
++                    format!("Drużyna {k}")
++                };
++                (label, 0, v.map(|n| n.to_string()).to_vec())
++            })
++            .collect();
++    }
++    if page == 6 {
++        let max = d
++            .history
++            .iter()
++            .flat_map(|(_, a)| a.iter())
++            .copied()
++            .max()
++            .unwrap_or(0)
++            .max(100);
++        for n in 0..=4 {
++            block(&mut b, 148, 246 + n * 46, 552, 1, [93, 72, 48]);
++            write(
++                &skin.small,
++                &mut b,
++                &((max * (4 - n) as u64 + 200) / 400).to_string(),
++                r(86, 236 + n * 46, 58, 20),
++                TEXT,
++                true,
++            );
++        }
++        for (j, &(p, _, _, _, col)) in d.players.iter().enumerate() {
++            let mut last: Option<(i32, i32)> = None;
++            for &(t, ref vals) in &d.history {
++                let x = 148 + (550 * t / d.ticks.max(1)) as i32;
++                let y = 430 - (184 * vals[p] / max) as i32;
++                if let Some((a, z)) = last {
++                    let steps = (x - a).max(i32::abs(y - z)).max(1);
++                    for k in 0..=steps {
++                        block(
++                            &mut b,
++                            a + (x - a) * k / steps,
++                            z + (y - z) * k / steps,
++                            2,
++                            2,
++                            ink(col),
++                        );
++                    }
++                }
++                last = Some((x, y));
++            }
++            let x = 90 + (j % 4) as i32 * 155;
++            let y = 462 + (j / 4) as i32 * 22;
++            block(&mut b, x, y + 5, 9, 10, ink(col));
++            write(
++                &skin.small,
++                &mut b,
++                &rows[j].0,
++                r(x + 15, y, 135, 20),
++                TEXT,
++                false,
++            );
++        }
++        for i in 0..=4 {
++            write(
++                &skin.small,
++                &mut b,
++                &gameplay::trial::duration(d.ticks * i / 4),
++                r(109 + i as i32 * 137, 435, 80, 20),
++                TEXT,
++                true,
++            );
++        }
++    } else {
++        let headers = match page {
++            1 => [
++                "Nacja",
++                "Punkty",
++                match d.mode {
++                    1 => "Flagi",
++                    2 | 3 => "Odparte fale",
++                    _ => "Zabici",
++                },
++                "Straty",
++            ],
++            2 => ["Wyszkoleni", "Straceni", "Zabici", "Wieśniacy"],
++            3 => ["Zbudowane", "Zniszczone", "Stracone", "Badania"],
++            4 => ["Drewno", "Kamień", "Złoto", "Żywność"],
++            _ => ["Punkty", "Wyszkoleni", "Zabici", "Straty"],
++        };
++        let cell = |j: usize, y| r(255 + 111 * j as i32, y, 108, 23);
++        write(
++            &skin.font,
++            &mut b,
++            if page == 5 { "Drużyna" } else { "Gracz" },
++            r(102, 231, 143, 23),
++            [220, 168, 87],
++            false,
++        );
++        for (j, h) in headers.iter().enumerate() {
++            write(&skin.font, &mut b, h, cell(j, 231), [220, 168, 87], true);
++        }
++        block(&mut b, 93, 258, 610, 1, [141, 107, 60]);
++        let stride = if rows.len() <= 5 { 40 } else { 27 };
++        for (i, (name, col, values)) in rows.iter().enumerate() {
++            let y = 264 + i as i32 * stride;
++            if *col != 0 {
++                block(&mut b, 95, y + 6, 10, 12, ink(*col));
++            }
++            write(&skin.font, &mut b, name, r(111, y, 140, 23), TEXT, false);
++            for (j, value) in values.iter().enumerate() {
++                write(&skin.font, &mut b, value, cell(j, y), TEXT, true);
++            }
++            block(&mut b, 93, y + stride - 3, 610, 1, [75, 57, 38]);
++        }
++        let note = match page {
++            2 => "Zabici to wojsko wroga. Wieśniaków liczono osobno.",
++            3 => "Zniszczone to budynki wroga. Stracone to własne budynki.",
++            4 => "Łączne dostawy do magazynów od początku gry.",
++            5 => "Suma wyników członków drużyny.",
++            _ => "Punkty za całą rozgrywkę",
++        };
++        write(&skin.small, &mut b, note, r(90, 485, 610, 22), TEXT, true);
++    }
++    for (j, w) in skin.widgets(m).iter().enumerate() {
++        let lit = page as usize == j + 1 || m.hover == Some(j) || m.keyboard_focus && m.focus == j;
++        let a = w.rect;
++        block(
++            &mut b,
++            a.x,
++            a.y,
++            a.w,
++            a.h,
++            if lit { GOLD } else { [123, 98, 62] },
++        );
++        block(&mut b, a.x + 1, a.y + 1, a.w - 2, a.h - 2, [13, 10, 6]);
++        block(
++            &mut b,
++            a.x + 3,
++            a.y + 3,
++            a.w - 6,
++            a.h - 6,
++            if lit { [63, 42, 18] } else { [38, 31, 21] },
++        );
++        write(
++            &skin.font,
++            &mut b,
++            &w.label,
++            r(a.x + 4, a.y, a.w - 8, a.h),
++            if lit { [243, 184, 81] } else { TEXT },
++            true,
++        );
++    }
++    b
++}
++#[test]
++#[ignore = "Original archives"]
++fn p0_report() {
++    let dir = std::env::temp_dir().join("ot-report19");
++    std::fs::create_dir_all(&dir).unwrap();
++    let a = GameAssets::open(Path::new("..")).unwrap();
++    let skin = MenuSkin::load(&a).unwrap();
++    let mut m = Menu::new(Path::new(".."), &dir).unwrap();
++    m.screen = Screen::End;
++    m.ending = Some((true, false));
++    m.report.ticks = 50760;
++    m.report.mode = 1;
++    for (i, name) in [
++        "Kamil",
++        "Mieszko",
++        "Omar",
++        "Akira",
++        "Świętopełk",
++        "Witold",
++        "Iwan",
++        "Emir",
++    ]
++    .iter()
++    .enumerate()
++    {
++        let n = 8 - i as u64;
++        m.report_rows.push((
++            name.to_string(),
++            [
++                5 * n,
++                n,
++                3,
++                14 * n,
++                10 * n,
++                5 * n,
++                780 * n,
++                255 * n,
++                1472 * n,
++                805 * n,
++                n,
++                3 * n,
++                0,
++                1,
++            ],
++        ));
++        m.report.players.push((
++            i,
++            i as u8 / 2 + 1,
++            [4, 1, 2, 3][i % 4],
++            n * 610,
++            i as u8 + 1,
++        ));
++    }
++    m.report.history = vec![
++        (0, [0; 8]),
++        (25000, [12000, 27000, 9000, 2000, 3100, 4500, 3300, 6000]),
++        (50760, std::array::from_fn(|k| (8 - k as u64) * 61000)),
++    ];
++    for page in 1..=6 {
++        m.activate(Action::BattleReport(page)).unwrap();
++        assert_eq!(skin.widgets(&m).len(), 7);
++        let (base, rec) = crate::font::record(800, 600, || skin.render(&m));
++        let mut out = base.resample(1600, 1200);
++        for op in rec.ops {
++            let w = (op.width * 2.).round() as u32;
++            let h = (op.height * 2.).round() as u32;
++            if let Some(data) = crate::font::smooth_label(&op, w, h) {
++                for y in 0..h as usize {
++                    for x in 0..w as usize {
++                        let j = 4 * (y * w as usize + x);
++                        let k = 4 * ((op.y as usize * 2 + y) * 1600 + op.x as usize * 2 + x);
++                        let alpha = data[j + 3] as u32;
++                        for c in 0..3 {
++                            out.rgba[k + c] = ((data[j + c] as u32 * alpha
++                                + out.rgba[k + c] as u32 * (255 - alpha))
++                                / 255) as u8;
++                        }
++                    }
++                }
++            }
++        }
++        std::fs::write(dir.join(format!("report{page}.png")), out.to_png().unwrap()).unwrap();
++    }
++}
+diff --git a/src/random_map.rs b/src/random_map.rs
+index 9fc6eba..8230075 100644
+--- a/src/random_map.rs
++++ b/src/random_map.rs
+@@ -410,7 +410,7 @@ pub fn generate(
+         let mode=s.trial.unwrap().0;
+         if matches!(mode,2..=4){s.players=Some(2);s.kingdoms.retain(|k|k.record<2);}
+         s.human=Some(0);s.ai_resign=false;
+-        for k in &mut s.kingdoms{k.team=k.record as u8+1;}
++        if matches!(mode,2..=4){for k in &mut s.kingdoms{k.team=k.record as u8+1;}}
+         let r=s.options.get_or_insert_with(Default::default);
+         r.game_type=0;r.victory=0;
+         let o=s.random_generation.get_or_insert_with(Default::default);
+diff --git a/src/trial_map.rs b/src/trial_map.rs
+index 49e6537..d27da5b 100644
+--- a/src/trial_map.rs
++++ b/src/trial_map.rs
+@@ -64,7 +64,14 @@ fn trial(
+         m.kingdoms[2].active = true;
+         m.kingdoms[2].computer = true;
+         m.kingdoms[2].ai_mode = 0;
+-        m.kingdoms[2].civilization = 1;
++        m.kingdoms[2].civilization=m.kingdoms[1].civilization;
++        m.kingdoms[2].name=m.kingdoms[1].name.clone();
++        let color=m.kingdoms[1].color;
++        m.kingdoms[1].color=m.kingdoms[2].color;
++        m.kingdoms[2].color=color;
++        m.kingdoms[2].team=2;
++        m.diplomacy[2]=0x10;
++        m.diplomacy[16]=0x10;
+         m.kingdoms[1].active = false;
+         m.starting_positions[1] = None;
+         m.objects.retain(|o| o.owner != 2);
+@@ -89,7 +96,7 @@ fn trial(
+         return Ok(());
+     }
+     if mode == 4 {
+-        m.kingdoms[1].civilization = 1;
++
+         m.kingdoms[1].resources = [7500; 4];
+         m.objects.retain(|o| {
+             let [w, h] = lib.cell_footprint(o);
+@@ -489,3 +496,25 @@ fn fix17_small_duel(){
+    }
+  }
+ }
++
++#[test]
++#[ignore="Original archives"]
++fn p0_nations_and_teams(){
++ let assets=GameAssets::open(std::path::Path::new("..")).unwrap();
++ for mode in [0,1,5,2,3,4] {
++ for civ in 1..=if matches!(mode,2..=4){4}else{1}{
++ let mut setup=GameSetup{players:Some(6),trial:(mode!=0).then_some((mode,5)),trial_gates:3,..Default::default()};
++ for record in 0..6{setup.kingdoms.push(crate::world::KingdomChoice{record,color:record as u8+1,team:record as u8/2+1,civilization:Some(civ),name:None,ai:String::new()});}
++ let map=generate(&assets,128,341,Some(&setup)).unwrap();
++ let m=&map.mission;
++ if matches!(mode,2..=4){
++    let idx=if mode==4{1}else{2};
++    assert_eq!(m.kingdoms[idx].civilization,civ);
++    assert_eq!(m.diplomacy[idx]&0x70,0x10);
++    if mode==4 {assert!(m.objects.iter().filter(|o|o.owner==2).all(|o|o.civilization==civ));}
++ }else{
++    for a in 0..6 { for b in 0..6 {if a!=b {assert_eq!(m.diplomacy[a*8+b]&0x40!=0,a/2==b/2);}}}
++ }
++ }
++ }
++}
