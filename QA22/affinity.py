@@ -8,6 +8,7 @@ def edit(a,b):
  src=src.replace(a,b)
 edit("Team=0 if ranked else k%2+1","Team=0")
 edit("limit=12800","limit=4800")
+edit(">=6000)].append(rtt)",">=2400)].append(rtt)")
 edit("layout=[(n,j<3)","layout=[(n,False)")
 edit('sum(v["Ranked"] for v in listing)==12','sum(v["Ranked"] for v in listing)==0')
 edit('dt<=615','dt<=225')
@@ -47,6 +48,7 @@ edit('    if dt<290:', '''    if dt<=225:
     if dt<290:''')
 edit('  samples=[]','  samples=[];seat22={};windows22=[[] for _ in range(4)]')
 edit("  print(prefix,'conservative", """  (out/'affinity.json').write_text(json.dumps(windows22))
+  assert all(windows22)
   for i,w in enumerate(windows22):
    print("AB22",i,"shared",i%2==0,"p95 ACK",[percentile([v for row in w for v in row[col]],.95) for col in range(4,8)])
   print(prefix,'conservative""")
