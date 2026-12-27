@@ -1,0 +1,63 @@
+name: TEST19 Humilis 5x4v4 endurance
+on:
+  push:
+    branches: ['test/online-19-humilis']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 220
+    env:
+      CARGO_PROFILE_TEST_LTO: 'false'
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '2'
+      CARGO_PROFILE_TEST_STRIP: 'symbols'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          python Online02/install.py build-editor/src
+          python Online12/install.py build-editor/src
+          python Online13/install.py build-editor/src
+          python Online19/fixture.py
+          python Online04/setup.py
+          python Online13/setup.py
+          rustup toolchain install 1.99.0 --profile minimal
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev iproute2 iputils-ping; fi
+      - name: Compile TEST14-18 relay
+        working-directory: Online03
+        shell: bash
+        run: |
+          go test -v . 
+          if [ "$RUNNER_OS" = Windows ]; then go build -o ../server.exe .; else go build -o ../server .; fi
+      - name: Build menu and engine tests
+        run: python Online04/build.py
+      - name: Run 40 native clients against one constrained TLS server
+        run: |
+          mkdir -p metrics
+          sudo unshare --net bash Online19/run.sh "$(id -un)" "$PWD"
+      - name: Keep aggregate measurements only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TEST19-measurements
+          path: metrics/
+          retention-days: 7
