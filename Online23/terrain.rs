@@ -21,7 +21,7 @@ pub(crate) fn field23(seed:u64,teams:usize)->MapGrid {
     let forest=plasma(seed^0x23571,3,1);
     for y in 0..side {for x in 0..side {
         let i=y*side+x;
-        if !safe[i] && g.cells[i]==0x90 && sample(&forest,side,x,y)>160 {
+        if !safe[i] && g.cells[i]==encode([1;4]) && sample(&forest,side,x,y)>160 {
             g.cells[i]|=4<<11;
         }
     }}

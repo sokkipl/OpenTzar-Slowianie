@@ -84,11 +84,15 @@ def run(prefix,count,limit):
   start=time.monotonic()
   def shows():
    return ask(dict(Action="tv21",Nick="Test80",Session=tokens[80]))
-  for _ in range(50):
+  for _ in range(34):
+   for pp,ff in jobs:
+    if pp.poll() is not None:
+     print("CLIENT EXIT",ff.name,ff.read_text()[-1600:])
+     raise RuntimeError("client left before TV admission")
    listing=shows()
    if len(listing)==16 and min(v['Steps'] for v in listing)>0:break
    time.sleep(.5)
-  assert len(listing)==16
+  assert len(listing)==16, len(listing)
   assert sum(v["Ranked"] for v in listing)==12
   assert all(v["Delay"]==(300 if v["Ranked"] else 0) for v in listing)
   watched={}

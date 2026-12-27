@@ -29,7 +29,7 @@ span('        let mut units=','        for (cls,x,y)', '''        let mut units=
         }}
 ''')
 span('    let mut g=MapGrid','    if review{', '''    let mut g=crate::random_map::field23(seed,n);
-    let water=g.cells.iter().filter(|&&c|c==0).count();
+    let water=g.cells.iter().filter(|&&c|c&0x3f0==0).count();
     let trees=g.cells.iter().filter(|&&c|c>>11!=0).count();
     assert_eq!(g.cells.len(),65536);
     assert!(water>0);
