@@ -27,5 +27,8 @@ print("OPTIMIZED25",flush=True)
 after=run()
 for n,(a,b) in enumerate(zip(before,after),1):
     assert a==b, f'orders, state checks or outcome changed in {n}v{n}'
-    assert a.count(b"CHECK24 ")==610 and a.count(b"END24 ")==1
+    lines=a.splitlines()
+    checks=[int(row.split()[1]) for row in lines if row.startswith(b"CHECK24 ")]
+    assert checks==list(range(0,12200,20))
+    assert sum(row.startswith(b"END24 ") for row in lines)==1
     print("PARITY25",n,"610 state checks, orders, blows and verdict match")
