@@ -2,7 +2,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Mutex,mpsc},time::Duration};
 use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{MissionWorld,GameSetup,KingdomChoice,ObjectLibrary},map::MapGrid};
 type Start=(u64,usize,u8);
 struct Session {
-    position:usize,
+    tv:Tv21,position:usize,
     side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
@@ -16,7 +16,7 @@ pub fn join(size:usize){enter(size,serde_json::Value::Null)}
 pub fn enter(size:usize,req:serde_json::Value){
     let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{position:0,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
 pub fn bridge()->crate::Result<TcpStream>{
     use std::{process::{Command,Stdio,Child},io::BufRead};
@@ -94,6 +94,10 @@ pub fn poll()->crate::Result<Option<Start>>{
     let Some(s)=lock.as_mut() else{return Ok(None)};
     if s.slot!=0{return Ok(None)}
     let Some(line)=s.line()? else{return Ok(None)};
+    if line.starts_with(b"[-21,"){
+        let (_,remaining):(i32,u64)=serde_json::from_slice(&line)?;
+        s.tv.wait=Some(remaining);return Ok(None)
+    }
     if line.starts_with(b"[-20,"){
         let (_,pos):(i32,usize)=serde_json::from_slice(&line)?;
         s.position=pos;return Ok(None)
@@ -134,6 +138,10 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  if s.failed.is_some(){return Ok(false)}
  let result=(||->crate::Result<bool>{
     let watching=s.token=="watch";
+    if watching{
+        if s.tv.start.is_none(){s.tv.start=Some(Box::new((sim.clone(),m.clone(),g.clone())));}
+        if !s.tv.fast&&s.tv.seek<=s.tick&&s.tv.due.is_some_and(|t|t>std::time::Instant::now()){return Ok(false)}
+    }
     if !watching&&s.tick>=s.replay{s.pending.extend(requests.into_iter().filter(|r|r.cheat.is_none()&&r.order!="cheat").take(64-s.pending.len()));}
     if !watching && !s.sent && s.tick<s.replay && s.tick%20==0{
         writeln!(s.out,"{}",serde_json::json!({"Tick":s.tick,"Replaying":true}))?;
@@ -155,8 +163,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         s.pending.clear();s.sent=true;
     }
     let idle=if s.voted{s.last.elapsed().as_secs().saturating_sub(3650)}else{s.last.elapsed().as_secs()};
-    let line=match s.line(){
+    let cached=watching&&(s.tick as usize)<s.tv.history.len();
+    let line=if cached{s.tv.history[s.tick as usize].clone()}else{match s.line(){
         Ok(Some(line))=>line,
+        Ok(None) if watching=>return Ok(false),
+        Err(e) if watching=>return Err(e),
         Ok(None) if idle<if s.tick==0{120}else{6}=>return Ok(false),
         _=>{
             let since=*s.reconnect.get_or_insert_with(std::time::Instant::now);
@@ -168,7 +179,11 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
             s.rx=connect_after(350,s.secure);s.last=std::time::Instant::now();
             return Ok(false);
         }
-    };
+    }};
+    if watching&&line.starts_with(b"[-22,"){
+        let (_,msg):(i32,String)=serde_json::from_slice(&line)?;
+        s.tv.chat=Some(msg);return Ok(false)
+    }
     if line==b"[-6,1]"||line==b"[-6,2]"{
         let team=1+(s.slot as usize-1)/(s.count/2);
         let won=team==(line[4]-b'0') as usize;
@@ -195,7 +210,19 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
     s.last=std::time::Instant::now();s.reconnect=None;
     s.status=status;
     if tick!=s.tick as i64{return Err("Utrata synchronizacji".into())}
+    if watching{
+        if let Some(f)=s.tv.fog.take(){sim.fog=f;}
+        if !cached&&s.tv.bytes+line.len()<=128*1024*1024&&s.tv.history.len()==s.tick as usize{
+            s.tv.bytes+=line.len();s.tv.history.push(line);
+        }
+        let now=std::time::Instant::now();
+        s.tv.due=Some(if s.tv.fast||s.tv.seek>s.tick{now}else{s.tv.due.unwrap_or(now).max(now-Duration::from_millis(100))+Duration::from_millis(50)});
+    }
     advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
+    if watching&&s.tv.reveal{
+        s.tv.fog=Some(sim.fog.clone());sim.fog.explore_all();
+        sim.fog.reveal((g.side/2) as i32,(g.side/2) as i32,g.side as i32);
+    }
     if !watching && !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
         let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
         if lost(0)!=lost(1){
@@ -215,11 +242,12 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
 }
 
 pub fn replaying()->bool{
- NET.lock().unwrap().as_ref().is_some_and(|s|s.tick<s.replay)
+ NET.lock().unwrap().as_ref().is_some_and(|s|s.tick<s.replay||s.token=="watch"&&(s.tv.fast||s.tick<s.tv.seek))
 }
 pub fn latency()->String{
  let lock=NET.lock().unwrap();
  let Some(s)=lock.as_ref() else{return String::new()};
+ if s.token=="watch"{return s.tv.info.clone()}
  if s.reconnect.is_some(){return "Ponowne łączenie...".into()}
  s.status.iter().enumerate().map(|(i,p)|format!("G{} {}",i+1,match p[2]{
   1=>"brak".to_owned(),2=>"AI".to_owned(),_=>format!("{}ms",p[0])
@@ -304,4 +332,54 @@ pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut
  // Update all local views in the same order, independent of the client seat.
  for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_visibility(m,None);}
  views.show(sim,m,slot);
+}
+
+#[derive(Default)]
+struct Tv21{
+ live:bool,wait:Option<u64>,start:Option<Box<(Simulation,MissionWorld,MapGrid)>>,
+ history:Vec<Vec<u8>>,bytes:usize,seek:u64,fast:bool,reveal:bool,stats:usize,
+ due:Option<std::time::Instant>,fog:Option<Fog>,chat:Option<String>,info:String,
+}
+pub fn wait21()->Option<u64>{NET.lock().unwrap().as_ref().and_then(|s|s.tv.wait)}
+pub fn watching21()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|s.token=="watch")}
+pub fn controls21(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,keys:[bool;5],said:&[String])->Option<String>{
+ let mut guard=NET.lock().unwrap();
+ let s=guard.as_mut()?;
+ if s.token!="watch"{return None}
+ let tv=&mut s.tv;
+ if tv.live{
+  for line in said{
+   let line:String=line.chars().filter(|v|!v.is_control()&&*v!='|').take(64).collect();
+   if !line.trim().is_empty()&&s.out.len()<2048{let _=writeln!(s.out,"{}",serde_json::json!({"Chat":line}));}
+  }
+ }
+ if keys[0]{s.slot=s.slot%s.count as u8+1;}
+ if keys[1]{tv.reveal=!tv.reveal;}
+ if keys[2]{tv.stats=(tv.stats+1)%3;}
+ if keys[3]&&s.tick>0{
+  if s.tick as usize>tv.history.len(){return Some("TV • przekroczono bufor cofania".into())}
+  if let Some(original)=&tv.start{
+   tv.seek=s.tick.saturating_sub(600);
+   (*sim,*m,*g)=(**original).clone();
+   s.tick=0;s.views=Views::default();tv.fog=None;tv.fast=false;tv.due=None;
+  }
+ }
+ if keys[4]{tv.fast=!tv.fast;}
+ if keys.iter().any(|&v|v)||tv.info.is_empty()||s.tick%100==99{
+  let k=s.slot;
+  let king=&m.kingdoms[k as usize-1];
+  let name=&s.roster[k as usize-1].0;
+  let (pop,cap)=gameplay::population(m,lib,k);
+  let units=m.objects.iter().filter(|o|o.owner==k&&crate::world::class::is_unit(o.class));
+  let army=units.clone().filter(|o|o.health>0&&o.class!=crate::world::class::PEON).count();
+  let dead=units.filter(|o|o.health==0).count();
+  let detail=match tv.stats{
+    0=>format!("Ludność {pop}/{cap} · wojsko {army} · polegli {dead}"),
+    1=>format!("Surowce {:?}",king.resources),
+    _=>format!("Badania {:?}",m.rules[k as usize-1].initial_researches),
+  };
+  tv.info=format!("TV {}:{:02} · {name} · {}{} · {}",s.tick/1200,s.tick/20%60,if tv.reveal{"mapa"}else{"mgła"},if tv.fast{" >>"}else{""},detail.chars().take(78).collect::<String>());
+  if keys.iter().any(|&v|v){return Some(tv.info.clone())}
+ }
+ tv.chat.take().map(|v|format!("Widzowie • {v}"))
 }

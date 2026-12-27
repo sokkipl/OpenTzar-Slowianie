@@ -66,12 +66,12 @@ edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world
     if retzar::menu::panel11::refresh(){world.resource_mut::<MenuState>().dirty=true;}
     if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
         let start=(|| -> Result<()> {
-            let old_pos=retzar::online::position20();
+            let old_pos=(retzar::online::position20(),retzar::online::wait21());
             if let Some((seed,count,_))=retzar::online::poll()? {
                 let selection=Selection::Random{side:retzar::online::side(),seed};
                 world.resource_mut::<MenuState>().setup=Some(retzar::online::setup(count));
                 start_load(world,selection,None)?;
-            }else if retzar::online::position20()!=old_pos{world.resource_mut::<MenuState>().dirty=true;}
+            }else if (retzar::online::position20(),retzar::online::wait21())!=old_pos{world.resource_mut::<MenuState>().dirty=true;}
             Ok(())
         })();
         if let Err(e)=start {
@@ -98,6 +98,15 @@ edit(p,'            let had_orders = !requests.is_empty();\n            for requ
             let mut requests=requests;
             let before_frame=sim.ticks;
             if online {
+                if retzar::online::watching21(){
+                    requests.clear();
+                    let keys=world.resource::<ButtonInput<KeyCode>>();
+                    let actions=[KeyCode::F6,KeyCode::F7,KeyCode::F8,KeyCode::F9,KeyCode::F10].map(|key|keys.just_pressed(key));
+                    if let Some(line)=retzar::online::controls21(&mut sim,&mut scene.mission,&mut scene.grid,&scene.library,actions,&said){
+                        let now=world.resource::<Time>().elapsed_secs();
+                        super::mission::post(&mut world.resource_mut::<MissionUi>(),line,now);
+                    }
+                }
                 for _ in 0..32 {
                 if let Err(e)=retzar::online::frame(&mut sim,&mut scene.mission,&mut scene.grid,&scene.library,&game.gameplay,std::mem::take(&mut requests)){
                     let now=world.resource::<Time>().elapsed_secs();
