@@ -41,7 +41,7 @@ jobs:
       - name: Build native battle and instrumented relay
         run: |
           cp QA21/*_test.go QA22/*_test.go Online03/
-          (cd Online03 && go test -race -v . && go build -o ../server .)
+          (cd Online03 && go test -race -v . && go test -race -run "^TestTVChat21$" -count=10 . && go build -o ../server .)
           python Online26/setup.py
           python Online04/setup.py
           python Online13/setup.py

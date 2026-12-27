@@ -60,12 +60,17 @@ func TestTVChat21(t *testing.T){
  g.open21();defer g.spool.close();defer g.publish21(true)
  for i:=0;i<20;i++{if e:=g.spool.write([]byte(fmt.Sprintf("[%d,[],[]]\n",i)));e!=nil{t.Fatal(e)}}
  g.publish21(false)
- first:=probeTV21(&h,g.feed,"one");defer first.stop()
- second:=probeTV21(&h,g.feed,"two");defer second.stop()
- for _,v:=range []probe21{first,second}{
-  if !strings.Contains(v.read(t),"watch"){t.Fatal("header")}
+ // TestQueues21 covers concurrent admission. Finish each handshake here
+ // so neither chat reader can observe a transient queue position first.
+ join:=func(id string)probe21{
+  v:=probeTV21(&h,g.feed,id)
+  // Close the probes before the replay is sealed and removed.
+  if line:=v.read(t);!strings.Contains(line,"watch"){t.Fatalf("header %s: %q",id,line)}
   for i:=0;i<20;i++{if v.read(t)!=fmt.Sprintf("[%d,[],[]]",i){t.Fatal(i)}}
+  return v
  }
+ first:=join("one");defer first.stop()
+ second:=join("two");defer second.stop()
  if e:=json.NewEncoder(first).Encode(map[string]string{"Chat":"test"});e!=nil{t.Fatal(e)}
  for _,v:=range []probe21{first,second}{
   if !strings.Contains(v.read(t),"one • test"){t.Fatal("chat delivery")}
