@@ -1,0 +1,99 @@
+--- a/Launcher.cs
++++ b/Launcher.cs
+@@ -41,7 +41,7 @@
+ class StoneLauncher : Form {
+  const string Prefix="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/";
+  const string State=".ot-launcher-manifest.json";
+- const string LauncherVersion="0.23";
++ const string LauncherVersion="0.24";
+  const string LauncherManifest=Prefix+"launcher-self-channel/launcher.json";
+  const long LauncherMaxBytes=64L*1024*1024;
+  static readonly string[] LauncherFiles={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"};
+@@ -104,7 +104,18 @@
+  static readonly string ModState=Path.Combine(Root,"launcher-mods.json");
+  string modStateWritePath=ModState;
+  Dictionary<string,bool> modStates=new Dictionary<string,bool>();
+- int modPage;
++ int modPage, wheelRemainder;
++ void ScrollMods(int change){
++  int next=Math.Max(0,Math.Min(Math.Max(0,ModCatalog.Length-3),modPage+change));
++  if(next!=modPage){modPage=next;focus=-1;Invalidate();Update();}
++ }
++ protected override void OnMouseWheel(MouseEventArgs e){
++  base.OnMouseWheel(e);
++  if(tab!=4||busy)return;
++  wheelRemainder+=e.Delta;
++  int step=wheelRemainder/120;wheelRemainder%=120;
++  if(step!=0)ScrollMods(-step);
++ }
+  readonly bool previewLayout;
+  Bitmap panelStone;
+  static readonly string[] SkinNames={"play.png","update.png","settings.png","about.png"};
+@@ -554,9 +565,9 @@
+  void PaintMods(Graphics g){
+   Heading(g,510,"MODY OPENTZARA");Rule(g,465,557,718);
+   const int perPage=3;
+-  int pages=(ModCatalog.Length+perPage-1)/perPage;
+-  for(int row=0;row<perPage&&modPage*perPage+row<ModCatalog.Length;row++){
+-   var mod=ModCatalog[modPage*perPage+row];
++  int pages=Math.Max(0,ModCatalog.Length-perPage);
++  for(int row=0;row<perPage&&modPage+row<ModCatalog.Length;row++){
++   var mod=ModCatalog[modPage+row];
+    bool formations=mod.Id==FormationsId;
+    bool supported=mod.Id==CannonId?HasCapability(local,CannonCapability):mod.Id==ModesId?HasCapability(local,ModesCapability):mod.Id==GateId?SupportsGates(local):formations?SupportsFormations(local):SupportsPathfinding(local);
+    bool available=supported&&(!formations||PfOn());
+@@ -576,8 +587,9 @@
+   }
+   Rule(g,465,817,718);P(g,445,825,758,35,"Zmiana działa od następnego uruchomienia gry.",17,true);
+   if(!SupportsFormations(local)||!SupportsGates(local)||(modPage>0&&(!HasCapability(local,ModesCapability)||!HasCapability(local,CannonCapability))))ActionButton(g,1009,729,205,41,"SPRAWDŹ AKTUALIZACJĘ GRY",12,()=>{launcherPage=false;Page(1);});
+-  if(modPage>0)ActionButton(g,444,773,183,35,"POPRZEDNIA",16,()=>{modPage--;focus=-1;Invalidate();});
+-  if(modPage+1<pages)ActionButton(g,1028,773,183,35,"NASTĘPNA",16,()=>{modPage++;focus=-1;Invalidate();});
++  if(modPage>0)ActionButton(g,444,773,175,35,"W GÓRĘ",16,()=>ScrollMods(-1));
++  P(g,620,774,400,32,"Kółko myszy    "+(modPage+1)+"–"+Math.Min(ModCatalog.Length,modPage+3)+" / "+ModCatalog.Length,16,true);
++  if(modPage<pages)ActionButton(g,1030,773,181,35,"W DÓŁ",16,()=>ScrollMods(1));
+  }
+  float Sx{get{return ClientSize.Width/1088f;}}float Sy{get{return ClientSize.Height/(float)CanvasHeight;}}
+  RectangleF R(float x,float y,float w,float h){return new RectangleF(x,y,w,h);}
+@@ -783,11 +795,11 @@
+   SetGameModEnvironment(p,invalid,true,true);
+   if(p.EnvironmentVariables.ContainsKey("OT_PF_MOD")||p.EnvironmentVariables.ContainsKey("OT_FORMATIONS"))throw new IOException("Unsupported game must not inherit mod switches");
+   string probe=Path.Combine(folder,"synthetic-launchers");
+-  string newer=Path.Combine(probe,"0.24","OpenTzarLauncher.exe");
++  string newer=Path.Combine(probe,"0.25","OpenTzarLauncher.exe");
+   Directory.CreateDirectory(Path.GetDirectoryName(newer));
+   File.WriteAllText(newer,"test placeholder, not launched");
+   if(!IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,LauncherVersion)||
+-     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.24")||
++     IsNewerInstalledShortcut(Path.GetFullPath(newer),probe,"0.25")||
+      IsNewerInstalledShortcut(Path.GetFullPath(newer),folder,LauncherVersion))
+    throw new IOException("Incorrect versioned shortcut protection");
+   var restart=RestartInfo(Path.GetFullPath(newer));
+@@ -828,7 +840,7 @@
+    // original CTA pixels and retain separate click handlers and labels.
+    form.tab=1;form.ClientSize=new Size(960,720);
+    form.remote=new ReleaseInfo{version="WMP-99.0",full_sha256=new string('c',64),notes="Test",files=new Dictionary<string,string>()};
+-   form.launcherRemote=new LauncherRelease{version="0.24"};
++   form.launcherRemote=new LauncherRelease{version="0.25"};
+    using(var gameCta=new Bitmap(960,720))using(var launcherCta=new Bitmap(960,720)){
+     foreach(bool lp in new[]{false,true}){
+      form.launcherPage=lp;var b=lp?launcherCta:gameCta;
+@@ -844,7 +856,9 @@
+    using(var bmp=new Bitmap(960,720))using(var g=Graphics.FromImage(bmp)){
+     Action render=()=>form.OnPaint(new PaintEventArgs(g,new Rectangle(0,0,960,720)));
+     Action<string> click=name=>form.hits.Single(h=>h.name==name).action();
+-    render();click("NASTĘPNA");render();
++    render();form.OnMouseWheel(new MouseEventArgs(MouseButtons.None,0,500,600,-120));render();
++    if(form.modPage!=1)throw new IOException("Mouse wheel");
++    click("W DÓŁ");render();
+     click("Ulepszona Baszta Artyleryjska – włącz");render();
+     if(!ReadModStates(form.modStateWritePath)[CannonId]||form.PfOn())throw new IOException("Artillery ON");
+     click("Ulepszona Baszta Artyleryjska – wyłącz");render();
+@@ -854,7 +868,7 @@
+     bmp.Save(Path.Combine(folder,"modes-enabled.png"),System.Drawing.Imaging.ImageFormat.Png);
+     click("Nowe tryby – wyłącz");render();
+     if(ReadModStates(form.modStateWritePath)[ModesId])throw new IOException("Modes OFF");
+-    click("POPRZEDNIA");render();click("Mitologiczne Wrota – włącz");render();
++    click("W GÓRĘ");render();click("W GÓRĘ");render();click("Mitologiczne Wrota – włącz");render();
+     if(!ReadModStates(form.modStateWritePath)[GateId]||form.PfOn())throw new IOException("Gates require independent settings");
+     click("Ulepszone poruszanie – włącz");render();
+     click("Szyki – włącz");render();

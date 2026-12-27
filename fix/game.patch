@@ -1,0 +1,693 @@
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -249,6 +249,7 @@
+     if s.visual_entities.len() != s.visuals.len() {
+         return Ok(());
+     }
++    let mut reorder=false;
+     let mut removed = BTreeSet::new();
+     let count = s.mission.objects.len();
+     let mut changes = Vec::new();
+@@ -369,7 +370,7 @@
+                 .id();
+             s.entities.push(e);
+             s.visual_entities.push(e);
+-            s.visuals.push(v.clone());
++            reorder=true; s.visuals.push(v.clone());
+             if let Some(timeline) = &picture.timeline {
+                 s.sprite_animations.push(VisualAnimation {
+                     entity: e,
+@@ -444,6 +445,7 @@
+             let y = (-(v.footprint[1] + v.footprint[3]) / 32.).floor().max(0.) as usize;
+             y * s.side + x
+         };
++        reorder=true;
+         let fresh: BTreeSet<usize> = sim
+             .gameplay
+             .stumps
+@@ -500,7 +502,6 @@
+         // A tree felled before a save came back without pictures: its trunk
+         // gets new ones, as `add_trees` would draw it.
+         let alpha = if renderer.transparent { 0.5 } else { 1. };
+-        let mut spawned = Vec::new();
+         for &c in fresh.difference(&drawn) {
+             let trunk = &renderer.trunks[&((s.grid.cells[c] >> 11) as usize)];
+             let x = (c % s.side) as f32 * 32.;
+@@ -542,15 +543,6 @@
+                 s.entities.push(e);
+                 s.visual_entities.push(e);
+                 s.visuals.push(v);
+-                spawned.push(s.visuals.len() - 1);
+-            }
+-        }
+-        if !spawned.is_empty() {
+-            let depths = world::painter_depths(&s.visuals, &s.mission, s.side);
+-            for k in spawned {
+-                if let Some(mut t) = world.get_mut::<Transform>(s.visual_entities[k]) {
+-                    t.translation.z = depths[k];
+-                }
+             }
+         }
+         renderer.stumps.clone_from(&sim.gameplay.stumps);
+@@ -565,14 +557,14 @@
+         s.clear_minimap = s.cells.resample(128, 128);
+         renderer.depleted = depleted;
+     }
+-    let changed = !removed.is_empty()
++    let changed = reorder || !removed.is_empty()
+         || s.visuals.iter().any(|v| {
+             s.mission.objects.get(v.object).is_some_and(|o| {
+                 let p = o.location();
+                 v.footprint[0] != p[0] || v.footprint[1] + v.footprint[3] != p[1]
+             })
+         });
+-    let depths = changed.then(|| world::painter_depths(&s.visuals, &s.mission, s.side));
++    
+     for (k, (v, e)) in s.visuals.iter_mut().zip(&s.visual_entities).enumerate() {
+         if let Some(o) = s.mission.objects.get(v.object) {
+             let size = world
+@@ -610,8 +602,7 @@
+                     .unwrap_or(Vec2::ZERO);
+                 v.bounds[0] += offset.x - old_offset.x;
+                 v.bounds[1] += offset.y - old_offset.y;
+-                let z = depths.as_ref().map_or(t.translation.z, |depths|
+-                    if v.layer == Layer::Air { world::AIR_DEPTH } else { depths[k] });
++                let z=t.translation.z;
+                 let position = Vec3::new(v.top_left[0] + size.x / 2. + offset.x,
+                     v.top_left[1] - size.y / 2. + offset.y, z);
+                 if t.translation != position { t.translation = position; }
+@@ -626,7 +617,19 @@
+             );
+         }
+     }
+-    let _ = removed;
++    // After committing every footprint, rank the whole frame together, including static trees.
++    if changed {
++        let depths=world::painter_depths(&s.visuals,&s.mission,s.side);
++        for (k,v) in s.visuals.iter().enumerate(){
++            let z=if v.layer==Layer::Air {world::AIR_DEPTH}
++                else if v.layer==Layer::Shadow && s.mission.objects.get(v.object).is_some_and(|o|matches!(o.class,world::class::BIRD|world::class::EAGLE)){world::SHADOW_DEPTH}
++                else if v.tree && renderer.stumps.contains(&((-(v.footprint[1]+v.footprint[3])/32.) as usize*s.side+(v.footprint[0]/32.) as usize)) {if v.layer==Layer::Body{4.}else{3.5}}
++                else if v.ground && v.object==usize::MAX {2.}
++                else if v.ground {1.+(depths[k]-10.)/380.*0.9}
++                else {depths[k]};
++            if let Some(mut t)=world.get_mut::<Transform>(s.visual_entities[k]) && t.translation.z!=z { t.translation.z=z; }
++        }
++    }
+     Ok(())
+ }
+ 
+@@ -1380,6 +1383,8 @@
+         ui.ended = true;
+         let next = sim.gameplay.script.next_map.is_some();
+         let mut menu = world.resource_mut::<MenuState>();
++        menu.report_rows=retzar::gameplay::battle_report(sim,&scene.mission);
++        menu.report_page=0;
+         menu.ending = Some((won, next));
+         menu.ending_text = sim.gameplay.script.end_text.clone();
+         menu.open(retzar::menu::Screen::End);
+--- a/src/frontend/effects.rs
++++ b/src/frontend/effects.rs
+@@ -108,7 +108,15 @@
+         .pictures
+         .entry(key)
+         .or_insert_with(|| {
+-            let p = library.effect_picture(&game.assets, key.0).ok()?;
++            let ember=key.0=="ot_ember";
++            let mut p=library.effect_picture(&game.assets,if ember{"expl_small_hole"}else{key.0}).ok()?;
++            if ember {
++                let mut last=p.frames.last()?.clone();
++                for px in last.rgba.chunks_exact_mut(4){
++                    if px[3]>0 { let shade=px[0]/3; px[..3].copy_from_slice(&[255,28+shade,14]); }
++                }
++                p.frames=vec![last];p.rows=1;p.columns=1;
++            }
+             let size = p
+                 .frames
+                 .first()
+@@ -328,10 +336,11 @@
+             .actors
+             .iter()
+             .enumerate()
++            .filter(|(_,a)| a.fires.iter().any(Option::is_some))
+             .flat_map(|(i, a)| {
+                 let centre = objects
+                     .get(i)
+-                    .filter(|o| matches!(o.class, 23..=25 | retzar::world::class::FISHING_BOAT))
++                    .filter(|o| matches!(o.class, 23..=25 | retzar::world::class::FISHING_BOAT | retzar::world::class::WALL_STONE | retzar::world::class::WALL_WOOD))
+                     .and_then(|_| {
+                         visuals
+                             .iter()
+@@ -347,14 +356,23 @@
+                     f.map(|at| {
+                         (
+                             if slot == 2 { "fire_big" } else { "fire_small" },
+-                            centre.unwrap_or(at),
++                            centre.map(|mut pos|{
++                                if matches!(objects[i].class,61|62) {
++                                    pos[0]+=[-4,4,0][slot];
++                                    pos[1]-=6;
++                                }
++                                pos
++                            }).unwrap_or(at),
+                         )
+                     })
+                 })
+             })
+             .collect();
+         for &(cell,_,_,until) in &sim.gameplay.artillery_fires {
+-            if until>sim.ticks {fires.push(("fire_small",[cell[0] as i32*32+16,cell[1] as i32*32+16]));}
++            if until>sim.ticks {
++                let at=sim.gameplay.ember_at.iter().find(|r|r.0==cell && r.1==until).map(|r|r.2).unwrap_or([cell[0] as i32*32+16,cell[1] as i32*32+16]);
++                fires.push(("ot_ember",at));
++            }
+         }
+         world.resource_scope(|world, game: Mut<Game>| {
+             world.resource_scope(|world, mut effects: Mut<Effects>| {
+@@ -553,6 +571,12 @@
+                             // A fire loops its rows at its picture's pace, in
+                             // mode 3 at full strength (0x420079: 100, 3).
+                             for (name, at) in fires {
++                                if name=="ot_ember" {
++                                    if picture(&mut effects,&mut stores,&game,&scene.library,(name,0)).is_some(){
++                                        shown.push(((name,0),0,at,2));
++                                    }
++                                    continue;
++                                }
+                                 let Some(p) = picture(
+                                     &mut effects,
+                                     &mut stores,
+@@ -607,7 +631,7 @@
+                                 };
+                                 let index = index.min(p.frames.len() - 1);
+                                 let image = p.frames[index].clone();
+-                                let place = transform(p, at, prio);
++                                let mut place=transform(p,at,prio);if key.0=="ot_ember" {place.translation.z=5.1;}
+                                 let size = p.size;
+                                 // Mode 3: a quad that brightens what lies under it.
+                                 if let Some(quad) = p.quad.clone() {
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -1012,6 +1012,8 @@
+ #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+ #[serde(default)]
+ pub struct Runtime {
++    pub totals:[[u64;14];9],
++    pub ember_at:Vec<([u16;2],u64,[i32;2])>,
+     pub artillery_fires: Vec<([u16;2],u8,usize,u64)>,
+     pub actors: Vec<Actor>,
+     pub mist_fields: Vec<([u16;2],u64)>,
+@@ -1935,6 +1937,7 @@
+     a.construction = 0;
+     // 0x456080: a finished gate starts its 500 ms timer now.
+     a.gate_since = sim.ticks;
++    if m.objects[j].flags & FLAG_CONSTRUCTION != 0 && let Some(r)=sim.gameplay.totals.get_mut(m.objects[j].owner as usize) {r[0]+=1;}
+     m.objects[j].flags &= !FLAG_CONSTRUCTION;
+     m.objects[j].health = m.objects[j].max_health;
+     if m.objects[j].class == class::FIELD {
+@@ -5811,7 +5814,7 @@
+     let want = [level >= 1, level >= 2, level >= 3];
+     let [w, h] = footprint(lib, o).map(|n| n as i32 * 32 + 1);
+     let origin = [o.x as i32 * 32, o.y as i32 * 32];
+-    let margin = |side: i32| if side <= 1 { 15 } else { 31 };
++    let margin = |side: i32| if side <= 33 { 15 } else { 31 };
+     for slot in 0..3 {
+         if !want[slot] {
+             sim.gameplay.actors[j].fires[slot] = None;
+@@ -6074,6 +6077,9 @@
+ fn kill(sim: &mut Simulation, m: &mut MissionWorld, g: &MapGrid, lib: &ObjectLibrary, i: usize) {
+     if m.objects[i].flags & (FLAG_INACTIVE | FLAG_DYING) != 0 {
+         return;
++    }
++    if let Some(r)=sim.gameplay.totals.get_mut(m.objects[i].owner as usize){
++        if m.objects[i].building(){r[2]+=1;}else if crate::selection::combat(&m.objects[i]){r[5]+=1;}
+     }
+     if m.objects[i].class == class::LESZY {
+         let at = [m.objects[i].x,m.objects[i].y];
+@@ -7267,7 +7273,7 @@
+ ) {
+     let water = water_cell(g, cell);
+     let (image, prio, hold_ms, glow) = if blast {
+-        ("expl64", 200, 10_000, 100)
++        ("expl64", 200, 0, 100)
+     } else if water {
+         ("expl_small_water", 1, 0, 0)
+     } else {
+@@ -7494,6 +7500,7 @@
+                 });
+                 impact(sim, g, at, p.cell, blast, true);
+                 if let Some(owner)=p.artillery_owner && artillery::enabled() && !water_cell(g,p.cell) {
++                    sim.gameplay.ember_at.push((p.cell,sim.ticks+4000/TICK_MS,at));
+                     sim.gameplay.artillery_fires.push((p.cell,owner,p.attacker,sim.ticks+4000/TICK_MS));
+                 }
+                 if hit.is_empty() {
+@@ -9139,6 +9146,11 @@
+         m.objects[j].health=1;return false;
+     }
+     m.objects[j].health = 0;
++    if let Some(a)=source && !allied(m,m.objects[j].owner,m.objects[a].owner)
++        && (1..=8).contains(&m.objects[j].owner)
++        && let Some(r)=sim.gameplay.totals.get_mut(m.objects[a].owner as usize) {
++        if m.objects[j].building(){r[1]+=1;}else if crate::selection::combat(&m.objects[j]){r[4]+=1;}
++    }
+     // 0x504f20: one point for the kill, unless the victim was an ally.
+     if let Some(a) = attacker
+         && !allied(m, m.objects[j].owner, m.objects[a].owner)
+@@ -9479,6 +9491,9 @@
+         let mut delivery = cargo;
+         delivery[0] += amber_bonus(m, &m.objects[i], &m.objects[j], &sim.gameplay.actors[i]);
+         credit(m, owner, delivery);
++        if let Some(r)=sim.gameplay.totals.get_mut(owner as usize) {
++            for (i,n) in delivery.into_iter().enumerate(){r[6+i]+=n as u64;}
++        }
+         let a = &mut sim.gameplay.actors[i];
+         a.cargo = [0; 4];
+         a.cargo_source = 0;
+@@ -9818,6 +9833,9 @@
+                     {
+                         garrison(sim, m, i, j);
+                     }
++                    if let Some(r)=sim.gameplay.totals.get_mut(o.owner as usize) {
++                        if crate::selection::combat(&m.objects[j]) {r[3]+=1;} else if *class==class::PEON {r[11]+=1;}
++                    }
+                     event(sim, m, lib, 3, i, j);
+                     if let Some(rally) = rally
+                         && sim.objects[j].holder.is_none()
+@@ -9838,6 +9856,7 @@
+                 credit(m, o.owner, job.paid);
+                 return true;
+             }
++            if let Some(r)=sim.gameplay.totals.get_mut(o.owner as usize){r[10]+=1;}
+             event(sim, m, lib, 4, i, i);
+             finish_research(sim, m, lib, o.owner, name);
+         }
+@@ -13629,6 +13648,7 @@
+     fly_flames(sim, m, g, lib, c);
+     land_projectiles(sim, m, g, lib, c);
+     artillery::burn(sim,m,g,lib,c);
++    sim.gameplay.ember_at.retain(|r|r.1>sim.ticks);
+     whirlpools(sim, m, g, lib, c);
+     economy(sim, m, g, lib);
+     tavern_offers(sim, m, lib, c);
+@@ -18010,6 +18030,8 @@
+             .unwrap();
+             step(&mut sim, &mut m, &mut g, &lib, &c, 20);
+             assert_eq!(m.objects.len(), 6);
++            assert_eq!(sim.gameplay.totals[1][0],1);
++            assert_eq!(sim.gameplay.totals[1][11],1);
+             assert_eq!(m.objects[5].civilization, civ);
+             // Civilizations share the fields research but keep their own price/time tables.
+             let research = c
+@@ -18023,6 +18045,7 @@
+                 if issue(&mut sim, &mut m, &g, &lib, &c, &req).is_ok() {
+                     step(&mut sim, &mut m, &mut g, &lib, &c, 90);
+                     assert!(m.rules[0].initial_researches.contains(&c.class_name(&key)));
++                    assert_eq!(sim.gameplay.totals[1][10],1);
+                 }
+             }
+             assert!(sim.gameplay.validate(m.objects.len(), 64));
+@@ -18197,6 +18220,7 @@
+         )
+         .unwrap();
+         step(&mut sim, &mut m, &mut g, &lib, &c, 160);
++        assert_eq!(sim.gameplay.totals[1][6],30);
+         assert_eq!(m.kingdoms[0].resources[0], before + 30);
+         assert_eq!(m.objects[4].dword(58), 0);
+         assert_ne!(m.objects[4].flags & FLAG_DEAD, 0);
+@@ -19267,3 +19291,33 @@
+ #[cfg(test)] mod mw_tests;
+ pub(crate) mod trial;
+ #[cfg(test)] mod perf_p0;
++
++pub fn battle_report(sim:&Simulation,m:&MissionWorld)->Vec<(String,[u64;14])>{
++    m.kingdoms.iter().take(8).enumerate().filter_map(|(i,k)|{
++        let r=sim.gameplay.totals[i+1];
++        if !k.active && r==[0;14] && !m.objects.iter().any(|o|o.owner as usize==i+1 && o.class==44){return None;}
++        let name=if k.name.trim().is_empty(){format!("Gracz {}",i+1)}else{format!("{}. {}",i+1,k.name.trim().chars().take(15).collect::<String>())};
++        Some((name,r))
++    }).collect()
++}
++
++#[test]
++#[ignore]
++fn fix17_battle(){
++ let (c,l,mut m,g,mut sim)=tests::setup(1);
++ let a=new_unit(&mut sim,&mut m,&l,class::FOOTMAN,1,1,[30,30]).unwrap();
++ let b=new_unit(&mut sim,&mut m,&l,class::FOOTMAN,2,1,[30,31]).unwrap();
++ apply_hit(&mut sim,&mut m,&g,&l,&c,b,500,3,Some(a),false);
++ assert_eq!(sim.gameplay.totals[1][4],1);
++ assert_eq!(sim.gameplay.totals[2][5],1);
++ let v=serde_json::to_vec(&sim).unwrap();
++ let restored:Simulation=serde_json::from_slice(&v).unwrap();
++ assert_eq!(battle_report(&sim,&m),battle_report(&restored,&m));
++ let assets=GameAssets::open(std::path::Path::new("..")).unwrap();
++ for name in ["expl_small_hole","expl64","fire_small"]{
++ let p=l.effect_picture(&assets,name).unwrap();
++ let b=p.frames.last().unwrap();
++ println!("{} {:?} frames {}x{} size {}x{} nontransparent {} anchor {:?}",name,p.fps,p.rows,p.columns,b.width,b.height,b.rgba.chunks_exact(4).filter(|x|x[3]>0).count(),p.anchor);
++ if name=="expl_small_hole"{assert!(b.rgba.chunks_exact(4).any(|x|x[3]!=0));}
++ }
++}
+--- a/src/gameplay/trial.rs
++++ b/src/gameplay/trial.rs
+@@ -9,6 +9,7 @@
+     bank: BTreeMap<usize, u8>,
+     wave: BTreeMap<usize, (usize, u64)>,
+     n: u64,
++    #[serde(default)] pending_waves:BTreeMap<u64,usize>,
+ }
+ impl Trial {
+     fn read(g: &MapGrid) -> Self {
+@@ -188,6 +189,7 @@
+             }
+         }
+     }
++    if made>0 {s.gameplay.trial.pending_waves.insert(s.ticks+100,made);}
+     report(s, format!("Fala {level} | {made} jednostek | atak za 5 s"));
+ }
+ fn assault(s: &mut Simulation, m: &MissionWorld, l: &ObjectLibrary) {
+@@ -201,6 +203,13 @@
+     for (i, (castle, due)) in orders {
+         if !standing(m, i) || !standing(m, castle) || m.objects[i].owner != 3 {
+             s.gameplay.trial.wave.remove(&i);
++            if let Some(left)=s.gameplay.trial.pending_waves.get_mut(&due){
++                *left=left.saturating_sub(1);
++                if *left==0 && standing(m,castle){
++                    s.gameplay.totals[1][12]+=1;
++                    s.gameplay.trial.pending_waves.remove(&due);
++                }
++            }
+             continue;
+         }
+         if s.ticks < due {
+@@ -274,7 +283,7 @@
+             ) {
+                 leave(s, m, h, f, cell);
+                 refresh_equipment(s, m, f);
+-                s.gameplay.trial.bank.insert(f, p);
++                s.gameplay.trial.bank.insert(f, p);s.gameplay.totals[p as usize][13]+=1;
+                 new = true;
+             }
+         } else if p >= 2 {
+@@ -293,14 +302,13 @@
+     }
+     if new && loose.is_empty() {
+         let cells = movement::cells_now(s, m, g, l);
+-        for _ in 0..512 {
+-            let x = 10 + rng(&mut s.gameplay.trial, g.side - 20) as u16;
+-            let y = 10 + rng(&mut s.gameplay.trial, g.side - 20) as u16;
+-            if cells.free(1, [x as i32, y as i32])
+-                && castles.iter().all(|&b| {
+-                    distance_to_area([x, y], [m.objects[b].x, m.objects[b].y], [7, 7]) > 14
+-                })
+-            {
++        let bases:Vec<_>=m.objects.iter().filter(|o|o.class==44 && (1..=8).contains(&o.owner) && alive(o)).map(|o|[o.x as usize,o.y as usize]).collect();
++        let start=rng(&mut s.gameplay.trial,g.side*g.side);
++        for j in 0..g.side*g.side {
++            let at=(start+j)%(g.side*g.side);
++            let (x,y)=((at%g.side) as u16,(at/g.side) as u16);
++            if crate::random_map::flag_safe(g.side,x as usize,y as usize,&bases)
++                && cells.free(1,[x as i32,y as i32]) && !water_cell(g,[x,y]) {
+                 if let Ok(k) = new_unit(s, m, l, 135, 0, 0, [x, y]) {
+                     m.objects[k].custom_image = "flag_capture".into();
+                     report(s, format!("Flaga: {x}, {y}"));
+--- a/src/random_map.rs
++++ b/src/random_map.rs
+@@ -608,7 +608,13 @@
+     if let Some((mode,limit))=setup.trial {
+         let d=setup.options.as_ref().map_or(1,|o|o.difficulty).min(2);
+         let target=match mode{2|3=>[10,7,5][d],4=>[120,60,40][d],1=>limit.max(1),_=>limit.max(1000)};
+-        trial(&mut grid,&mut mission,&lib,&ini,seed,mode,target,setup.trial_gates)?;
++        trial(&mut grid,&mut mission,&lib,&ini,seed,mode,target,setup.trial_gates,&mut v)?;
++        // Rebuild transitions at shared vertices, preserving objects and forest bits.
++        if matches!(mode,1..=5) {
++            for (cell,tile) in grid.cells.iter_mut().zip(grid_from_vertices(side,seed,&v).cells) {
++                if *cell & 0x400 == 0 {*cell=(*cell & !0x3ff)|(tile & 0x3ff);}
++            }
++        }
+     }
+     for (i, k) in mission
+         .kingdoms
+--- a/src/trial_map.rs
++++ b/src/trial_map.rs
+@@ -1,3 +1,18 @@
++pub(crate) fn flag_safe(side:usize,x:usize,y:usize,bases:&[[usize;2]])->bool {
++    let gap=if side==64 && bases.len()>2 {10}else{(side/6).clamp(15,32)};
++    x>=2 && y>=2 && x+2<side && y+2<side && bases.iter().all(|&[a,b]|{
++        x.abs_diff(x.clamp(a,a+6)).max(y.abs_diff(y.clamp(b,b+6)))>=gap
++    })
++}
++#[test]
++fn fix17_flag_distance(){
++    for n in [64,96,128,192,256,512] {
++        let d=(n/6usize).clamp(15,32);
++        assert!(!flag_safe(n,8+6+d-1,8,&[[8,8]]));
++        assert!(flag_safe(n,8+6+d,8,&[[8,8]]));
++        assert!(!flag_safe(n,8+6+d,8,&[[8,8],[8+6+d+1,8]]));
++    }
++}
+ fn trial(
+     g: &mut MapGrid,
+     m: &mut MissionWorld,
+@@ -6,11 +21,21 @@
+     seed: u64,
+     mode: u8,
+     limit: usize,
+-    gates: usize,
++    gates: usize, terrain:&mut [u8],
+ ) -> Result<()> {
+     let side = g.side;
+     let mut rng = Rng(seed ^ 0xDEADBEEF);
+-    let flat = encode([1; 4]);
++    let bases:Vec<_>=m.objects.iter().filter(|o|o.class==44 && (1..=8).contains(&o.owner)).map(|o|[o.x as usize,o.y as usize]).collect();
++    let mut clear_cell=|cell:&mut u16,x:usize,y:usize|{
++        *cell &= 0x3ff;
++        for i in [0,1,side+1,side+2] {
++            let p=y*(side+1)+x+i;
++            if terrain[p]==0 {
++                terrain[p]=[p.wrapping_sub(1),p+1,p.wrapping_sub(side+1),p+side+1].into_iter()
++                    .filter_map(|j|terrain.get(j).copied()).find(|&t|t!=0).unwrap_or(1);
++            }
++        }
++    };
+     let [ax, ay] = m.starting_positions[0].unwrap().map(|n| n as usize + 3);
+     let [bx, by] = m.starting_positions[1].unwrap().map(|n| n as usize + 3);
+     let (rx, ry) = if side == 64 {
+@@ -54,7 +79,7 @@
+         for v in 0..side {
+             for u in 0..side {
+                 if road(u, v) {
+-                    g.cells[v * side + u] = flat;
++                    clear_cell(&mut g.cells[v*side+u],u,v);
+                 }
+             }
+         }
+@@ -77,7 +102,7 @@
+         });
+         for v in z - ry - 1..=z + ry + 1 {
+             for u in x - rx - 1..=x + rx + 1 {
+-                g.cells[v * side + u] = flat;
++                clear_cell(&mut g.cells[v*side+u],u,v);
+             }
+         }
+     }
+@@ -127,9 +152,12 @@
+         for _ in 0..count {
+             let mut best = None;
+             for pass in 0..4 {
+-                for _ in 0..2500 {
++                let start=rng.below(side*side);
++                for idx in 0..if mode==1 {side*side}else{2500} {
+                     let u = 2 + rng.below(side - span - 4);
+                     let v = 2 + rng.below(side - span - 4);
++                    let (u,v)=if mode==1 {let p=(start+idx)%(side*side);(p%side,p/side)}else{(u,v)};
++                    if mode==1 && !flag_safe(side,u,v,&bases){continue;}
+                     let area = (v - 1..=v + span)
+                         .flat_map(|b| (u - 1..=u + span).map(move |a| b * side + a));
+                     if area.clone().any(|i| {
+@@ -141,7 +169,11 @@
+                     }) {
+                         continue;
+                     }
+-                    let dist = if count == 1 && mode == 5 {
++                    let dist = if mode==1 {
++                        let mut lo=2*side;let mut hi=0;
++                        for &[a,b] in &bases{let d=u.abs_diff(a+3).max(v.abs_diff(b+3));lo=lo.min(d);hi=hi.max(d);}
++                        5*side+lo-3*hi.saturating_sub(lo)+rng.below(5)
++                    } else if count == 1 && mode == 5 {
+                         side * 2
+                             - (u + span / 2).abs_diff(side / 2)
+                             - (v + span / 2).abs_diff(side / 2)
+@@ -155,7 +187,7 @@
+                     if best.is_none_or(|(d, _, _)| dist > d) {
+                         best = Some((dist, u, v));
+                     }
+-                    if mode == 1 || sites.is_empty() && count > 1 {
++                    if sites.is_empty() && count > 1 {
+                         break;
+                     }
+                 }
+@@ -177,7 +209,7 @@
+                 for a in u - 1..=u + span {
+                     taken[b * side + a] = true;
+                     protected[b * side + a] = true;
+-                    g.cells[b * side + a] = flat;
++                    clear_cell(&mut g.cells[b*side+a],a,b);
+                 }
+             }
+             sites.push((u, v));
+@@ -385,7 +417,12 @@
+                                     .collect::<Vec<_>>();
+                                 assert_eq!(count(1, 44), 1);
+                                 match mode {
+-                                    1 => assert_eq!(count(0, class::ITEM_FLAG), 1),
++                                    1 => {
++                                        assert_eq!(count(0,class::ITEM_FLAG),1);
++                                        let f=m.objects.iter().find(|o|o.class==class::ITEM_FLAG).unwrap();
++                                        let bases=m.objects.iter().filter(|o|o.class==44).map(|o|[o.x as usize,o.y as usize]).collect::<Vec<_>>();
++                                        assert!(flag_safe(side,f.x as usize,f.y as usize,&bases));
++                                    },
+                                     2 | 3 => {
+                                         assert_eq!(count(1, 40), 3);
+                                         assert_eq!(count(1, 1), 3);
+@@ -437,3 +474,18 @@
+     eprintln!("Unique towns {}", layouts.len());
+     assert!(layouts.len() >= 19);
+ }
++
++#[test]
++#[ignore]
++fn fix17_small_duel(){
++ let a=GameAssets::open(std::path::Path::new("..")).unwrap();
++ for seed in 0..24{
++   let setup=GameSetup{trial:Some((1,1)),players:Some(2),..Default::default()};
++   let map=generate(&a,64,seed,Some(&setup)).unwrap();
++   let m=map.mission;
++   let f=m.objects.iter().find(|o|o.class==class::ITEM_FLAG).unwrap();
++   for o in m.objects.iter().filter(|o|o.class==44){
++     assert!(f.x.abs_diff(f.x.clamp(o.x,o.x+6)).max(f.y.abs_diff(f.y.clamp(o.y,o.y+6)))>=15);
++   }
++ }
++}
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -486,6 +486,7 @@
+ }
+ #[derive(Clone, Debug, PartialEq)]
+ pub enum Action {
++    BattleReport(u8),
+     Open(Screen),
+     Back,
+     Campaign(usize),
+@@ -1121,6 +1122,8 @@
+     /// The game that ended: won, and whether a next map was chosen.
+     pub ending: Option<(bool, bool)>,
+     /// The text the script gave the end window (`PlayerWin`, `PlayerLose`).
++    pub report_page:u8,
++    pub report_rows:Vec<(String,[u64;14])>,
+     pub ending_text: String,
+     /// Colours and teams of the game being played, chosen on the setup
+     /// screen; `None` keeps the scenario's own.
+@@ -1333,6 +1336,7 @@
+             moved: Vec::new(),
+             pointer: None,
+             ending: None,
++            report_page:0,report_rows:vec![],
+             ending_text: String::new(),
+             setup: None,
+             setup_rows: Vec::new(),
+@@ -1856,6 +1860,7 @@
+                         Screen::Main
+                     }
+                     Screen::Options => self.return_options,
++                    Screen::End if self.report_page!=0 => { self.report_page=0; return Ok(Effect::None); }
+                     Screen::Pause | Screen::End => return Ok(Effect::Resume),
+                     Screen::Save | Screen::Help | Screen::Resign => Screen::Pause,
+                     Screen::Load => self.return_load,
+@@ -2250,6 +2255,7 @@
+                 Effect::None
+             }
+             Action::Resume => Effect::Resume,
++            Action::BattleReport(p) => { self.report_page=p.min(2); Effect::None }
+             Action::Restart => Effect::Restart,
+             Action::NextMap => Effect::NextMap,
+             Action::Exit => Effect::Exit,
+@@ -3492,6 +3498,13 @@
+                 );
+             }
+             Screen::End => {
++                if self.report_page!=0 {
++                    for (n,title,action) in [(0,"Bitwa",Action::BattleReport(1)),(1,"Gospodarka",Action::BattleReport(2)),(2,"Wyjście",Action::BattleReport(0))] {
++                        c.add(r(55+n*240,500,210,27),title.into(),action,Style::Button("D_ENDGAME/BTN"));
++                    }
++                    return c.0;
++                }
++                c.add(r(self.dialog_at().0+233,self.dialog_at().1+266,210,27),"Statystyki".into(),Action::BattleReport(1),Style::Button("D_ENDGAME/BTN"));
+                 // 0x442700: won → restart, next, quit, hide; lost → restart,
+                 // load, quit, hide. «CONTINUA» needs the map of a script.
+                 // 0x449d72: the buttons of `d_endgame/btn.bmp` in a column.
+@@ -3514,7 +3527,7 @@
+                 .enumerate()
+                 {
+                     c.add(
+-                        r(x + 233, y + 114 + 48 * i as i32, 210, 27),
++                        r(x + 233, y + 110 + 39 * i as i32, 210, 27),
+                         locale.label("endgamedlg", key),
+                         action,
+                         Style::Button("D_ENDGAME/BTN"),
+@@ -3764,6 +3777,22 @@
+                 }
+             }
+             Screen::End => {
++                if self.report_page!=0 {
++                    let battle=self.report_page==1;
++                    let cols=if battle {[(0,"Budynki","ukończ."),(1,"Budynki","zburz."),(2,"Budynki","straty"),(3,"Wojsko","wyszk."),(4,"Wojsko","zabici"),(5,"Wojsko","straty"),(12,"Fale","odparte")]}
++                    else {[(6,"Złoto",""),(7,"Kamień",""),(9,"Drewno",""),(8,"Żywność",""),(10,"Badania",""),(11,"Chłopi","wyszk."),(13,"Flagi","zdobyte")]};
++                    out.push(Text{rect:r(25,60,750,36),text:if battle{"Statystyki bitwy"}else{"Gospodarka i cele"}.into(),face:Face::Title,color:color::GOLD,centered:true});
++                    let mut cell=|x,y,w,text:String,header|out.push(Text{rect:r(x,y,w,22),text,face:Face::Small,color:if header{color::GOLD}else{color::WHITE},centered:true});
++                    cell(26,121,150,"Gracz".into(),true);
++                    for (i,&(_,a,b)) in cols.iter().enumerate(){let x=179+85*i as i32;cell(x,111,85,a.into(),true);cell(x,132,85,b.into(),true);}
++                    for (i,(name,values)) in self.report_rows.iter().take(8).enumerate(){
++                        let y=166+i as i32*36;
++                        cell(26,y,150,name.clone(),false);
++                        for (j,&(k,_,_)) in cols.iter().enumerate(){cell(179+j as i32*85,y,85,values[k].to_string(),false);}
++                    }
++                    cell(30,459,740,if battle{"Zabici to wrogowie. Straty dotyczą własnych oddziałów i budynków."}else{"Surowce dostarczone do magazynów. Flagi dostarczone do zamku."}.into(),true);
++                    return out;
++                }
+                 // 0x449e49: two lines in cgb_22b and white (colour 11) right
+                 // of the picture; 0x449efa: the script's text in Arial12B and
+                 // dark gold (32) under the buttons.
+@@ -4077,6 +4106,7 @@
+             Screen::Quit | Screen::Resign | Screen::Help | Screen::Multiplayer => {
+                 Some(("D_MSGWND/BACK", menu.dialog_at()))
+             }
++            Screen::End if menu.report_page!=0 => None,
+             Screen::End if menu.ending_text.is_empty() => {
+                 Some(("D_ENDGAME/BACK", menu.dialog_at()))
+             }
+@@ -4267,6 +4297,13 @@
+                 rgba: vec![0; 800 * 600 * 4],
+             },
+         };
++        if menu.screen==Screen::End && menu.report_page!=0 {
++            for y in 40..552 {for x in 16..784 {
++                let rgb=if x==16 || x==783 || y==40 || y==551 || y==156 || y==452 {[174,136,77,255]}
++                    else if (158..446).contains(&y) && (y-158)/36%2==0 {[58,47,34,255]}else{[32,27,22,255]};
++                let i=(y*800+x)*4;out.rgba[i..i+4].copy_from_slice(&rgb);
++            }}
++        }
+         // The screen a dialog was opened from stays visible around it.
+         let beneath = match menu.screen {
+             Screen::Quit | Screen::Multiplayer => Some(Screen::Main),
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -3862,7 +3862,7 @@
+                 Layer::Body | Layer::Air => 1,
+                 Layer::Overlay => 2,
+             };
+-            (priority, depth(v.footprint, side), layer, i)
++            (priority, depth(v.footprint, side), if v.tree {0} else {layer+1}, i)
+         })
+         .collect();
+     order.sort_by(|(ap, ad, al, _), (bp, bd, bl, _)| {
