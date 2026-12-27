@@ -24,7 +24,7 @@ func TestReviewQueueFull22(t *testing.T) {
 }
 
 func TestReviewLimits22(t *testing.T) {
-    for value, expected := range map[string]int{"":2, "0":0, "-1":0, "4":4, "120":12} {
+    for value, expected := range map[string]int{"":12, "0":0, "-1":0, "4":4, "120":12} {
         t.Setenv("OT_LIVE_REVIEWS",value)
         if streamLimit22()!=expected { t.Fatal(value) }
     }
@@ -81,4 +81,8 @@ func TestReviewVerdict22(t *testing.T) {
     if s.confirm(&g,1,1,"",&h) { t.Fatal("missing hash") }
     g.expired=true
     if s.confirm(&g,1,1,strings.Repeat("a",64),&h) { t.Fatal("expired") }
+}
+
+func TestDefaultCapacity23(t *testing.T) {
+    if cap(streams22)!=12 || cap(replaySlots)!=2 { t.Fatalf("expected 12+2, got %d+%d",cap(streams22),cap(replaySlots)) }
 }

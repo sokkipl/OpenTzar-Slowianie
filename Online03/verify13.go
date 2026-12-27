@@ -17,7 +17,8 @@ import (
 
 // A client can request a replay but cannot select the verifier, maps or assets.
 var replayQueue=make(chan struct{},10)
-var replaySlots=make(chan struct{},2)
+const fallbackReviews23=2
+var replaySlots=make(chan struct{},fallbackReviews23)
 func reserve13(timeout time.Duration)bool{
  timer:=time.NewTimer(timeout)
  defer timer.Stop()

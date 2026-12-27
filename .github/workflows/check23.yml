@@ -1,0 +1,60 @@
+name: TEST23 default capacity and map inputs
+on:
+  push:
+    branches: ['test/online-23-armies']
+    paths: ['.github/workflows/check23.yml','QA22/stream_test.go']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: tv, players: 80}
+    env:
+      CASE: ${{ matrix.case }}
+      CARGO_PROFILE_TEST_LTO: 'false'
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+      RUSTFLAGS: '-C target-cpu=native'
+      CARGO_PROFILE_TEST_STRIP: 'symbols'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          git ls-files | grep -Ei '([.]wdt|[.]wdd|[.]tgm|[.]wld|[.]map|[.]wmp)$' | head -35 || true
+          python - <<'PY'
+          import zipfile,pathlib
+          for p in pathlib.Path('.').rglob('*.zip'):
+              if not zipfile.is_zipfile(p):continue
+              with zipfile.ZipFile(p) as z:
+                  a=[n for n in z.namelist() if n.lower().endswith(('.wdt','.wdd','.tgm','.wld','.map','.wmp'))]
+                  if a: print(p,len(a),a[:4])
+          PY
+          cd build-editor/src/src
+          ls
+          grep -inE 'random|terrain|MapGrid|generate' game.rs map.rs | head -70 || true
+          grep -rEn 'pub (struct|fn) (Generator|generate|random_map|generate_random|generate_map)' --include='*.rs' | head -60 || true
+          grep -nE 'fn (advance|sync|refresh_visibility|new_unit|step)' gameplay.rs simulation.rs || true
+      - name: Check defaults
+        run: |
+          cp QA21/*_test.go QA22/*_test.go Online03/
+          cd Online03
+          go test -race -v .

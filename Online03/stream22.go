@@ -16,7 +16,7 @@ var streams22 = make(chan struct{}, streamLimit22())
 
 func streamLimit22() int {
     n, err := strconv.Atoi(os.Getenv("OT_LIVE_REVIEWS"))
-    if err != nil { return 2 }
+    if err != nil { return 12 }
     return max(0, min(n, 12))
 }
 
