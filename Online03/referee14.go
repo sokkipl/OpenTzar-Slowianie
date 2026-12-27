@@ -37,11 +37,10 @@ func verify14(g *game10,seed,winner int,hash string)bool{
  defer in.Close()
  go func(){
   defer r.Close()
-  _,e:=writer.Write(append(head,10))
-  if e==nil{e=r.copyFrames(writer)}
+  e:=r.copyFrames(writer)
   writer.CloseWithError(e)
  }()
- cmd.Stdin=in
+ cmd.Stdin=io.MultiReader(bytes.NewReader(append(head,10)),in)
  out,e:=cmd.Output()
  var verdict struct{Verified bool;Title string}
  ok:=e==nil&&json.Unmarshal(out,&verdict)==nil&&verdict.Verified&&verdict.Title=="ranked"

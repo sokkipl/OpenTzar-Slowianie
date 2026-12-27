@@ -221,7 +221,7 @@ pub fn action(id:i16){
  std::thread::spawn(move||{
    let response=(||->crate::Result<Value>{
     let mut c=crate::online::bridge()?;
-    c.set_read_timeout(Some(std::time::Duration::from_secs(20)))?;
+    c.set_read_timeout(Some(std::time::Duration::from_secs(90)))?;
     writeln!(c,"{req}")?;
     let mut line=String::new();
     std::io::BufReader::new(c).read_line(&mut line)?;
