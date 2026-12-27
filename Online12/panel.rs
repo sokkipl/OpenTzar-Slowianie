@@ -61,7 +61,7 @@ pub(super) fn controls(c:&mut Controls,x:i32,y:i32){
    for (row,a,b,left,right) in [(0,51,52,"Sława graczy","Mój profil"),(1,53,54,"Oceń graczy","Moje kary"),(2,57,55,"Tytuły","Single Player"),(3,36,37,"Ranking Elo","Wyloguj")]{
     add(a,0,row,left.into());add(b,1,row,right.into());
    }
-   add(111,0,5,"TV Tzar".into());if u.origin==0{add(56,0,4,"Graj online".into());}add(92,1,4,"Historia bitew".into());
+   add(111,0,5,"TV Tzar".into());if u.origin==0||u.origin==2&&!u.session.is_empty(){add(56,0,4,"Graj online".into());}add(92,1,4,"Historia bitew".into());
   }
   7=>{
    add(59,0,1,"Poprzedni".into());add(58,1,1,"Następny".into());
@@ -311,8 +311,9 @@ impl Panel{
  fn local_as_bytes(&self)->Vec<u8>{serde_json::to_vec(&self.local).unwrap_or_default()}
 }
 pub fn after_match(root:&std::path::Path){
+ let pending=crate::online::pending25();
  crate::online::cancel();
- let mut u=UI.lock().unwrap();u.origin=2;u.page=6;u.local=archive(root);u.record=0;u.note="Bitwa zakończona. Możesz ocenić graczy.".into();
+ let mut u=UI.lock().unwrap();u.origin=2;u.page=6;u.local=archive(root);u.record=0;u.note=if pending{"Wynik w trakcie weryfikacji. Możesz grać dalej."}else{"Bitwa zakończona. Możesz ocenić graczy."}.into();
 }
 pub fn origin()->u8{UI.lock().unwrap().origin}
 fn submit(u:&mut Panel){
@@ -375,7 +376,7 @@ fn special(u:&mut Panel,id:i16)->bool{
   53=>send(u,"recent",json!({})),
   54=>send(u,"cases",json!({})),
   55=>{u.page=11;}
-  56=>{u.page=3;u.field=4;}
+  56=>{u.origin=0;u.page=3;u.field=4;}
   57=>{u.page=15;u.offset=0;}
   58=>{if !u.rows.is_empty(){u.index=(u.index+1)%u.rows.len()}}
   59=>{if !u.rows.is_empty(){u.index=(u.index+u.rows.len()-1)%u.rows.len()}}

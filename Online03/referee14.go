@@ -24,7 +24,7 @@ func verify14(g *game10,seed,winner int,hash string)bool{
  defer cancel()
  cmd:=command22(ctx)
  if cmd==nil{return false}
- head,_:=json.Marshal(map[string]any{"Seed":seed,"Roster":g.roster,"Ticks":g.steps,"Winner":winner,"Hash":hash,"Side":128})
+ head,_:=json.Marshal(map[string]any{"Seed":seed,"Roster":g.roster,"Ticks":g.steps,"Winner":winner,"Hash":hash,"Side":g.side})
  r,err:=g.spool.snapshot(g.steps);if err!=nil{return false}
  // The writer owns the snapshot.
  in,writer:=io.Pipe()

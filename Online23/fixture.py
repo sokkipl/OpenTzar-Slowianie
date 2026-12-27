@@ -79,7 +79,6 @@ p.write_text(s)
 # Use the largest online map. The final marker is sent once through the
 # recorded status field, after the controller observes 610 s of overlap.
 replace(Path('Online03/lobby10.go'),'color:=0;side:=128','color:=0;side:=256')
-replace(Path('Online03/referee14.go'),'"Side":128','"Side":g.side')
 p=Path('Online03/session09.go')
 replace(p,' "log"',' "log"\n "os"')
 replace(p,' started:=time.Now()',' var stop23 time.Time\n started:=time.Now()')

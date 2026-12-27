@@ -7,6 +7,7 @@ import (
     "log"
     "os"
     "strconv"
+    "sync/atomic"
     "time"
 )
 
@@ -24,6 +25,7 @@ type stream22 struct {
     cancel context.CancelFunc
     lines chan []byte
     done chan bool
+    queuedBytes atomic.Int64
     sent int
     stopped bool
 }
@@ -35,7 +37,7 @@ func start22(g *game10) *stream22 {
     default: return nil
     }
     ctx, cancel := context.WithTimeout(context.Background(), 8*time.Hour)
-    s := &stream22{cancel:cancel, lines:make(chan []byte, 64), done:make(chan bool,1)}
+    s := &stream22{cancel:cancel, lines:make(chan []byte, 512), done:make(chan bool,1)}
     header, _ := json.Marshal(map[string]any{
         "Seed":g.seed, "Roster":g.roster, "Side":g.side,
         "Ticks":0, "Hash":"", "Winner":0, "Stream":true,
@@ -67,6 +69,7 @@ func start22(g *game10) *stream22 {
                     s.done <- verdict22(out.Bytes(), err, frames)
                     return
                 }
+                s.queuedBytes.Add(-int64(len(line)))
                 if _, err = w.Write(line); err != nil { return }
                 if line[0] == '[' { frames++ }
             }
@@ -83,6 +86,9 @@ func (s *stream22) stop() {
 // transcript remains available when a worker falls behind or exits.
 func (s *stream22) offer(line []byte) bool {
     if s == nil || s.stopped || len(line)==0 { return false }
+    // A short CPU spike should not discard minutes of completed simulation.
+    // Cap queue memory independently of the 512 frame burst allowance.
+    if s.queuedBytes.Add(int64(len(line)))>8<<20 { s.stop(); return false }
     select {
     case <-s.done: s.stop()
     case s.lines <- line: return true

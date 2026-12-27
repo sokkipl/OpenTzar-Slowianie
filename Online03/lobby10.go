@@ -129,7 +129,8 @@ func(h *hub)accept(c net.Conn){
  g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
  }
  h.Unlock()
- if wait20(ps,g){kind:=category20(g);run09(ps,g);release20(g,kind)}else{for _,p:=range ps{p.close()}}
- h.Lock();defer h.Unlock()
- for _,id:=range g.ids{delete(h.busy,id);delete(h.live,id)}
+ admitted:=wait20(ps,g)
+ release:=h.admission25(g,admitted)
+ defer release()
+ if admitted{run25(ps,g,release)}else{for _,p:=range ps{p.close()}}
 }

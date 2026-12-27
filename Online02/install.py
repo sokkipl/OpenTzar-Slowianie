@@ -144,3 +144,14 @@ edit("menu.rs",'''                let b = &self.art["S_SINGLERND/FRAME"];
                     }
                     blit(out,b,r(bw-9,0,9,h),r(rect.x+rect.w-9,rect.y,9,h));
                 }else{blit(out,b,whole(b),rect);}''')
+
+# The base engine is generated from verified archives. Apply the source diff
+# outside any parent checkout so Git never ignores paths under a subdirectory.
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as work:
+ files=['simulation.rs','gameplay/combat.rs','gameplay/movement.rs']
+ (Path(work)/'gameplay').mkdir()
+ for name in files:shutil.copyfile(root/name,Path(work)/name)
+ patch=(here.parent/'Online25/engine.patch').read_bytes().replace(b'\r\n',b'\n')
+ subprocess.run(['git','-c','core.autocrlf=false','apply','-'],cwd=work,input=patch,check=True)
+ for name in files:shutil.copyfile(Path(work)/name,root/name)

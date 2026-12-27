@@ -10,7 +10,7 @@ import (
 )
 
 const historySize=1500
-type packet09 struct { Tick int; Winner int; Replaying bool; Hash string; Orders []json.RawMessage }
+type packet09 struct { Pending25 bool; Tick int; Winner int; Replaying bool; Hash string; Orders []json.RawMessage }
 type event09 struct { i int; p *player; input *packet09; resume bool; from int }
 type match09 struct { events chan event09; done chan struct{} }
 type ticket09 struct { m *match09; i int }
@@ -79,7 +79,9 @@ func (s *seat09) push(line []byte){
  select{case s.out<-line: default:s.disconnect()}
 }
 func play09(q []*player){run09(q,nil)}
-func run09(q []*player,g *game10){
+func run09(q []*player,g *game10){run25(q,g,nil)}
+func run25(q []*player,g *game10,release func()){
+ pendingOK:=true
  if g!=nil{defer g.spool.close()}
  votes:=make(map[int]int)
  winner,end:=0,-1
@@ -164,16 +166,32 @@ func run09(q []*player,g *game10){
    if t!=end||winner!=in.Winner||hashes[-1]!=in.Hash{log.Print("CONFLICT")
     for j:=range seats{seats[j].push([]byte("[-1]\n"))}
     time.Sleep(time.Second/4);return}
+   pendingOK=pendingOK&&in.Pending25
    votes[ev.i]=winner
    if len(votes)==len(q){
     g.steps=end
-    if g.ranked&&!review22.confirm(g,seed,winner,hashes[-1],&history){
+    began25:=time.Now()
+    ranked25:=g.ranked
+    detached:=false
+    var detach func()
+    if pendingOK && release!=nil {
+     detach=func(){
+      for i:=range seats{tickets.Delete(seats[i].key)}
+      release()
+      detached=true
+      for i:=range seats{seats[i].push([]byte("[-25]\n"))}
+     }
+    }
+    if g.ranked&&!await25(func()bool{return review22.confirm(g,seed,winner,hashes[-1],&history)},detach,time.Second){
+     if detached{log.Print("PENDING25 rejected, no Elo");time.Sleep(time.Second/4);return}
      for i:=range seats{seats[i].push([]byte("[-8]\n"))}
      time.Sleep(time.Second/4)
      return
     }
     saved:=db.finish(g,winner)
+    log.Printf("FINAL25 size=%d ranked=%t pending=%t ms=%d",len(q)/2,ranked25,detached,time.Since(began25).Milliseconds())
     log.Print("CONSENSUS ",winner," saved=",saved)
+    if detached{time.Sleep(time.Second/4);return}
     for i:=range seats{if saved{seats[i].push([]byte("[-4]\n"))}else{seats[i].push([]byte("[-5]\n"))}}
     time.Sleep(time.Second/4)
     return

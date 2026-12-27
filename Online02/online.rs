@@ -197,6 +197,10 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         sim.gameplay.script.end_text="Koniec powtórki".into();
         s.failed=Some("Mecz zakończony".into());return Ok(false)
     }
+    if line==b"[-25]" && s.voted {
+        s.failed=Some("Wynik w trakcie weryfikacji".into());
+        return Ok(false)
+    }
     if line==b"[-4]"{s.failed=Some("Mecz zakończony".into());return Ok(false)}
     if line==b"[-8]"{return Err("Nie potwierdzono meczu. Elo bez zmian".into())}
     if line==b"[-5]"{return Err("Błąd zapisu wyniku".into())}
@@ -228,7 +232,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         if lost(0)!=lost(1){
             let winner=if lost(0){2}else{1};
             let data=final14(sim,m)?;
-            let packet=serde_json::json!({"Tick":s.tick+1,"Hash":blake3::hash(&data).to_hex().to_string(),"Winner":winner});
+            let packet=serde_json::json!({"Tick":s.tick+1,"Pending25":true,"Hash":blake3::hash(&data).to_hex().to_string(),"Winner":winner});
             writeln!(s.out,"{}",packet)?;
             s.voted=true;
             if let Some(mut extra)=s.line()?{extra.push(10);extra.append(&mut s.buf);s.buf=extra;}
@@ -260,7 +264,8 @@ pub fn interrupt_test(){
  lock.as_ref().unwrap().socket.as_ref().unwrap().shutdown(std::net::Shutdown::Both).unwrap();
 }
 
-pub fn ended()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|matches!(s.failed.as_deref(),Some("Walkower"|"Mecz zakończony")))}
+pub fn pending25()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|s.failed.as_deref()==Some("Wynik w trakcie weryfikacji"))}
+pub fn ended()->bool{NET.lock().unwrap().as_ref().is_some_and(|s|matches!(s.failed.as_deref(),Some("Walkower"|"Mecz zakończony"|"Wynik w trakcie weryfikacji")))}
 
 use crate::simulation::{Fog,Memory};
 type View=(Fog,std::collections::BTreeMap<usize,Memory>);
@@ -329,8 +334,10 @@ pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut
         }
     }
 
- // Update all local views in the same order, independent of the client seat.
- for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_visibility(m,None);}
+ // The map is immutable while swapping viewpoints. Share only the object
+ // indices and footprints, never the fog or remembered enemy buildings.
+ let indices=sim.visibility_indices25(m);
+ for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_view25(m,None,&indices);}
  views.show(sim,m,slot);
 }
 

@@ -1,0 +1,226 @@
+--- a/simulation.rs
++++ b/simulation.rs
+@@ -717,6 +717,32 @@
+         )
+     }
+     pub fn refresh_visibility(&mut self, mission: &MissionWorld, diplomacy: Option<&[u32]>) {
++        let indices = self.visibility_indices25(mission);
++        self.refresh_view25(mission, diplomacy, &indices);
++    }
++
++    // Only the viewpoint, fog and remembered buildings change between seats.
++    // Rebuild these lists after each world step, never across ticks or saves.
++    pub(crate) fn visibility_indices25(&mut self, mission: &MissionWorld) -> (Vec<usize>, Vec<usize>) {
++        let mut sources = Vec::new();
++        let mut buildings = Vec::new();
++        self.footprints.clear();
++        self.footprints.reserve(mission.objects.len());
++        for (i,(o,state)) in mission.objects.iter().zip(&self.objects).enumerate() {
++            self.footprints.insert(o.id, state.size.unwrap_or([1,1]));
++            if o.flags & (FLAG_INACTIVE | 4) == 0 && state.holder.is_none()
++                && (crate::selection::unit(o) || o.building() || o.class == class::FOG_REVEALER) {
++                sources.push(i);
++            }
++            if o.building() || matches!(o.class, class::RES_GOLD | class::RES_STONE) {
++                buildings.push(i);
++            }
++        }
++        (sources, buildings)
++    }
++
++    pub(crate) fn refresh_view25(&mut self, mission: &MissionWorld, diplomacy: Option<&[u32]>,
++                                 indices: &(Vec<usize>, Vec<usize>)) {
+         let _fps = crate::fps_diag::span(crate::fps_diag::Stage::Fog);
+         let previous = std::mem::take(&mut self.fog.sources);
+         // Old saves may predate vertex grids. A scenario flag alone does
+@@ -729,14 +755,9 @@
+         let player = mission.player();
+         let d = diplomacy.unwrap_or(&mission.diplomacy);
+         let shared = |owner: u8| vision_shared(d, owner, player);
+-        for (i,(o,state)) in mission.objects.iter().zip(&self.objects).enumerate() {
+-            if o.flags & (FLAG_INACTIVE | 4) != 0
+-                || state.holder.is_some()
+-                || !lends_sight(o, player, &shared)
+-            {
+-                continue;
+-            }
+-            if crate::selection::unit(o) || o.building() || o.class == class::FOG_REVEALER {
++        for &i in &indices.0 {
++            let (o,state) = (&mission.objects[i], &self.objects[i]);
++            if lends_sight(o, player, &shared) {
+                 // A large object sees from its centre (0x50208b).
+                 let [w, h] = state.size.unwrap_or([1, 1]);
+                 self.fog.sight(open,
+@@ -785,20 +806,14 @@
+                 .visible_vertices
+                 .clone_from(&self.fog.explored_vertices);
+         }
+-        self.footprints.clear();
+-        self.footprints.extend(mission
+-            .objects
+-            .iter()
+-            .zip(&self.objects)
+-            .map(|(o, s)| (o.id, s.size.unwrap_or([1, 1])))
+-        );
++        // A transformed object may have stopped being a building.
++        self.memory.retain(|&i, _| indices.1.binary_search(&i).is_ok());
+         // Other kingdoms' buildings and mines (0x4204b0): seen ones are
+         // remembered as they were when the fog covers them (0x420b90), until
+         // any of their cells is in view again (0x420e30).
+-        for (i, (o, state)) in mission.objects.iter().zip(&self.objects).enumerate() {
+-            if !(o.building() || matches!(o.class, class::RES_GOLD | class::RES_STONE))
+-                || o.owner == player
+-            {
++        for &i in &indices.1 {
++            let (o,state) = (&mission.objects[i], &self.objects[i]);
++            if o.owner == player {
+                 self.memory.remove(&i);
+                 continue;
+             }
+@@ -1027,15 +1042,18 @@
+         let r = r.clamp(0, 31);
+         self.sources.push([x, y, r]);
+         let n = self.side as i32 + 1;
+-        for dy in 1 - r..=r {
+-            for dx in 1 - r..=r {
+-                let d = ((dx as f64 - 0.5).powi(2) + (dy as f64 - 0.5).powi(2)).sqrt();
+-                if (d + 0.9999999).trunc() as i32 > r {
+-                    continue;
+-                }
+-                let (vx, vy) = (x + dx, y + dy);
+-                if (0..n).contains(&vx) && (0..n).contains(&vy) {
+-                    self.visible_vertices[(vy * n + vx) as usize] = true;
++        // Half-cell distances are exact after doubling both coordinates.
++        // For each row fill the clipped span instead of a square of sqrt calls.
++        let mut half = r;
++        for row in 0..r {
++            let dy = 2*row+1;
++            while half>0 && (2*half-1).pow(2)+dy*dy > 4*r*r { half-=1; }
++            let start=(x+1-half).max(0);
++            let stop=(x+1+half).min(n);
++            if start>=stop { continue; }
++            for vy in [y-row, y+1+row] {
++                if (0..n).contains(&vy) {
++                    self.visible_vertices[(vy*n+start) as usize..(vy*n+stop) as usize].fill(true);
+                 }
+             }
+         }
+@@ -1082,31 +1100,29 @@
+             *seen |= *view;
+         }
+         let side = self.side;
+-        let corners = |c: usize| {
+-            let (x, y) = (c % side, c / side);
+-            [
+-                y * n + x,
+-                y * n + x + 1,
+-                (y + 1) * n + x,
+-                (y + 1) * n + x + 1,
+-            ]
+-        };
+-        // A cell explored from outside (a whole explored map, a restored
+-        // save) explores its corners. Only one with none explored: a cell
+-        // explored through one corner would explore the others, and the
+-        // ground would spread a cell at every refresh.
+-        let outside: Vec<usize> = (0..side * side)
+-            .filter(|&c| self.explored[c] && !corners(c).iter().any(|&v| self.explored_vertices[v]))
+-            .collect();
+-        for c in outside {
+-            for v in corners(c) {
+-                self.explored_vertices[v] = true;
+-            }
+-        }
+-        for c in 0..side * side {
+-            let k = corners(c);
+-            self.explored[c] = k.iter().any(|&v| self.explored_vertices[v]);
+-            self.visible[c] = k.iter().any(|&v| self.visible_vertices[v]);
++        // Take the snapshot before expanding any externally explored cells.
++        // Row slices avoid dividing by the map width for every cell.
++        let mut outside=Vec::new();
++        for y in 0..side {
++            let top=&self.explored_vertices[y*n..][..n];
++            let bottom=&self.explored_vertices[(y+1)*n..][..n];
++            for (x,&seen) in self.explored[y*side..][..side].iter().enumerate() {
++                if seen && !(top[x]|top[x+1]|bottom[x]|bottom[x+1]) {
++                    outside.push(y*n+x);
++                }
++            }
++        }
++        for i in outside {
++            for j in [i,i+1,i+n,i+n+1] {self.explored_vertices[j]=true;}
++        }
++        for (cells,vertices) in [(&mut self.explored,&self.explored_vertices),
++                                 (&mut self.visible,&self.visible_vertices)] {
++            for y in 0..side {
++                let top=&vertices[y*n..][..n];
++                let bottom=&vertices[(y+1)*n..][..n];
++                let out=&mut cells[y*side..][..side];
++                for x in 0..side {out[x]=top[x]|top[x+1]|bottom[x]|bottom[x+1];}
++            }
+         }
+         self.revision += 1;
+     }
+--- a/gameplay/movement.rs
++++ b/gameplay/movement.rs
+@@ -425,11 +425,8 @@
+ }
+ /// What `occupy` reads of an object that stands still on the map (picture
+ /// and footprint, gate and bridge state, place), never 0; 0 for any other.
+-fn print(sim: &Simulation, k: usize, o: &MapObject) -> u64 {
++fn standing_print(o: &MapObject) -> u64 {
+     use std::hash::{Hash, Hasher};
+-    if mobile(o) || !on_map(sim, k, o) {
+-        return 0;
+-    }
+     let mut h = Fx::default();
+     (o.class, o.x, o.y, o.flags, o.variant, o.civilization).hash(&mut h);
+     o.custom_image.hash(&mut h);
+@@ -442,10 +439,15 @@
+     let mut movers = Vec::new();
+     let mut prints = Vec::with_capacity(m.objects.len());
+     for (k, o) in m.objects.iter().enumerate() {
+-        if mobile(o) && on_map(sim, k, o) {
++        // Preserve the index of every corpse, but read its flags only once.
++        if !on_map(sim, k, o) {
++            prints.push(0);
++        } else if mobile(o) {
+             movers.push(k);
+-        }
+-        prints.push(print(sim, k, o));
++            prints.push(0);
++        } else {
++            prints.push(standing_print(o));
++        }
+     }
+     (movers, prints)
+ }
+@@ -539,6 +541,9 @@
+ ) -> Vec<usize> {
+     let n = m.objects.len();
+     let side = g.side as i32;
++    if f.prints == prints && f.grid == g.cells {
++        return Vec::new();
++    }
+     let old = |k: usize| f.prints.get(k).copied().unwrap_or(0);
+     let changed: Vec<usize> = (0..n.max(f.prints.len()))
+         .filter(|&k| prints.get(k).copied().unwrap_or(0) != old(k))
+--- a/gameplay/combat.rs
++++ b/gameplay/combat.rs
+@@ -558,14 +558,14 @@
+     let mut order: Vec<usize> = (0..m.objects.len())
+         .filter(|&t| {
+             let x = &m.objects[t];
++            // The object array keeps inactive soldiers for replay identity.
++            if t == u || !alive(x) { return false; }
+             let (px, py) = (x.x as i32, x.y as i32);
+             // Reject distant units before reading simulation state. Buildings
+             // can have arbitrary modded sizes, so always use their actual rect.
+             if px > area[2] || py > area[3]
+-                || (!x.building() && (px + 1 < area[0] || py + 1 < area[1]))
+-                || t == u
++                || ((px + 1 < area[0] || py + 1 < area[1]) && !x.building())
+                 || !(crate::selection::unit(x) || x.building())
+-                || !alive(x)
+                 || sim.objects[t].holder.is_some()
+             {
+                 return false;
