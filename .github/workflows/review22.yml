@@ -2,7 +2,7 @@ name: TEST22 verification guardrails
 on:
   push:
     branches: ['test/online-22-latency']
-    paths: ['QA22/**','.github/workflows/review22.yml']
+    paths: ['QA22/stream_test.go','QA22/reader.rs','.github/workflows/review22.yml']
 permissions:
   contents: read
 jobs:

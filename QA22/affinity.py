@@ -19,8 +19,9 @@ edit('    cur=stat(\'cpu.stat\')','''    phase=int(dt//60)
      shared=phase%2==0
      for i,(p,f) in enumerate(jobs):
       mask=cores if shared else players if i<80 else viewers
-      child=int(next(l.split()[1] for l in f.read_text().splitlines() if l.startswith('PID ')))
-      for pid in (p.pid,child):
+      children={int(pid) for fn in Path(f'/proc/{p.pid}/task').glob('*/children') if fn.exists() for pid in fn.read_text().split()}
+      assert len(children)==1 and os.getsid(next(iter(children)))==p.pid,(i,p.pid,children)
+      for pid in (p.pid,*children):
        for task in Path(f'/proc/{pid}/task').iterdir():
         try:os.sched_setaffinity(int(task.name),mask)
         except ProcessLookupError:pass
