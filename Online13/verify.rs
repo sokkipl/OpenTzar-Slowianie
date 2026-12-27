@@ -72,13 +72,13 @@ fn main(){
 use retzar::online;
 #[derive(serde::Deserialize)]
 #[serde(rename_all="PascalCase")]
-struct Match14{seed:u64,roster:Vec<(String,u8)>,ticks:u64,winner:usize,hash:String,side:usize}
+struct Match14{#[serde(default)] stream:bool,seed:u64,roster:Vec<(String,u8)>,ticks:u64,winner:usize,hash:String,side:usize}
 fn referee(root:&Path)->Result<String>{
  use std::io::BufRead;
  let mut lines=std::io::stdin().lock().lines();
- let h:Match14=serde_json::from_str(&lines.next().ok_or("header")??)?;
+ let mut h:Match14=serde_json::from_str(&lines.next().ok_or("header")??)?;
  let n=h.roster.len();
- if !matches!(n,2|4|6|8)||!matches!(h.side,128|192|256)||h.ticks==0||h.ticks>504000{return Err("limits".into())}
+ if !matches!(n,2|4|6|8)||!matches!(h.side,128|192|256)||h.stream!=(h.ticks==0)||h.ticks>504000{return Err("limits".into())}
  let selection=Selection::Random{side:h.side,seed:h.seed};
  let setup=online::roster_setup(n,&h.roster);
  let a=GameAssets::open(root)?;
@@ -89,14 +89,39 @@ fn referee(root:&Path)->Result<String>{
  game::start_with_assets(&a,&mut mission,&grid,&lib,&biome,&selection,Some(&setup),climate)?;
  let mut sim=mission.simulation.take().ok_or("simulation")?;
  let mut views=online::Views::default();
- for t in 0..h.ticks{
-  let (tick,batch,status):online::Frame14=serde_json::from_str(&lines.next().ok_or("truncated")??)?;
+ let mut t=0;
+ while h.ticks==0||t<h.ticks{
+  let line=lines.next().ok_or("truncated")??;
+  if let Some((winner,hash))=ranked_line22(&line,t,&mut h.ticks)?{
+    h.winner=winner;h.hash=hash;continue
+  }
+  let (tick,batch,status):online::Frame14=serde_json::from_str(&line)?;
   if t!=tick||status.len()!=n||sim.gameplay.script.over.is_some(){return Err("timeline".into())}
   online::advance14(&mut views,&mut sim,&mut mission,&mut grid,&lib,&c,t,1,batch,&status);
   sim.sounds.clear();sim.flashes.clear();sim.bolts.clear();sim.gameplay.notices.clear();sim.gameplay.script.outbox.0.clear();
+  t+=1;
  }
+ if lines.next().is_some(){return Err("extra data".into())}
  let lost=|team:usize| (1..=n).filter(|i|(i-1)/(n/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
  if sim.gameplay.script.over.is_none()||lost(0)==lost(1)||h.winner!=if lost(0){2}else{1}||
  blake3::hash(&online::final14(&sim,&mission)?).to_hex().as_str()!=h.hash{return Err("verdict".into())}
  Ok("ranked".to_owned())
+}
+
+// TEST22 ranked transcript reader. A streaming header has no result yet.
+// Exactly one final marker must precede the remaining 1..40 frames.
+fn ranked_line22(line:&str,t:u64,limit:&mut u64)->std::result::Result<Option<(usize,String)>, &'static str>{
+ if t>=504000{return Err("frame limit")}
+ if line.starts_with('{'){
+    if *limit!=0{return Err("duplicate result")}
+    let v:serde_json::Value=serde_json::from_str(line).map_err(|_|"result")?;
+    let end=v["Ticks"].as_u64().ok_or("end")?;
+    let winner=v["Winner"].as_u64().ok_or("winner")?;
+    let hash=v["Hash"].as_str().ok_or("hash")?;
+    if end<=t||end>t+40||end>504000||!matches!(winner,1|2)||hash.len()!=64{return Err("result limits")}
+    *limit=end;
+    return Ok(Some((winner as usize,hash.to_owned())))
+ }
+ if !line.starts_with('[')||(*limit!=0 && t>=*limit){return Err("unexpected frame")}
+ Ok(None)
 }

@@ -106,6 +106,8 @@ func run09(q []*player,g *game10){
   if p.send(start)!=nil{return}
  }
  if g!=nil{g.open21();defer g.publish21(true)}
+ review22:=start22(g)
+ defer review22.stop()
  tick:=0
  future:=map[int][]any{}
  hashes:=map[int]string{}
@@ -165,7 +167,7 @@ func run09(q []*player,g *game10){
    votes[ev.i]=winner
    if len(votes)==len(q){
     g.steps=end
-    if g.ranked&&!verify14(g,seed,winner,hashes[-1]){
+    if g.ranked&&!review22.confirm(g,seed,winner,hashes[-1],&history){
      for i:=range seats{seats[i].push([]byte("[-8]\n"))}
      time.Sleep(time.Second/4)
      return
@@ -251,6 +253,7 @@ func run09(q []*player,g *game10){
   }
   if g!=nil&&g.feed!=nil{g.publish21(false)}
   history[tick%historySize]=line
+  if end<0 && g!=nil && !g.expired{review22.advance(&history,tick)}
   sent[tick%historySize]=time.Now()
   for i:=range seats{seats[i].push(line)}
   delete(future,tick)
