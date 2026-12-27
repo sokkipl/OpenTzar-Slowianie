@@ -1,0 +1,19 @@
+name: TEST21 spectator policy checks
+on:
+  push:
+    branches: ['test/online-21-tv']
+    paths: ['QA21/**','.github/workflows/qa21.yml']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          cp QA21/*_test.go Online03/
+          cd Online03
+          go test -race -v -count=1 -timeout 60s .
