@@ -5,23 +5,23 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
+  base:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 358
     strategy:
       max-parallel: 1
       fail-fast: false
       matrix:
         include:
-          - {case: smoke, players: 80}
-    env:
+          - {case: base, players: 80}
+    env: &environment20
       CASE: ${{ matrix.case }}
       CARGO_PROFILE_TEST_LTO: 'false'
       CARGO_PROFILE_TEST_CODEGEN_UNITS: '16'
       CARGO_PROFILE_TEST_OPT_LEVEL: '2'
       CARGO_PROFILE_TEST_STRIP: 'symbols'
       PYTHONUTF8: '1'
-    steps:
+    steps: &steps20
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -58,10 +58,89 @@ jobs:
           python Online13/setup.py
           python Online04/build.py
           python Online14/ci.py
-      - name: Run constrained TLS scenario
+      - name: Start isolated TLS test
         run: |
           mkdir -p metrics
-          sudo unshare --net bash Online20/run.sh "$(id -un)" "$PWD" "${{ matrix.players }}" "$CASE"
+          nohup bash -c 'sudo unshare --net bash Online20/run.sh "$(id -un)" "$PWD" "$1" "$CASE"; echo $? > metrics/status.tmp; mv metrics/status.tmp metrics/status' _ "${{ matrix.players }}" > trial.log 2>&1 < /dev/null &
+      - name: Wait for first measurements
+        run: bash Online20/wait.sh 20
+      - name: Reach 15 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base' || matrix.case == 'plus' || matrix.case == 'peak'
+        run: bash Online20/wait.sh 18000
+      - name: Reach 30 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base' || matrix.case == 'plus' || matrix.case == 'peak'
+        run: bash Online20/wait.sh 36000
+      - name: Reach 45 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base' || matrix.case == 'plus' || matrix.case == 'peak'
+        run: bash Online20/wait.sh 54000
+      - name: Reach 60 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base' || matrix.case == 'plus' || matrix.case == 'peak'
+        run: bash Online20/wait.sh 72000
+      - name: Reach 75 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base'
+        run: bash Online20/wait.sh 90000
+      - name: Reach 90 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base'
+        run: bash Online20/wait.sh 108000
+      - name: Reach 105 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base'
+        run: bash Online20/wait.sh 126000
+      - name: Reach 120 minutes of simulation on all seats
+        if: matrix.case == 'long' || matrix.case == 'base'
+        run: bash Online20/wait.sh 144000
+      - name: Reach 135 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 162000
+      - name: Reach 150 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 180000
+      - name: Reach 165 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 198000
+      - name: Reach 180 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 216000
+      - name: Reach 195 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 234000
+      - name: Reach 210 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 252000
+      - name: Reach 225 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 270000
+      - name: Reach 240 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 288000
+      - name: Reach 255 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 306000
+      - name: Reach 270 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 324000
+      - name: Reach 285 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 342000
+      - name: Reach 300 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 360000
+      - name: Reach 315 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 378000
+      - name: Reach 330 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 396000
+      - name: Reach 345 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 414000
+      - name: Reach 360 minutes of simulation on all seats
+        if: matrix.case == 'long'
+        run: bash Online20/wait.sh 432000
+      - name: Check verdicts, archives and measurements
+        run: |
+          until test -f metrics/status; do sleep 5; done
+          tail -165 trial.log
+          test "$(cat metrics/status)" = 0
       - name: Keep aggregate measurements only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -70,3 +149,68 @@ jobs:
           path: metrics/
           retention-days: 7
 
+  plus:
+    needs: base
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: plus, players: 100}
+    env: *environment20
+    steps: *steps20
+  peak:
+    needs: plus
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: peak, players: 120}
+    env: *environment20
+    steps: *steps20
+  finish:
+    needs: peak
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: finish, players: 60}
+    env: *environment20
+    steps: *steps20
+  login:
+    needs: finish
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: login, players: 150}
+    env: *environment20
+    steps: *steps20
+  long:
+    needs: login
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {case: long, players: 80}
+    env: *environment20
+    steps: *steps20

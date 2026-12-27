@@ -31,12 +31,21 @@ change('            if tick==limit-1{','''            let step=t as usize;
             for obj in &mut m.objects{if obj.class==class::CASTLE{obj.health=8000;}}
             if tick==limit-1{''')
 change('Duration::from_secs(20)','Duration::from_secs(3660)')
-change('if step==60 && let Ok(v)', 'if step==145000 && let Ok(v)')
+change('if step==60 && let Ok(v)', 'if step==197000 && let Ok(v)')
 p.write_text(s)
 p=Path('Online03/session09.go')
 s=p.read_text()
 change('  tick++','''  if tick%6000==0&&g!=nil{log.Printf("SAMPLE step=%d replay=%d expired=%v status=%v",tick,g.bytes,g.expired,status)}
   tick++''')
 if __import__('os').environ.get('CASE')=='long':
- change('NewTicker(50*time.Millisecond)','NewTicker(43*time.Millisecond)')
+ change('NewTicker(50*time.Millisecond)','NewTicker(37*time.Millisecond)')
 p.write_text(s)
+if __import__('os').environ.get('CASE')=='finish':
+ p=Path('Online04/duel.rs')
+ s=p.read_text()
+ change('            if (step==limit-1', '''            if step==limit-1 {
+                std::fs::write("ready20", b"").unwrap();
+                while !std::path::Path::new("../go20").exists(){std::thread::sleep(Duration::from_millis(2));}
+            }
+            if (step==limit-1''')
+ p.write_text(s)
