@@ -1,0 +1,160 @@
+name: TEST38 client to server TLS surrender and match completion
+on:
+  push:
+    paths: ['.github/workflows/full38.yml']
+    branches: ['test/online-37-38']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          python Online02/install.py build-editor/src
+          python Online12/install.py build-editor/src
+          python Online13/install.py build-editor/src
+          python Online36/install.py
+          python Online37/client.py
+          python Online37/server.py
+          (cd Online03 && go build -o ../server .)
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("Online04/duel.rs")
+          s=p.read_text()
+          s=s.replace("if !review{online::join(n);}","""let tls=std::env::var("REQUEST37").ok();
+              if let Some(q)=&tls{online::enter(n,serde_json::from_str(q).unwrap());}
+              else if !review{online::join(n);}""")
+          s=s.replace("        if !result.unwrap(){","""        if !result.unwrap(){
+                      if tls.is_some() && online::ended(){
+                          let won=sim.gameplay.script.over.unwrap().0;
+                          assert_eq!(won,me>=n);
+                          assert!(sim.gameplay.script.end_text.contains("podd"));
+                          println!("END37 {slot} {won} {}",sim.gameplay.script.end_text);
+                          return
+                      }""")
+          s=s.replace("step+=1;sent=false;","""step+=1;sent=false;
+                  if tls.is_some() && std::env::var_os("OT10_END").is_none() && me<n && step==80+me*4{
+                      assert!(online::resign37(true).is_some());
+                  }""")
+          p.write_text(s)
+          PY
+          python Online04/setup.py
+          python Online13/setup.py
+          rustup toolchain install 1.99.0 --profile minimal
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev
+          python - <<'PY'
+          from pathlib import Path
+          src=Path('build-editor/src/src')
+          p=src/'hud.rs'
+          with p.open('a') as f:f.write("""
+          #[cfg(test)]
+          mod tests36{
+           use super::tv36::Bar;
+           use crate::online::TvAction36 as A;
+           #[test] fn test36_tab_opens_and_closes(){
+              for width in [800,1024,1366,1920,2560] {
+                let mut b=Bar::default();
+                assert!(!b.input(width,Some((width-130,10)),0.,false,None).0);
+                assert!(b.input(width,Some((width-1,0)),0.,false,None).0);
+                assert!(b.open);
+                b.input(width,Some((0,100)),0.,false,None);
+                assert!(!b.open);
+              }
+           }
+           #[test] fn test36_eyes_and_controls(){
+             for n in 2usize..=8 {
+              let mut b=Bar::default();
+              b.read.live=true;
+              b.read.players=vec!["Kruk".into();n];
+              b.input(800,Some((799,2)),0.,false,None);
+              for i in 0..n {
+                assert!(b.input(800,Some((519,94+i as i32*26)),0.,true,None).0);
+                assert_eq!(b.action.take(),Some(A::Player(i as u8+1)));
+              }
+              for (x,y,a) in [(520,44,A::Prev),(711,44,A::Next),(520,94+26*n as i32,A::Fog),(520,123+26*n as i32,A::Back),(714,123+26*n as i32,A::Fast),(600,152+26*n as i32,A::Edge)]{
+                  b.input(800,Some((x,y)),1.,true,None);
+                  assert_eq!(b.action.take(),Some(a));
+              }
+              b.read.live=false;
+              b.input(800,Some((600,152+26*n as i32)),2.,true,None);
+              assert_eq!(b.action.take(),Some(A::Ahead));
+              b.input(800,Some((714,94+26*n as i32)),3.,true,None);
+              assert!(b.stats);
+              b.input(800,None,4.,false,None);
+              assert!(!b.open&&!b.stats);
+             }
+           }
+           #[test] fn test36_keyboard(){
+             let mut b=Bar::default();
+             for a in [A::Next,A::Fog,A::Back,A::Fast] {
+              assert!(b.input(800,None,1.,false,Some(a)).0);
+              assert_eq!(b.action.take(),Some(a));
+             }
+             b.input(800,None,1.,false,Some(A::Stats));
+             assert!(b.open&&b.stats);
+             b.input(800,None,8.,false,None);
+             assert!(!b.open&&!b.stats);
+           }
+          }
+          """)
+          PY
+          cd build-editor/src
+          grep -nE 'pub mod (hud|online)|arena' src/lib.rs
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
+          cargo +1.99.0 test --lib test3 -- --nocapture
+          cargo +1.99.0 check --bin retzar
+      - run: |
+          set -eu
+          cp "$(find build-editor/src/target/debug/deps -name 'retzar-*' -type f -executable | head -1)" duel
+          python -u - <<'PY'
+          from pathlib import Path
+          exec(Path('Online29/lifecycle.py').read_text().split('\ntry:\n    boot(True)')[0])
+          try:
+           boot(True);create()
+           tokens=[request(i,'login')['Session'] for i in range(16)]
+           for n in range(1,5):
+            for natural in [False,True]:
+             folder=Path(f"play{n}_{natural}");folder.mkdir()
+             clients=[]
+             try:
+              for i in range(n*2):
+               req=json.dumps(dict(Nick='Readiness'+str(i),Session=tokens[i],Action='join',Mode='normal',Size=n,Civ=i%4+1))
+               env=dict(os.environ,REQUEST37=req,OT11_HOST='127.0.0.1:18762',OT11_CA=str(path/'cert.pem'),OT_NET_TEST="1",OT_LIMIT="160",SIZE=str(n))
+               if natural:env['OT10_END']='1'
+               with open(folder/f'{i}.log','w') as f:
+                clients.append(subprocess.Popen([str(Path('duel').resolve()),'ot04_duel','--nocapture'],cwd=folder,env=env,stdout=f,stderr=subprocess.STDOUT))
+              codes=[c.wait(timeout=45) for c in clients]
+              assert not any(codes),codes
+              traces=[p.read_text().splitlines() for p in folder.glob('trace*.txt')]
+              assert len(traces)==2*n
+              for p in folder.glob('*.log'):
+               assert ('SERVER CONFIRMED' if natural else 'END37') in p.read_text()
+              length=min(map(len,traces))
+              assert length>=(160 if natural else 80)
+              assert all(t[:length]==traces[0][:length] for t in traces)
+              print("NATIVE_TLS_PASS",n,natural,length,len(clients))
+             finally:
+              for c in clients:
+               if c.poll() is None:c.kill()
+              for p in folder.glob('*.log'):
+               print(p,p.read_text()[-430:])
+             time.sleep(.6)
+          finally:
+           if proc is not None:stop()
+          PY
