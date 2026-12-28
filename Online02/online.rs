@@ -195,7 +195,9 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         Ok(Some(line))=>line,
         Ok(None) if watching=>return Ok(false),
         Err(e) if watching=>return Err(e),
-        Ok(None) if idle<if s.tick==0{120}else{6}=>return Ok(false),
+        // Recover a stalled live stream sooner. Keep the queue, initial sync,
+        // verifier and subsequent reconnect attempts on their original limits.
+        Ok(None) if idle<if s.tick==0{120}else if !s.voted && s.reconnect.is_none() && s.tick>=s.replay && s.tick>=120{3}else{6}=>return Ok(false),
         _=>{
             let since=*s.reconnect.get_or_insert_with(std::time::Instant::now);
             if since.elapsed().as_secs()>=60{return Err("Upłynął czas na powrót".into())}
