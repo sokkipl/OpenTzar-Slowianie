@@ -1,0 +1,18 @@
+name: TEST37 find settlement and reconnect paths
+on:
+  push:
+    paths: ['.github/workflows/files37.yml']
+    branches: ['test/online-37-38']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          ls Online03
+          grep -nE 'func .*([Gg]ame10|forfeit|join|[Ss]ettle)|case "(back|join)"|\-6,' Online03/*.go
