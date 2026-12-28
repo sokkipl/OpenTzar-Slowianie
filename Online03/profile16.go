@@ -80,7 +80,7 @@ func(h *hub)archive16(match string,g *game10){
   z:=gzip.NewWriter(f)
   colors:=slices.Clone(g.colors)
   for i,c:=range colors{if c==0{colors[i]=i+1}}
-  e=json.NewEncoder(z).Encode([]any{g.seed,len(g.ids),0,"",g.roster,g.steps,g.side,colors})
+  e=json.NewEncoder(z).Encode(g.header30([]any{g.seed,len(g.ids),0,"",g.roster,g.steps,g.side,colors}))
   if e==nil{e=r.copyFrames(z)}
   a,b:=z.Close(),f.Close()
   if e==nil&&a==nil&&b==nil{os.Rename(f.Name(),path)}
@@ -108,9 +108,10 @@ func(h *hub)watch16(id string,a login,p *player){
  var head strings.Builder
  for head.Len()<2048{var b [1]byte;if _,e=io.ReadFull(z,b[:]);e!=nil{return};if b[0]==10{break};head.WriteByte(b[0])}
  var row []any
- if json.Unmarshal([]byte(head.String()),&row)!=nil||len(row)!=8{return}
+ if json.Unmarshal([]byte(head.String()),&row)!=nil||(len(row)!=8&&len(row)!=9){return}
  row[2]=slot;row[3]="watch"
  p.SetDeadline(time.Now().Add(3*time.Hour))
  if p.send(row)!=nil{return};p.SetWriteDeadline(time.Now().Add(3*time.Hour))
  if _,e=io.Copy(p.Conn,z);e==nil{fmt.Fprintln(p.Conn,"[-9]")}
 }
+

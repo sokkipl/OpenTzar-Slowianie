@@ -3,7 +3,7 @@ use crate::{gameplay::{self,Request,Catalog},simulation::Simulation,world::{Miss
 type Start=(u64,usize,u8);
 struct Session {
     tv:Tv21,position:usize,
-    side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+    custom:serde_json::Value,side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
     last:std::time::Instant, reconnect:Option<std::time::Instant>,
     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
     slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
@@ -16,7 +16,7 @@ pub fn join(size:usize){enter(size,serde_json::Value::Null)}
 pub fn enter(size:usize,req:serde_json::Value){
     let secure=!req.is_null();
 
-    *NET.lock().unwrap()=Some(Session{tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
+    *NET.lock().unwrap()=Some(Session{tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,custom:serde_json::Value::Null,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09\",{}]\n",size).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
  }
 pub fn bridge()->crate::Result<TcpStream>{
     use std::{process::{Command,Stdio,Child},io::BufRead};
@@ -104,14 +104,20 @@ pub fn poll()->crate::Result<Option<Start>>{
     }
     if line==b"[-7]"{return Err("Blokada rankingu po wyjściu (5 minut)".into())}
     if line==b"[-3]"{return Err("Odmowa logowania, kolejki lub powrotu".into())}
+    let mut line=line;
+    if let Ok(mut row)=serde_json::from_slice::<Vec<serde_json::Value>>(&line) && row.len()==9{
+        s.custom=row.pop().unwrap();
+        line=serde_json::to_vec(&row)?;
+    }
     let (seed,count,slot,key):(u64,usize,u8,String)=if let Ok((a,b,c,d,roster,replay,side,colors))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64,usize,Vec<u8>)>(&line){
-        if roster.len()!=b||colors.len()!=b||!matches!(side,128|192|256){return Err("Skład".into())}
+        if roster.len()!=b||colors.len()!=b||!matches!(side,64|96|128|192|256|384|512){return Err("Skład".into())}
         s.roster=roster;s.replay=replay;s.side=side;s.colors=colors;(a,b,c,d)
     }else if let Ok((a,b,c,d,roster,replay))=serde_json::from_slice::<(u64,usize,u8,String,Vec<(String,u8)>,u64)>(&line){
         if roster.len()!=b{return Err("Skład".into())}
         s.roster=roster;s.replay=replay;(a,b,c,d)
     }else{serde_json::from_slice(&line)?};
     let start=(seed,count,slot);if key=="watch"{s.replay=0;}s.token=key;
+    if (2..=8).contains(&count) && (s.custom["Players"].as_u64()==Some(count as u64)||s.replay>0||s.token=="watch"){s.count=count;}
     if start.1!=s.count || !(1..=s.count as u8).contains(&start.2){return Err("Zła konfiguracja".into())}
     s.slot=start.2;
     Ok(Some(start))
@@ -123,10 +129,31 @@ pub fn setup(n:usize)->GameSetup{
  if let Some(s)=lock.as_ref(){for (k,&color) in setup.kingdoms.iter_mut().zip(&s.colors){k.color=color;}}
  setup
 }
+pub fn apply30(setup:&mut GameSetup,seed:u64,biomes:&[(String,String)],scripts:&[(String,String)]){
+ let guard=NET.lock().unwrap();
+ let Some(s)=guard.as_ref() else{return};
+ let v=&s.custom;if v.is_null(){return}
+ let n=|k:&str|v[k].as_u64().unwrap_or_default() as usize;
+ let b=|k:&str|v[k].as_bool().unwrap_or_default();
+ let terrain=n("Terrain").checked_sub(1).unwrap_or_else(||seed as usize%biomes.len().max(1));
+ setup.random_biome=biomes.get(terrain).map(|p|p.0.clone());
+ setup.ai_resign=b("Resign");
+ setup.options=Some(crate::world::GameRules{
+    no_fog:!b("Fog"),explored:b("Explored"),population:n("Pop"),difficulty:n("Level"),
+    game_type:n("Game"),victory:n("Win"),victory_limit:n("Limit") as u32,resource_level:n("Resources"),ai_resign:b("Resign")
+ });
+ setup.random_generation=Some(crate::random_map::Options{
+    kind:n("Shape"),map_resources:n("Deposits"),guarded:b("Guarded"),animals:b("Animals"),
+    items:b("Items"),cliffs:b("Cliffs"),gateways:b("Gateways")
+ });
+ for (i,k) in setup.kingdoms.iter_mut().enumerate(){
+    if let Some(j)=v["Scripts"][i].as_u64() && let Some(p)=scripts.get(j as usize){k.ai=p.0.clone();}
+ }
+}
 pub fn side()->usize{NET.lock().unwrap().as_ref().map_or(128,|s|s.side)}
 pub fn roster_setup(n:usize,roster:&[(String,u8)])->GameSetup{
  GameSetup{players:Some(n),human:Some(0),kingdoms:(0..n).map(|record|KingdomChoice{
-    record,color:record as u8+1,team:1+(record>=n/2) as u8,civilization:roster.get(record).map(|p|p.1),name:Some(roster.get(record).map(|p|p.0.clone()).unwrap_or_else(||format!("Gracz {}",record+1))),..Default::default()
+    record,color:record as u8+1,team:1+(record>=n.div_ceil(2)) as u8,civilization:roster.get(record).map(|p|p.1),name:Some(roster.get(record).map(|p|p.0.clone()).unwrap_or_else(||format!("Gracz {}",record+1))),..Default::default()
  }).collect(),..Default::default()}
 }
 pub fn viewpoint(m:&mut MissionWorld,k:u8){
@@ -185,7 +212,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         s.tv.chat=Some(msg);return Ok(false)
     }
     if line==b"[-6,1]"||line==b"[-6,2]"{
-        let team=1+(s.slot as usize-1)/(s.count/2);
+        let team=1+(s.slot as usize-1)/(s.count.div_ceil(2));
         let won=team==(line[4]-b'0') as usize;
         sim.gameplay.script.over=Some((won,sim.ticks*gameplay::TICK_MS));
         sim.gameplay.script.end_text=if won{"Wygrana walkowerem"}else{"Przegrana walkowerem"}.to_owned();
@@ -228,7 +255,7 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
         sim.fog.reveal((g.side/2) as i32,(g.side/2) as i32,g.side as i32);
     }
     if !watching && !s.roster.is_empty() && !s.voted && sim.gameplay.script.over.is_some(){
-        let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count/2)==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
+        let lost=|team:usize| (1..=s.count).filter(|i|(i-1)/(s.count.div_ceil(2))==team).all(|i|sim.gameplay.script.kingdoms[i].defeated);
         if lost(0)!=lost(1){
             let winner=if lost(0){2}else{1};
             let data=final14(sim,m)?;
@@ -333,9 +360,9 @@ pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut
     // The common simulation steps from seat 1. The end screen is local.
     if let Some((_,at))=sim.gameplay.script.over {
         let standing=&sim.gameplay.script.kingdoms;
-        let lost=|team:usize| (1..=count).filter(|i|(i-1)/(count/2)==team).all(|i|standing[i].defeated);
+        let lost=|team:usize| (1..=count).filter(|i|(i-1)/(count.div_ceil(2))==team).all(|i|standing[i].defeated);
         if lost(0)||lost(1){
-            sim.gameplay.script.over=Some((!lost((slot as usize-1)/(count/2)),at));
+            sim.gameplay.script.over=Some((!lost((slot as usize-1)/(count.div_ceil(2))),at));
         }else if standing[1].defeated{
             sim.gameplay.script.over=None;
         }
@@ -397,3 +424,4 @@ pub fn controls21(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&Ob
  }
  tv.chat.take().map(|v|format!("Widzowie • {v}"))
 }
+

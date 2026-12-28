@@ -91,7 +91,10 @@ func run25(q []*player,g *game10,release func()){
  var raw [24]byte
  if _,e:=rand.Read(raw[:]);e!=nil{return}
  seed:=1+int(raw[0])<<16+int(raw[1])<<8+int(raw[2])
+ humans:=0
  for i,p:=range q{
+  if p==nil{seats[i]=seat09{ai:true};g.start=append(g.start,nil);continue}
+  humans++
   if _,e:=rand.Read(raw[:]);e!=nil{return}
   key:=hex.EncodeToString(raw[:])
   seats[i]=seat09{last:-1,lead:2,key:key}
@@ -102,6 +105,7 @@ func run25(q []*player,g *game10,release func()){
    g.seed=seed
    start=append(start,g.roster,0)
    if len(g.colors)>0&&g.colors[0]!=0{start=append(start,g.side,g.colors)}
+   start=g.header30(start)
    g.start=append(g.start,start)
    db.Lock();db.live[g.ids[i]]=key;db.Unlock()
   }
@@ -170,7 +174,7 @@ func run25(q []*player,g *game10,release func()){
     time.Sleep(time.Second/4);return}
    pendingOK=pendingOK&&in.Pending25
    votes[ev.i]=winner
-   if len(votes)==len(q){
+   if len(votes)==humans{
     g.steps=end
     began25:=time.Now()
     ranked25:=g.ranked
@@ -272,3 +276,4 @@ func run25(q []*player,g *game10,release func()){
   tick++
  }}
 }
+

@@ -30,6 +30,7 @@ edit('frontend/menu_ui.rs','    let mut scene = scene::install(world, prepared);
     if is_snapshot && let Some(s)=scene.mission.simulation.as_mut(){s.gameplay.solo_load=true;}''')
 edit("frontend/gameplay.rs","        menu.open(retzar::menu::Screen::End);",'''        menu.open(retzar::menu::Screen::End);
         if retzar::online::slot()!=0{
+            if std::env::var_os("OT_LAUNCH30").is_some(){std::process::exit(0);}
             retzar::menu::panel11::after_match(&menu.root);
             menu.open(retzar::menu::Screen::Multiplayer);
         }else if won && let retzar::menu::Selection::Scenario{campaign,..}=&scene.selection
@@ -38,3 +39,4 @@ edit("frontend/gameplay.rs","        menu.open(retzar::menu::Screen::End);",''' 
             retzar::menu::panel11::solo(&menu.root,Some(run));
             menu.open(retzar::menu::Screen::Multiplayer);
         }''')
+

@@ -17,11 +17,12 @@ import (
  "unicode/utf8"
 )
 
-type login struct {Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+type login struct {Config *config30;Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
 type score struct {Nick string; Elo,W,L int; Title string; Points int;Counts [4]int}
 type account struct {Friends,Blocked []string;Avatar int;Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
 type entry struct {color int;p *player; id string; civ,team int; paired chan struct{}}
 type hub struct {
+ hall []string
  rooms map[string]*room15
  sync.Mutex
  codes map[string]challenge
@@ -101,7 +102,7 @@ func(h *hub)board()[]score{
  if len(rows)>100{return rows[:100]}
  return rows
 }
-type game10 struct{ feed *feed21; tvOff,cup21 bool; delay21 int; pin21 [32]byte; invite21 map[string]bool; colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
+type game10 struct{ config *config30; feed *feed21; tvOff,cup21 bool; delay21 int; pin21 [32]byte; invite21 map[string]bool; colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
 func(h *hub)finish(g *game10,w int)bool{
  h.Lock();defer h.Unlock()
  if g.private&&g.side==0||g.settled&&!g.ranked{return true}
@@ -111,12 +112,12 @@ func(h *hub)finish(g *game10,w int)bool{
  }
  match:=rand.Text()
  if g.feed!=nil{match=g.feed.Match}
- n:=len(g.ids)/2
+ n:=(len(g.ids)+1)/2
  old:=map[string]account{}
  diff:=0
- for i,id:=range g.ids{old[id]=h.users[id];if i/n+1==w{diff+=old[id].Score.Elo}else{diff-=old[id].Score.Elo}}
+ for i,id:=range g.ids{if strings.HasPrefix(id,"$"){continue};old[id]=h.users[id];if i/n+1==w{diff+=old[id].Score.Elo}else{diff-=old[id].Score.Elo}}
  delta:=max(1,int(math.Round(32/(1+math.Pow(10,float64(diff)/float64(400*n))))))
- for i,id:=range g.ids{
+ for i,id:=range g.ids{if strings.HasPrefix(id,"$"){continue};
  u:=record12(old[id],match,g,i,i/n+1==w)
  if g.ranked{
  if i/n+1==w{u.Score.Elo+=delta;u.Score.W++}else{u.Score.Elo-=delta;u.Score.L++}
@@ -129,3 +130,4 @@ func(h *hub)finish(g *game10,w int)bool{
  g.settled=true;g.ranked=false
  return true
 }
+

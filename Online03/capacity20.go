@@ -67,7 +67,7 @@ func wait20(ps []*player,g *game10)bool{
  last:=-1
  until:=time.Now().Add(30*time.Minute)
  for time.Now().Before(until){
-  for _,p:=range ps{select{case <-p.done:return false;default:}}
+  for _,p:=range ps{if p==nil{continue};select{case <-p.done:return false;default:}}
   l.Lock()
   pos:=1
   for _,v:=range l.order(){if v==g{break};pos++}
@@ -79,7 +79,7 @@ func wait20(ps []*player,g *game10)bool{
   }
   l.Unlock()
   if pos!=last{
-   for _,p:=range ps{if p.send([]int{-20,pos})!=nil{return false}}
+   for _,p:=range ps{if p!=nil&&p.send([]int{-20,pos})!=nil{return false}}
    last=pos
   }
   time.Sleep(200*time.Millisecond)
@@ -91,3 +91,4 @@ func release20(g *game10,kind int){
  l.Lock();defer l.Unlock()
  l.active-=len(g.ids);l.used[kind][len(g.ids)/2]--
 }
+

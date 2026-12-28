@@ -47,10 +47,10 @@ func(g *game10)open21(){
  delay:=g.delay21
  if g.ranked{delay=300}
  if g.cup21{delay=max(300,delay)}
- f:=&feed21{show21:show21{Match:rand.Text(),Live:true,At:time.Now().Unix(),Size:len(g.ids)/2,Ranked:g.ranked,Tournament:g.cup21,Delay:delay,Private:g.pin21!=[32]byte{},Players:slices.Clone(g.ids)},pin:g.pin21,invite:g.invite21}
+ f:=&feed21{show21:show21{Match:rand.Text(),Live:true,At:time.Now().Unix(),Size:(len(g.ids)+1)/2,Ranked:g.ranked,Tournament:g.cup21,Delay:delay,Private:g.pin21!=[32]byte{},Players:slices.Clone(g.ids)},pin:g.pin21,invite:g.invite21}
  colors:=slices.Clone(g.colors)
  for i,c:=range colors{if c==0{colors[i]=i+1}}
- f.header,_=json.Marshal([]any{g.seed,len(g.ids),1,"watch",g.roster,0,g.side,colors})
+ f.header,_=json.Marshal(g.header30([]any{g.seed,len(g.ids),1,"watch",g.roster,0,g.side,colors}))
  f.header=append(f.header,10)
  tv21.Lock();defer tv21.Unlock()
  tv21.live[f.Match]=f
@@ -217,3 +217,4 @@ func(h *hub)view21(id string,a login,p *player){
  }
 }
 func validChat21(line string)bool{return strings.TrimSpace(line)!=""&&len([]rune(line))<=64&&strings.IndexFunc(line,unicode.IsControl)<0&&!strings.Contains(line,"|")}
+

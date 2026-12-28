@@ -63,18 +63,33 @@ edit(p,'    if !editing && keys.just_pressed(KeyCode::Escape) {',"""    if menu.
     }
     if !editing && keys.just_pressed(KeyCode::Escape) {""")
 edit(p,'pub fn apply_pending(world: &mut World) {','''pub fn apply_pending(world: &mut World) {
+    static START30:std::sync::Once=std::sync::Once::new();
+    if std::env::var_os("OT_LAUNCH30").is_some(){
+        START30.call_once(||{
+            let mut line=String::new();
+            if std::io::stdin().read_line(&mut line).is_err(){std::process::exit(30);}
+            let Ok(req)=serde_json::from_str::<serde_json::Value>(&line) else{std::process::exit(30)};
+            let size=req["Size"].as_u64().unwrap_or(1) as usize;
+            retzar::online::enter(size,req);
+            world.resource_mut::<MenuState>().open(retzar::menu::Screen::Multiplayer);
+        });
+    }
     if retzar::menu::panel11::refresh(){world.resource_mut::<MenuState>().dirty=true;}
     if world.resource::<MenuState>().screen==retzar::menu::Screen::Multiplayer && !world.contains_resource::<LoadJob>() && retzar::online::busy() {
         let start=(|| -> Result<()> {
             let old_pos=(retzar::online::position20(),retzar::online::wait21());
             if let Some((seed,count,_))=retzar::online::poll()? {
                 let selection=Selection::Random{side:retzar::online::side(),seed};
-                world.resource_mut::<MenuState>().setup=Some(retzar::online::setup(count));
+                let mut setup=retzar::online::setup(count);
+                let menu=world.resource::<MenuState>();
+                retzar::online::apply30(&mut setup,seed as u64,&menu.random_terrains,&menu.ai_scripts);
+                world.resource_mut::<MenuState>().setup=Some(setup);
                 start_load(world,selection,None)?;
             }else if (retzar::online::position20(),retzar::online::wait21())!=old_pos{world.resource_mut::<MenuState>().dirty=true;}
             Ok(())
         })();
         if let Err(e)=start {
+            if std::env::var_os("OT_LAUNCH30").is_some(){std::process::exit(31);}
             retzar::online::cancel();
             let mut menu=world.resource_mut::<MenuState>();
             menu.notice=e.to_string();menu.dirty=true;
@@ -158,3 +173,4 @@ with tempfile.TemporaryDirectory() as work:
  patch=(here.parent/'Online25/engine.patch').read_bytes().replace(b'\r\n',b'\n')
  subprocess.run(['git','-c','core.autocrlf=false','apply','-'],cwd=work,input=patch,check=True)
  for name in files:shutil.copyfile(Path(work)/name,root/name)
+

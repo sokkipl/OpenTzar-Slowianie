@@ -12,6 +12,8 @@ import(
 
 type guest15 struct{ Nick string; Civ,Team,Color,Ping int; Ready bool; seen time.Time }
 type room15 struct{
+ Config *config30
+ Invited bool
  TV int
  Cup bool
  ID,Host string
@@ -36,6 +38,7 @@ func (h *hub)clean15(){
  }
 }
 func(r *room15)reset(){
+ if r.Config!=nil&&len(r.Players)<2{c:=*r.Config;c.Bots=nil;r.Config=&c}
  if len(r.Players)>0{r.Host=r.Players[0].Nick}
  for i:=range r.Players{r.Players[i].Ready=false}
 }
@@ -43,12 +46,13 @@ func (h *hub)rooms15(id string,a login)any{
  h.Lock();defer h.Unlock()
  if h.rooms==nil{h.rooms=map[string]*room15{}}
  h.clean15()
+ if a.Action=="hall"{return h.hall30(id,a)}
  if !h.allow("lobby:"+id,120){return msg("Poczekaj chwilę")}
  if a.Action=="rooms"{
   list:=[]room15{}
   for _,r:=range h.rooms{
    if r.Start{continue}
-   v:=*r;v.Chat=nil;v.Players=slices.Clone(r.Players)
+   v:=*r;v.Invited=r.invite[id];v.Chat=nil;v.Players=slices.Clone(r.Players)
    list=append(list,v)
   }
   sort.Slice(list,func(i,j int)bool{return list[i].Host<list[j].Host})
@@ -60,12 +64,13 @@ func (h *hub)rooms15(id string,a login)any{
  if a.Action=="create"||a.Action=="enter"{
   for _,v:=range h.rooms{if !v.Start&&v.seat(id)>=0{return msg("Najpierw opuść poprzedni pokój")}}
   if a.Action=="create"{
-   if len(h.rooms)>=128||a.Size<1||a.Size>4||a.Side!=128&&a.Side!=192&&a.Side!=256||a.Room!=""&&!roomRE.MatchString(a.Room){return msg("Sprawdź rozmiar i hasło (12–48 znaków)")}
-   r=&room15{ID:rand.Text(),Size:a.Size,Side:a.Side,Private:a.Room!="",pin:sha256.Sum256([]byte(a.Room)),invite:map[string]bool{}}
-   if a.Match!=""{b:=find12(h.users[id],a.Match);if b==nil{return msg("Brak meczu")};r.Private=true;r.pin=sha256.Sum256([]byte(rand.Text()));for _,x:=range b.Players{if !slices.Contains(h.users[x].Blocked,id){r.invite[x]=true}}}
+   if a.Config!=nil{if !a.Config.valid(a.Side,nil){return msg("Nieprawidłowa mapa")};a.Size=(a.Config.Players+1)/2}
+   if len(h.rooms)>=128||a.Size<1||a.Size>4||a.Config==nil&&a.Side!=128&&a.Side!=192&&a.Side!=256||a.Room!=""&&!roomRE.MatchString(a.Room){return msg("Sprawdź rozmiar i hasło (12–48 znaków)")}
+   r=&room15{Config:a.Config,ID:rand.Text(),Size:a.Size,Side:a.Side,Private:a.Room!="",pin:sha256.Sum256([]byte(a.Room)),invite:map[string]bool{}}
+   if a.Match!=""{b:=find12(h.users[id],a.Match);if b==nil{return msg("Brak meczu")};r.Private=true;r.pin=sha256.Sum256([]byte(rand.Text()));for _,x:=range b.Players{if !strings.HasPrefix(x,"$")&& !slices.Contains(h.users[x].Blocked,id){r.invite[x]=true}}}
    if r.Private{r.TV=-1}
    h.rooms[r.ID]=r
-  }else if r==nil||r.Start||len(r.Players)>=2*r.Size||r.Private&&!r.invite[id]&&r.pin!=sha256.Sum256([]byte(a.Room)){return msg("Pokój niedostępny")}
+  }else if r==nil||r.Start||len(r.Players)>=r.humans()||r.Private&&!r.invite[id]&&r.pin!=sha256.Sum256([]byte(a.Room)){return msg("Pokój niedostępny")}
   var used [9]bool
   for _,p:=range r.Players{used[p.Color]=true}
   color:=1
@@ -84,11 +89,14 @@ func (h *hub)rooms15(id string,a login)any{
   return msg("Opuszczono pokój")
  case "ready":
   p.Ready=!p.Ready
-  r.Start=len(r.Players)==2*r.Size
+  r.Start=len(r.Players)==r.humans()
   for _,v:=range r.Players{r.Start=r.Start&&v.Ready}
   if r.Start{r.until=now.Add(90*time.Second)}
  case "change":
   switch a.Kind{
+  case 4:
+   if i!=0||!a.Config.valid(a.Side,r.Players){return msg("Sprawdź ustawienia mapy, drużyny i liczbę graczy")}
+   r.Side=a.Side;r.Config=a.Config;r.Size=(a.Config.Players+1)/2
   case 3:
    if i!=0{return msg("Tylko gospodarz zmienia TV")}
    switch{
@@ -100,7 +108,7 @@ func (h *hub)rooms15(id string,a login)any{
    }
   case 0:p.Civ=(p.Civ+1)%5
   case 1:
-   for j:=0;j<3;j++{p.Team=(p.Team+1)%3;n:=0;for _,x:=range r.Players{if x.Team==p.Team{n++}};if p.Team==0||n<=r.Size{break}}
+   for j:=0;j<3;j++{p.Team=(p.Team+1)%3;n:=0;for _,x:=range r.Players{if x.Team==p.Team{n++}};if p.Team==0||n<=r.Size&&(r.Config==nil||r.Config.valid(r.Side,r.Players)){break}}
   case 2:
    for j:=0;j<8;j++{p.Color=p.Color%8+1;dup:=false;for k,x:=range r.Players{if i!=k&&x.Color==p.Color{dup=true}};if !dup{break}}
   default:return msg("Błędny wybór")
@@ -123,4 +131,5 @@ func (h *hub)rooms15(id string,a login)any{
  for _,line:=range r.Chat{if !slices.Contains(h.users[id].Blocked,strings.SplitN(line," ",2)[0]){out.Chat=append(out.Chat,line)}}
  return out
 }
+
 

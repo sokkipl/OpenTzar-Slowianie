@@ -47,7 +47,7 @@ func(h *hub)accept(c net.Conn){
  id:=strings.ToLower(a.Nick)
  c.SetDeadline(time.Time{})
  switch a.Action{
- case "rooms","create","enter","change","leave","ready","chat","invite","poll":
+ case "hall","rooms","create","enter","change","leave","ready","chat","invite","poll":
   c.SetDeadline(time.Now().Add(10*time.Second))
   p.send(h.rooms15(id,a));p.close();return
  case "tv21":p.send(h.list21(id,a));p.close();return
@@ -87,10 +87,12 @@ func(h *hub)accept(c net.Conn){
  h.Lock()
  if a.Mode=="ranked"&&h.users[id].BanUntil>time.Now().Unix(){p.send([]int{-7});p.close();h.Unlock();return}
  if len(h.busy)>=max20()+160||h.busy[id]{h.Unlock();reject(p);return}
+ need:=2*n;var custom *room15
  color:=0;side:=128
  if a.Match!=""{
   r:=h.rooms[a.Match]
   if r==nil||!r.Start||time.Now().After(r.until)||r.seat(id)<0||r.Size!=n||a.Mode!="normal"{h.Unlock();reject(p);return}
+  custom=r;need=r.humans()
   v:=r.Players[r.seat(id)]
   a.Civ,a.Team,color,side=v.Civ,v.Team,v.Color,r.Side
   key="room/"+r.ID
@@ -104,7 +106,7 @@ func(h *hub)accept(c net.Conn){
  go p.read()
  q=append(q,x)
  var waiting []*entry
- if a.Mode=="ranked"{q,waiting=h.rank(q,n)}else if len(q)<2*n{waiting=q;q=nil}
+ if a.Mode=="ranked"{q,waiting=h.rank(q,n)}else if len(q)<need{waiting=q;q=nil}
  if len(waiting)>0{h.queues[key]=waiting}else{delete(h.queues,key)}
  if len(q)==0{
  h.Unlock()
@@ -113,10 +115,11 @@ func(h *hub)accept(c net.Conn){
  for i,y:=range h.queues[key]{if x==y{qq:=h.queues[key];h.queues[key]=append(qq[:i],qq[i+1:]...);if len(qq)==1{delete(h.queues,key)};delete(h.busy,id);p.close();break}}
  return
  }
+ q,cfg:=custom.fill30(q)
  var teams [3][]*entry
- for _,y:=range q{close(y.paired);teams[y.team]=append(teams[y.team],y)}
+ for _,y:=range q{if y.p!=nil{close(y.paired)};teams[y.team]=append(teams[y.team],y)}
  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
- g:=&game10{side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
+ g:=&game10{config:cfg,side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
  g.tvOff=a.Room!=""
  if a.Match!=""{
   r:=h.rooms[a.Match]
@@ -126,11 +129,17 @@ func(h *hub)accept(c net.Conn){
  }
  var ps []*player
  for _,y:=range append(teams[1],teams[2]...){
- g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id);g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})
+ if y.p==nil{
+  j:=int(y.id[4]-'1')
+  cfg.Scripts[len(ps)]=cfg.Bots[j].AI
+  g.roster=append(g.roster,[2]any{"Komputer "+y.id[4:],y.civ})
+ }else{g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})}
+ g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id)
  }
  h.Unlock()
  admitted:=wait20(ps,g)
  release:=h.admission25(g,admitted)
  defer release()
- if admitted{run25(ps,g,release)}else{for _,p:=range ps{p.close()}}
+ if admitted{run25(ps,g,release)}else{for _,p:=range ps{if p!=nil{p.close()}}}
 }
+
