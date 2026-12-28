@@ -1,5 +1,5 @@
 diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
-index b6fe00c..f44b415 100644
+index b6fe00c..d283b9b 100644
 --- a/src/frontend/editor.rs
 +++ b/src/frontend/editor.rs
 @@ -31,9 +31,9 @@ const SCROLL:i32=16;
@@ -224,15 +224,18 @@ index b6fe00c..f44b415 100644
                  if p.x>=layout.map_right(size.x as i32)as f32&&p.x<(layout.map_right(size.x as i32)+SCROLL)as f32&&p.y>=layout.top as f32&&p.y<size.y-layout.bottom as f32{
                      let t=((p.y-layout.top as f32)/(size.y-layout.top as f32-layout.bottom as f32).max(1.)).clamp(0.,1.);
                      e.center.y=-edge*t;e.ui_dirty=true;
-@@ -1949,6 +1997,7 @@ fn label_brush(e:&Editor)->String{if e.pan_mode{return "Przesuwanie mapy".into()
+@@ -1949,6 +1997,10 @@ fn label_brush(e:&Editor)->String{if e.pan_mode{return "Przesuwanie mapy".into()
      Brush::Place(n,c)=>e.palette.iter().find(|(nn,id,_)|*nn==n&&*id==c).map(|(_,_,s)|format!("{}: {s}",race(n))).unwrap_or("Wstaw obiekt".into()),
      Brush::Scenery(index)=>scenery_groups(e).into_iter().flat_map(|(_,_,v)|v).find(|(i,_)|*i==index).map(|(_,label)|label).unwrap_or_else(||"Dekoracja".into()),
      Brush::SceneryGroup(group)=>scenery_groups(e).get(group).map(|g|format!("{} • Tab: wariant",g.1)).unwrap_or_else(||"Dekoracja".into()),
-+    Brush::RandomItem(group)=>item_options(e,group).get(e.scenery_choice%item_options(e,group).len().max(1)).map(|(_,label)|format!("Tab · {label}")).unwrap_or_default(),
++    Brush::RandomItem(group)=>{
++        let list=item_options(e,group);
++        list.get(e.scenery_choice%list.len().max(1)).map(|(_,label)|format!("Tab · {label}")).unwrap_or_default()
++    },
      Brush::ItemVariant(index)=>e.opened.as_ref().and_then(|s|templates::item_catalog(&s.library).get(index).map(|(_,_,label)|label.clone())).unwrap_or("Przedmiot".into()),
      Brush::Neutral(c)=>templates::NEUTRAL_CLASSES.iter().chain(templates::NATIVE_ITEMS).find(|(id,_)|*id==c).map(|(_,s)|(*s).to_string()).unwrap_or("Natura".into()),
      Brush::Duplicate(id)=>format!("Kopia #{id}"),Brush::Paste=>format!("Schowek: {} elementów",e.clipboard.as_ref().map_or(0,Clipboard::len)),Brush::Surface(k)=>format!("{}, pędzel {}",terrain_ini(e).and_then(|m|m.get("terrainname",&k.to_string()).map(str::to_owned)).unwrap_or_else(||"Teren".into()),e.radius),
-@@ -2151,6 +2200,10 @@ fn item_rows(catalog:&[(usize,String,String)],expanded:&[bool;256],active:Brush)
+@@ -2151,6 +2203,10 @@ fn item_rows(catalog:&[(usize,String,String)],expanded:&[bool;256],active:Brush)
          let open=expanded[id as usize];
          rows.push(TreeRow{label:label.into(),level:0,group:Some(open),action:Action::Group(id),active:false});
          if !open{continue}
@@ -243,7 +246,7 @@ index b6fe00c..f44b415 100644
          for (index,(c,key,label)) in catalog.iter().enumerate(){
              if item_group(*c,key)!=id{continue}
              let brush=Brush::ItemVariant(index);
-@@ -2300,7 +2353,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2300,7 +2356,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
                      Some((cell,sz,valid))
                  }
                  Brush::Place(nation,class_id)=>{
@@ -252,7 +255,7 @@ index b6fe00c..f44b415 100644
                      Some((cell,sz,valid))
                  }
                  Brush::Scenery(index)=>{
-@@ -2310,6 +2363,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2310,6 +2366,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
                  Brush::SceneryGroup(group)=>scenery_choice(e,group).map(|index|{
                      let (sz,valid)=e.edit.placement_preview(Edit::Scenery{index,cell},&s.library);(cell,sz,valid)
                  }),
@@ -260,7 +263,7 @@ index b6fe00c..f44b415 100644
                  Brush::ItemVariant(index)=>{let (sz,valid)=e.edit.placement_preview(Edit::ItemVariant{index,cell,amount:e.amount},&s.library);Some((cell,sz,valid))},
                  Brush::Neutral(class_id)=>{
                      let (sz,valid)=e.edit.placement_preview(Edit::Neutral{class_id,cell,amount:e.amount},&s.library);
-@@ -2423,7 +2477,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2423,7 +2480,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
      if e.players_bar(){
      for owner in 1..=10u8{
          let r=Rect{x:tx,y:24,w:23,h:24};
@@ -269,7 +272,7 @@ index b6fe00c..f44b415 100644
          let k=e.edit.state.mission.kingdoms.get(owner as usize-1);
          let ix=k.map(|k|k.color.saturating_sub(1)as usize).unwrap_or(owner as usize-1).min(7);
          if owner<=8{c.round_fill(Rect{x:tx+4,y:28,w:15,h:15},COLORS[ix]);}else{c.text(tx+4,28,15,if owner==9{"R"}else{"N"},BLACK);}
-@@ -2438,8 +2492,52 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2438,8 +2495,52 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
              c.round_fill(Rect{x:tx+(19-sz)/2,y:24+(24-sz)/2,w:sz,h:sz},[64,84,105,255]);tx+=20;
          }
      }
@@ -316,7 +319,7 @@ index b6fe00c..f44b415 100644
 +    let (panel,top,height)=if let Some(r)=floating{
 +        c.origin_x=r.x;
 +        c.fill(Rect{x:0,y:r.y,w:r.w,h:21},[52,77,104,255]);
-+        c.text(6,r.y+3,r.w-50,"Katalog • przeciągnij",[255,255,255,255]);
++        c.text(6,r.y+3,r.w-50,"Katalog • przeciągnij",[255,255,255]);
 +        c.button(Rect{x:r.w-43,y:r.y+1,w:20,h:19},"<",Action::DockWorkspace(false),false);
 +        c.button(Rect{x:r.w-22,y:r.y+1,w:20,h:19},">",Action::DockWorkspace(true),false);
 +        (r.w,r.y+21,r.y+r.h+status)
@@ -324,7 +327,7 @@ index b6fe00c..f44b415 100644
      // White workspace tree, compact unadorned text and bottom tabs.
      c.fill(Rect{x:0,y:top,w:panel,h:height-top-status},GREY);
      c.bevel(Rect{x:2,y:top+2,w:panel-4,h:height-top-status-27},true);
-@@ -2494,42 +2592,6 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2494,42 +2595,6 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
      c.fill(Rect{x:if layout.right{0}else{panel-4},y:top,w:4,h:height-top-status},[150,150,150,255]);
      c.origin_x=0;
      }
@@ -367,7 +370,7 @@ index b6fe00c..f44b415 100644
      // The settings and properties are separate classic dialog-like windows,
      // leaving the workspace available after closing them.
      if matches!(e.page,Page::New|Page::Players|Page::Properties|Page::Locator){
-@@ -2779,3 +2841,66 @@ fn editor_wall_segment_no_diagonal_gaps(){
+@@ -2779,3 +2844,66 @@ fn editor_wall_segment_no_diagonal_gaps(){
          assert!(p.windows(2).all(|w|w[0][0].abs_diff(w[1][0])+w[0][1].abs_diff(w[1][1])==1));
      }
  }
@@ -609,6 +612,32 @@ index 713f0c2..c614d0d 100644
              2=>Step::Pause(time),
              3=>{let v=ask!(prompt("Przypisanie liczby do zmiennej misji","$wybor=1"));
                  if let Err(e)=advanced::assignment(&v){super::super::file_dialog::error(owner,&e.to_string());continue}Step::Assign(v)}
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 57029c6..e23669a 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -571,3 +571,21 @@ fn editor_test01_ground_books(){
+         issue(&mut sim,&mut m,&g,&lib,&c,&cast).unwrap();
+     }
+ }
++
++#[test]
++fn editor_test02_chat_runtime(){
++    use crate::script::{Action,Named,Rule};
++    for (mask,visible) in [(1,true),(2,false),(5,true),(128,false)]{
++        let (c,lib,mut m,g,mut sim)=magic165_fixture(1,class::MAGE);
++        m.script.actions=vec![
++            Named{name:"target".into(),value:Action::ChatTo(mask,"Łąka".into())},
++            Named{name:"public".into(),value:Action::Chat("Dalej".into())},
++        ];
++        m.script.rules=vec![Rule{name:"intro".into(),condition:"1".into(),actions:vec!["target".into(),"public".into()]}];
++        sim.ticks=5;
++        scripting::run(&mut sim,&mut m,&g,&lib,&c);
++        let lines=sim.gameplay.script.outbox.iter().filter_map(|s|if let Show::Line(t)=s{Some(t.as_str())}else{None}).collect::<Vec<_>>();
++        assert_eq!(lines.contains(&"Łąka"),visible);
++        assert!(lines.contains(&"Dalej"));
++    }
++}
 diff --git a/src/gameplay/scripting.rs b/src/gameplay/scripting.rs
 index 964a19c..f794295 100644
 --- a/src/gameplay/scripting.rs
@@ -811,11 +840,15 @@ index 46a57f9..e44f689 100644
  }
  
 diff --git a/src/world/editor_catalog/templates.rs b/src/world/editor_catalog/templates.rs
-index 8c611ec..735d57d 100644
+index 8c611ec..ecea189 100644
 --- a/src/world/editor_catalog/templates.rs
 +++ b/src/world/editor_catalog/templates.rs
-@@ -32,7 +32,11 @@ fn has_geometry(c:usize)->bool {
- fn prepare_geometry(o:&mut MapObject,orientation:u8) {
+@@ -29,10 +29,14 @@ pub fn nation_class_allowed(nation: u8, c: usize) -> bool {
+ fn has_geometry(c:usize)->bool {
+     matches!(c,class::WALL_STONE|class::WALL_WOOD|class::GATE_STONE|class::GATE_WOOD|class::BRIDGE)
+ }
+-fn prepare_geometry(o:&mut MapObject,orientation:u8) {
++pub(super) fn prepare_geometry(o:&mut MapObject,orientation:u8) {
      if has_geometry(o.class) {
          o.data.resize(64,0);
 -        if matches!(o.class,class::GATE_STONE|class::GATE_WOOD) {o.data[56]=orientation&3;}
@@ -846,13 +879,37 @@ index 8c611ec..735d57d 100644
 +    }
 +}
 diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
-index a140258..2282154 100644
+index a140258..0740503 100644
 --- a/src/world/editor_catalog/workspace.rs
 +++ b/src/world/editor_catalog/workspace.rs
-@@ -2154,6 +2154,21 @@ mod group_transaction_tests{
+@@ -2154,6 +2154,45 @@ mod group_transaction_tests{
          assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
      }
      #[test]
++    fn editor_test02_gate_bridge_wmp(){
++        let doc=fixture();
++        let a=hpfs::read(&doc.state.bytes).unwrap();
++        let on=key(&doc.state.grid,"objects");let hn=key(&doc.state.grid,"header");
++        let header=data(&a,&hn).unwrap();
++        let mut recs=records::decode(data(&a,&on).unwrap(),header).unwrap();
++        for (i,(c,way)) in [(class::GATE_WOOD,9),(class::GATE_STONE,2),(class::BRIDGE,1)].into_iter().enumerate(){
++            let mut o=doc.state.mission.objects[i].clone();
++            o.class=c;
++            put_word(&mut o.data,2,class::stored_base(c)as u16);
++            put_cell(&mut o.data,[8+12*i as u16,12]);
++            templates::prepare_geometry(&mut o,way);
++            recs[i].code=templates::code(c).unwrap();
++            recs[i].payload=o.data;
++        }
++        let (raw,h)=records::encode(&recs,header).unwrap();
++        let next=doc.rewrite(&a,BTreeMap::from([(on,raw),(hn,h)])).unwrap();
++        let loaded=Workspace::open(next.bytes).unwrap();
++        let units=&loaded.state.mission.objects;
++        assert_eq!((units[0].byte(56),units[0].byte(57),units[0].byte(65)),(1,1,1));
++        assert_eq!((units[1].byte(56),units[1].byte(57),units[1].byte(65)),(2,0,1));
++        assert_eq!(units[2].byte(56),1);
++    }
++    #[test]
 +    fn editor_test02_group_owner(){
 +        let mut w=fixture();
 +        let before=w.state.bytes.clone();
@@ -871,7 +928,7 @@ index a140258..2282154 100644
      fn editor_test01_campaign_names_and_mana(){
          let mut doc=fixture();
          assert!(doc.propose_batch(&[1,2],27,1).is_err());
-@@ -2591,7 +2606,7 @@ impl Workspace {
+@@ -2591,7 +2630,7 @@ impl Workspace {
              use crate::script::Action;
              if let Err(e)=super::triggers::full_edit::check_action(&a.value,&script,&ids,s.grid.side){out.push(format!("Akcja „{}”: {e}",a.name))}
              match &a.value{
@@ -880,7 +937,7 @@ index a140258..2282154 100644
                  Action::Message{text,title,..}=>{
                      if text.trim().is_empty(){out.push(format!("Akcja „{}”: brak wiadomości",a.name))}
                      if title.trim().is_empty(){out.push(format!("Akcja „{}”: brak tytułu",a.name))}
-@@ -3018,7 +3033,7 @@ impl Workspace{
+@@ -3018,7 +3057,7 @@ impl Workspace{
          for (i,k) in self.state.mission.kingdoms.iter().enumerate(){push(TextKey::KingdomName{owner:i as u8+1},k.name.clone());push(TextKey::KingdomLeader{owner:i as u8+1},k.leader.clone());}
          if self.state.mission.conversation_error.is_some(){return Err("Nie można bezpiecznie wyeksportować uszkodzonych rozmów".into())}
          for c in &self.state.mission.conversations{for p in &c.phrases{push(TextKey::Phrase{talk:c.name.clone(),index:p.index},p.text.clone());}}
