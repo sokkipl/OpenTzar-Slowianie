@@ -1,0 +1,101 @@
+name: TEST37-38 TLS settlement rejoin TV and ranked regression
+on:
+  push:
+    paths: ['.github/workflows/tls37.yml']
+    branches: ['test/online-37-38']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          python Online37/server.py
+          (cd Online03 && go test -race -count=1 . && go build -o ../server .)
+          python -u Online29/lifecycle.py
+          rm -rf state29 restored29
+          python -u - <<'PY'
+          from pathlib import Path
+          src=Path('Online29/lifecycle.py').read_text().split('\ntry:\n    boot(True)')[0]
+          exec(src.replace("Mode='ranked'","Mode=mode37"))
+          def one(n,ranked):
+           global mode37
+           mode37='ranked' if ranked else 'normal'
+           before=snapshot()
+           ps=match(0,n)
+           for _ in range(25):
+            for p in ps:p.step()
+           rows=request(15,'tv21',Session=tokens[15])
+           assert len(rows)==1 and rows[0]['Delay']==(300 if ranked else 0),rows
+           tv=connect();tf=tv.makefile('rb')
+           write(tv,dict(Action='spectate',Match=rows[0]['Match'],Session=tokens[15],Nick='Readiness15'))
+           h=read(tf)
+           while h[0]==-21 and not ranked:h=read(tf)
+           if ranked:assert h[0]==-21 and h[1]>=290,h
+           else:assert h[3]=='watch'
+           # Disconnect a player and restore the same seat from the complete prefix.
+           old=ps[0];old.close()
+           for _ in range(4):
+            for p in ps[1:]:p.step()
+           back=Seat(0,n,'back')
+           back.h=read(back.f)
+           assert old.h[:3]==back.h[:3] and back.h[5]>=30,back.h[:3]
+           for t in range(back.h[5]):assert read(back.f)[0]==t
+           back.ack(back.h[5]);ps[0]=back
+           for p in ps:p.step()
+           team=1 if ranked else 2
+           losers=[p for p in ps if (p.h[2]-1)//n+1==team]
+           def vote(p):write(p.s,dict(Tick=back.h[5],Surrender37=True))
+           for i,p in enumerate(losers):
+            vote(p);vote(p)
+            if i+1<n:
+             for q in losers:
+              z=read(q.f)
+              while z[0]>=0:q.ack(z[0]+1);z=read(q.f)
+              assert z==[-37,i+1,n],z
+             for q in ps:assert q.step()[0]>=0
+           for p in ps:
+            z=read(p.f)
+            while z[0]>=0:z=read(p.f)
+            assert z==[-38,3-team],z
+            p.close()
+           frames=0
+           while True:
+            z=read(tf)
+            if z[0]==-38:break
+            if z[0]==-21:continue
+            if len(z)>3 and z[3]=='watch':continue
+            assert z[0]==frames,z[0]
+            frames+=1
+           assert z==[-38,3-team] and frames>=30
+           tf.close();tv.close()
+           time.sleep(.35)
+           assert not request(15,'tv21',Session=tokens[15])
+           assert request(0,'back',Session=tokens[0])==[-3]
+           after=snapshot()
+           for p in ps:
+            k='readiness'+str(p.id)
+            b,a=before[k],after[k]
+            win=p not in losers
+            assert a['Leaves']==b['Leaves'] and a['BanUntil']==b['BanUntil']
+            assert a['Score']['W']==b['Score']['W']+int(ranked and win)
+            assert a['Score']['L']==b['Score']['L']+int(ranked and not win)
+            assert (a['Score']['Elo']>b['Score']['Elo'] if win else a['Score']['Elo']<b['Score']['Elo']) if ranked else a['Score']['Elo']==b['Score']['Elo']
+            assert len(a.get('History') or [])==len(b.get('History') or [])+1
+            assert any(r['Match']==rows[0]['Match'] and r['Won']==win for r in a['History'])
+           print('PASS37',mode37,n,'v',n,'rejoin, vote, winner',3-team,'TV frames',frames,'score and history')
+          try:
+           boot(True);create();stop();boot()
+           tokens=[request(i,'login')['Session'] for i in range(16)]
+           for n in range(1,5):
+            for ranked in (False,True):one(n,ranked)
+           before=snapshot();stop();boot();assert before==snapshot()
+           print('PASS38 after restart')
+          finally:
+           if proc is not None:stop()
+          PY
