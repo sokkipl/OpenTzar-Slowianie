@@ -12,9 +12,12 @@ fn editor20_held_book_player_order() {
         sim.objects[0].contents.push(j);
     }
     let learn=|j|Request::command("item_learn_book",vec![j]);
+    // sync() restores an empty mage mana pool to 100. Use a mundane holder first.
+    m.objects[0].class=class::PEON;
     sim.objects[0].max_mana=0;
     assert!(issue(&mut sim,&mut m,&g,&lib,&c,&learn(1)).is_err());
     assert_eq!(sim.objects[0].contents,vec![1,2]);
+    m.objects[0].class=class::MAGE;
     sim.objects[0].max_mana=100;
     sim.objects[0].mana=0;
     issue(&mut sim,&mut m,&g,&lib,&c,&learn(1)).unwrap();
