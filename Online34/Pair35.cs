@@ -34,8 +34,14 @@ class Pair35 {
      if(box.ShowDialog()!=DialogResult.OK)return 0;
      src=Path.GetDirectoryName(box.FileName);
     }
-    foreach(string f in new[]{"Tzar.exe","images.wdt","data.wdt","local.wdt","terrains.wdt"})
-     if(!File.Exists(Path.Combine(src,f)))throw new IOException("Brak pliku "+f+" w folderze gry.");
+    if(!File.Exists(Path.Combine(src,"Tzar.exe")))throw new IOException("Wskaż oryginalny plik Tzar.exe.");
+    // Keep the installation root for --source. GameAssets resolves its own archives.
+    if(File.Exists(Path.Combine(src,"Packs","images.wdt")))
+     Console.WriteLine("TEST35 FIX1 - wykryto Packs\\images.wdt");
+    else if(File.Exists(Path.Combine(src,"images.wdt")))
+     Console.WriteLine("TEST35 FIX1 - wykryto images.wdt obok Tzar.exe");
+    else
+     Console.WriteLine("TEST35 FIX1 - weryfikacja archiwow przez silnik gry.");
    }
    dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenTzar","TEST35",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Process.GetCurrentProcess().Id);
    Directory.CreateDirectory(dir);
