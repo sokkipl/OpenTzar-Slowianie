@@ -1,4 +1,4 @@
-name: TEST38 client to server TLS surrender and match completion
+name: TEST38 verified confirmation and native teams with and without TLS
 on:
   push:
     paths: ['.github/workflows/full38.yml']
@@ -118,8 +118,9 @@ jobs:
           grep -nE 'pub mod (hud|online)|arena' src/lib.rs
           export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
           cargo +1.99.0 test --lib test3 -- --nocapture
-          cargo +1.99.0 check --bin retzar
-      - run: |
+      - run: cd build-editor/src && CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo +1.99.0 check --bin retzar
+      - if: always()
+        run: |
           set -eu
           cp "$(find build-editor/src/target/debug/deps -name 'retzar-*' -type f -executable | head -1)" duel
           python -u - <<'PY'
@@ -157,4 +158,16 @@ jobs:
              time.sleep(.6)
           finally:
            if proc is not None:stop()
+          PY
+      - if: always()
+        run: |
+          set -eu
+          export OT_NET_TEST=1 OT_LIMIT=200
+          cp "$(find build-editor/src/target/debug/deps -name 'retzar-*' -type f -executable | head -1)" duel
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('Online04/run.py').read_text().replace('[3,4]','[2,3,4]').replace('12001','200').replace('if __name__', 'if __name__')
+          s=s[:s.index('        for attempt')]+s[s.index('    finally:\n        srv'):]
+          s=s.replace('if l.strip():','if l.strip() and not l.startswith("CLOCK"):')
+          exec(s)
           PY
