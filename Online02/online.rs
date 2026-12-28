@@ -245,6 +245,13 @@ pub fn frame(sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectL
  result
 }
 
+// Drain a burst in order, never predict frames or fast-forward live TV.
+pub fn buffered_live28()->bool {
+    NET.lock().unwrap().as_ref().is_some_and(|s| {
+        s.slot!=0 && s.token!="watch" && !s.voted && s.failed.is_none()
+        && s.reconnect.is_none() && s.tick>=s.replay && s.buf.contains(&10)
+    })
+}
 pub fn replaying()->bool{
  NET.lock().unwrap().as_ref().is_some_and(|s|s.tick<s.replay||s.token=="watch"&&(s.tv.fast||s.tick<s.tv.seek))
 }

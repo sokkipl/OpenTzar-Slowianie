@@ -107,13 +107,16 @@ edit(p,'            let had_orders = !requests.is_empty();\n            for requ
                         super::mission::post(&mut world.resource_mut::<MissionUi>(),line,now);
                     }
                 }
-                for _ in 0..32 {
+                let catchup_start=std::time::Instant::now();
+                for pass in 0..32 {
                 if let Err(e)=retzar::online::frame(&mut sim,&mut scene.mission,&mut scene.grid,&scene.library,&game.gameplay,std::mem::take(&mut requests)){
                     let now=world.resource::<Time>().elapsed_secs();
                     super::mission::post(&mut world.resource_mut::<MissionUi>(),format!("Online: {e}. ESC - wyjdź z meczu"),now);
                     break;
                 }
-                if !retzar::online::replaying(){break;}
+                if !retzar::online::replaying() && (pass>=3
+                    || catchup_start.elapsed()>=std::time::Duration::from_millis(8)
+                    || !retzar::online::buffered_live28()){break;}
                 }
             }
             if online && sim.ticks!=before_frame && sim.ticks%100==0 {

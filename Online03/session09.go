@@ -110,6 +110,8 @@ func run25(q []*player,g *game10,release func()){
  if g!=nil{g.open21();defer g.publish21(true)}
  review22:=start22(g)
  defer review22.stop()
+ var pacing pace28
+ if g!=nil{defer pacing.report(len(q)/2,g.ranked)}
  tick:=0
  future:=map[int][]any{}
  hashes:=map[int]string{}
@@ -250,16 +252,7 @@ func run25(q []*player,g *game10,release func()){
    }
   }
   if !active||end>=0&&tick>end+1800{return}
-  // Only pace live matches against fresh, advancing acknowledgements.
-  // Never wait on absent seats, reconnect heartbeats or a stalled client.
-  if g!=nil&&end<0{
-   lag:=false
-   for i:=range seats{
-    s:=&seats[i]
-    if s.p!=nil&&!s.ai&&tick-s.last>20&&time.Since(s.progress)<2*time.Second{lag=true;break}
-   }
-   if lag{continue}
-  }
+  if g!=nil&&end<0&&pacing.pause(seats,tick,time.Now()){continue}
   batch:=future[tick]
   if batch==nil{batch=[]any{}}
   line,err:=json.Marshal([]any{tick,batch,status})
