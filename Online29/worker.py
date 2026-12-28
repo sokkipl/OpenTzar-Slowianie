@@ -3,7 +3,7 @@ import hashlib, json, os, socket, statistics, subprocess as sp, time
 from pathlib import Path
 root=Path.cwd()
 node=int(os.environ['NODE'])
-import delay,outage,re
+import delay,outage,netem
 interruptions={0:2,12:8,36:15,64:35}
 links={}
 loss={5:3,6:7}.get(node)
@@ -129,7 +129,8 @@ def work():
             if command.startswith(b'restore') and loss:
                 stats=sp.check_output(['sudo','bash','Online29/loss.sh','stop'],text=True)
                 print('LOSS29',loss,stats)
-                dropped=sum(map(int,re.findall(r'dropped (\d+)',stats)))
+                sent,dropped=netem.loss_stats(stats)
+                print('NETEM29 sent/dropped',sent,dropped)
                 assert dropped>0
             if command==b'restore\n':delay.slow.clear()
         for i,(p,f) in jobs.items():
