@@ -48,7 +48,11 @@ func client(host,ca,source string,harness bool){
    k,e:=r.ReadSlice(10);if e!=nil||string(k)!=secret+"\n"{return}
    b,e:=r.ReadSlice(10);if e!=nil{return}
    c.SetReadDeadline(time.Time{})
-   remote:=dial();defer remote.Close()
+   // Match the desktop bridge. A failed TLS retry must not terminate the
+   // client process: closing this connection triggers the existing retry timer.
+   remote,err:=tls.DialWithDialer(&net.Dialer{Timeout:8*time.Second},"tcp",host,cfg)
+   if err!=nil{return}
+   defer remote.Close()
    if string(b)==fmt.Sprintf("[\"OT09\",%d]\n",a.Size){
     if json.NewEncoder(remote).Encode(a)!=nil{return}
    }else if strings.HasPrefix(string(b),"[\"resume09\","){remote.Write(b)}else{return}
