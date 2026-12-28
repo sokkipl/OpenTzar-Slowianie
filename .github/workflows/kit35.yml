@@ -1,0 +1,42 @@
+name: TEST35 local kit V6 WebView2 and TLS
+on:
+  push:
+    branches: ['test/online-34-35']
+    paths: ['Online34/**','.github/workflows/kit35.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launcher:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        seat: [1]
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e1c66d217850a29cd22df5a9b039015445e7166
+          sparse-checkout: diagnostics/editor-public
+          persist-credentials: false
+          path: stable
+      - name: Prepare local folder using verified existing runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: |
+          gh run download 52272816422 -n OpenTzar-TEST30-V6 -D core
+          if($LASTEXITCODE){throw 'runtime missing'}
+          python Online34/prepare.py
+          if($LASTEXITCODE){throw 'build inputs'}
+          Get-ChildItem core -Recurse -File | Sort-Object FullName | ForEach-Object { Write-Output ("HASH35 "+(Get-FileHash $_.FullName).Hash+" "+[IO.Path]::GetRelativePath("$PWD\core",$_.FullName)) }
+      - name: Launch two players and one TV session over loopback
+        run: |
+          Set-Location core
+          ./START_TEST35.cmd check
+          if($LASTEXITCODE){throw 'local kit failed'}
