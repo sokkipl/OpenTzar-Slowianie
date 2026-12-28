@@ -1,0 +1,5 @@
+WMP-1.7.20 • Edytor map i księgi
+• Zaznacz jednostkę i naciśnij F2, żeby zmienić jej nazwę. Puste pole przywraca nazwę domyślną.
+• Zaznacz grupę i użyj R lub Shift+R. Ctrl+Z cofa cały obrót.
+• Obsługa polskich liter w nazwach i tekstach map w kodowaniu Windows-1250 oraz wcześniejszym zapisie OpenTzar.
+• W ekwipunku jednostki z pulą many użyj Ctrl+LPM na księdze, żeby nauczyć się nowego zaklęcia. Udana nauka zużywa księgę. Zwykły LPM nadal pozwala wybrać cel czaru.

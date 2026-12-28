@@ -1,0 +1,708 @@
+diff --git a/src/assets.rs b/src/assets.rs
+index b3ee2e9..722371b 100644
+--- a/src/assets.rs
++++ b/src/assets.rs
+@@ -466,3 +466,39 @@ mod tests {
+         );
+     }
+ }
++
++// Only scenario fields use this codec. Archive INIs and engine keys keep their own codec.
++fn polish_map() -> bool {
++    crate::lang::current()==Language::Polish || crate::lang::installation()==Some(Language::Polish)
++}
++pub fn map_text(data:&[u8])->String {
++    decode_map(data,polish_map())
++}
++fn decode_map(data:&[u8],pl:bool)->String {
++    if !pl || std::str::from_utf8(data).is_ok() ||
++        data.windows(2).any(|w|w[0]==0x81 && (0xa0..=0xaf).contains(&w[1])) {
++        return legacy_text(data);
++    }
++    legacy_text(&normalize_polish_native_text(data.to_vec()))
++}
++pub fn map_bytes(text:&str)->Vec<u8>{
++    encode_map(text,polish_map())
++}
++fn encode_map(text:&str,pl:bool)->Vec<u8>{
++    if !pl || !text.chars().any(|c|BEYOND.contains(&c)){return legacy_bytes(text);}
++    let bytes:Option<Vec<u8>>=text.chars().map(|c|BEYOND.iter().position(|&x|x==c)
++        .map(|i|POLISH_BYTES[i]).or_else(||legacy_byte(c))).collect();
++    if let Some(b)=bytes && decode_map(&b,true)==text{return b;}
++    legacy_bytes(text)
++}
++#[test]
++fn editor_fix20_polish_codec(){
++    let letters:String=BEYOND.iter().copied().collect();
++    assert_eq!(encode_map(&letters,true),POLISH_BYTES.to_vec());
++    assert_eq!(decode_map(&POLISH_BYTES,true),letters);
++    let sample="Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ";
++    for b in [legacy_bytes(sample),sample.as_bytes().to_vec(),encode_map(sample,true)]{
++        assert_eq!(decode_map(&b,true),sample);
++    }
++    assert_eq!(decode_map(&[0xe6,0xf1],false),"æñ");
++}
+diff --git a/src/dialogue.rs b/src/dialogue.rs
+index 5ef37b5..3352a76 100644
+--- a/src/dialogue.rs
++++ b/src/dialogue.rs
+@@ -6,7 +6,7 @@
+ //! (from 1), u16 speaker (object id), u8 start flag, name, condition, action, an
+ //! custom icon file, voice file, text, u16 link count and that many u16 indices
+ //! of the phrases that may follow.
+-use crate::{Result, assets::legacy_text, invalid};
++use crate::{Result, assets::map_text, invalid};
+ use serde::{Deserialize, Serialize};
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+@@ -58,7 +58,7 @@ impl Reader<'_> {
+             .iter()
+             .position(|&b| b == 0)
+             .ok_or_else(|| invalid("unterminated conversation text"))?;
+-        let text = legacy_text(&rest[..len]);
++        let text = map_text(&rest[..len]);
+         self.at += len + 1;
+         Ok(text)
+     }
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 36ca04f..9f7cb1d 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -38,7 +38,7 @@ enum Action{
+     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
+     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),TerrainSubgroup(usize),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
+-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),ObjectIdentity,UnitLevel,CampaignCarry,InitialInventory,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,AuditMap,SearchObject,Equalize,ResourcePresets,AdvancedRule,RuleCondition,MapLabels,MapAuthor,KingdomLabels,ForestOptions,ScriptInspector,CreateConversation,EditConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
++    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),RenameUnit,ObjectIdentity,UnitLevel,CampaignCarry,InitialInventory,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,AuditMap,SearchObject,Equalize,ResourcePresets,AdvancedRule,RuleCondition,MapLabels,MapAuthor,KingdomLabels,ForestOptions,ScriptInspector,CreateConversation,EditConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+ }
+ #[derive(Clone,Copy)]
+ struct Rect{x:i32,y:i32,w:i32,h:i32}
+@@ -391,7 +391,7 @@ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as
+ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
+     match i{
+             0=>vec![("Generator map...",Action::Generate),("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Ostatnie mapy...",Action::Recent),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
+-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
++            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
+             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Znajdź obiekt...",Action::SearchObject),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+             3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+             _=>vec![("Sterowanie",Action::Help)],
+@@ -460,10 +460,10 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+     }
+     if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();e.selected_trees.clear();}
+     if !matches!(a,Action::Menu(_)){e.popup=None;}
+-    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)){
++    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)){
+         e.pan_mode=false;e.pan_drag=None;
+     }
+-    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
++    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
+         e.brush=Brush::Select;hide_paste_preview(w,e);e.status="Anulowano wstawianie; schowek zachowany.".into();
+     }
+     match a{
+@@ -993,7 +993,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         Action::Mini=>{e.show_minimap=!e.show_minimap;}
+         Action::CloseDialog=>{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}
+         Action::RadiusSet(r)=>{e.radius=r;}
+-        Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)=>{
++        Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)=>{
+             let owner=file_dialog::owner(w);
+             let result=(||->Result<_>{
+                 if e.group.len()>1{return Err("Wskaż jeden obiekt".into());}
+@@ -1005,6 +1005,19 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     let Some(path)=path else{return Ok(None);};
+                     if !path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("bmp"))||fs::metadata(&path)?.len()>1024*1024{return Err("Wymagany plik BMP do 1 MB".into());}
+                     e.edit.propose_import_portrait(id,size,fs::read(path)?)?
++                }else if matches!(a,Action::RenameUnit){
++                    if !e.edit.state.mission.objects.iter().any(|o|o.id==id&&world::class::is_unit(o.class)){
++                        return Err("Zaznacz jedną jednostkę".into());
++                    }
++                    let mut value=e.edit.object_identity(id)?;
++                    match native_dialog::campaign_text(owner,"Zmień nazwę jednostki","Nazwa (do 31 bajtów). Puste pole przywraca nazwę domyślną.",&value.name,false){
++                        native_dialog::Dialog::Accepted(name) if name.trim()!=value.name=>{
++                            value.name=name.trim().to_owned();
++                            e.edit.propose_identity(id,&value)?
++                        }
++                        native_dialog::Dialog::Unavailable=>return Err("Okno nazwy niedostępne".into()),
++                        _=>return Ok(None),
++                    }
+                 }else if matches!(a,Action::ObjectIdentity){
+                     let old=e.edit.object_identity(id)?;
+                     let small=e.edit.portrait_choices(48)?;let large=e.edit.portrait_choices(96)?;
+@@ -1350,9 +1363,7 @@ fn placement_variant(e:&Editor,nation:u8,id:usize)->u8{
+     read().unwrap_or(0)
+ }
+ fn rotate_selection(w:&mut World,e:&mut Editor,right:bool){
+-    let result=(||->Option<(u16,u16)>{
+-        if e.group.len()>1{return None;}
+-        let id=e.selected?;
++    let turn=|id:u16|->Option<(u16,u16)>{
+         let o=e.edit.state.mission.objects.iter().find(|o|o.id==id)?;
+         if !world::class::is_unit(o.class){return None;}
+         let lib=&e.opened.as_ref()?.library;
+@@ -1364,10 +1375,23 @@ fn rotate_selection(w:&mut World,e:&mut Editor,right:bool){
+         let columns=u32::from_le_bytes(raw.get(4..8)?.try_into().ok()?)as usize;
+         let variant=rotated_column(o.variant,columns,right)?;
+         Some((id,variant))
++    };
++    let ids=if e.group.len()>1{e.group.clone()}else{e.selected.into_iter().collect()};
++    let turns:Vec<_>=ids.iter().copied().filter_map(turn).collect();
++    if turns.is_empty(){e.status="Zaznacz jednostki z obrotem w 8 kierunkach.".into();return;}
++    let result=(||->Result<_>{
++        let next=e.edit.propose_rotations(&turns)?;
++        let rendered=prepare(&e.assets,&next,&e.stem)?;
++        Ok((next,rendered))
+     })();
+-    if let Some((id,variant))=result{
+-        apply(w,e,Edit::RotateUnit{id,variant});
+-    }else{e.status="Zaznacz jedną jednostkę z obrotem w 8 kierunkach.".into();}
++    match result{
++        Ok((next,rendered))=>{
++            e.edit.commit(next);swap_scene(w,e,rendered);
++            e.dirty=true;e.status=format!("Obrócono: {}. Pominięto: {}.",turns.len(),ids.len()-turns.len());
++        }
++        Err(err)=>e.status=format!("Odrzucono obrót: {err}"),
++    }
++    e.ui_dirty=true;
+ }
+ fn rotated_column(old:u16,columns:usize,right:bool)->Option<u16>{
+     if columns<8||columns%8!=0||columns>256{return None;}
+@@ -1508,7 +1532,7 @@ fn toolbar_help(a:Action)->Option<&'static str>{Some(match a{
+     Action::Undo=>"Cofnij (Ctrl+Z)",Action::Redo=>"Ponów (Ctrl+Y)",
+     Action::Fit=>"Pokaż całą mapę (Home)",Action::Help=>"Sterowanie edytorem",
+     Action::OwnerPick(_)=>"Wybierz gracza (kolor nie zmienia nacji obiektu)",
+-    Action::RotateLeft=>"Obróć w lewo (jednostka lub wariant wstawianego obiektu)",Action::Rotate=>"Obróć w prawo (jednostka lub wariant wstawianego obiektu)",
++    Action::RotateLeft=>"Obróć w lewo (jednostki lub wariant wstawianego obiektu)",Action::Rotate=>"Obróć w prawo (jednostki lub wariant wstawianego obiektu)",
+     Action::RadiusSet(_)=>"Rozmiar pędzla terenu",_=>return None,
+ })}
+ fn update(w:&mut World){
+@@ -1532,6 +1556,7 @@ fn update(w:&mut World){
+         if ctrl&&keys.just_pressed(KeyCode::KeyV){a.push(Action::Paste);}
+         if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::DuplicateSelection);}
+         if keys.just_pressed(KeyCode::Delete){a.push(Action::Delete);}
++        if keys.just_pressed(KeyCode::F2){a.push(Action::RenameUnit);}
+         if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
+         if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
+         if keys.just_pressed(KeyCode::KeyR)||keys.just_pressed(KeyCode::Tab){a.push(if shift{Action::RotateLeft}else{Action::Rotate});}
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 3bfc81b..33b8838 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -917,7 +917,7 @@ pub fn remove_trigger(owner:isize,choices:&[(String,String)])->Dialog<String>{
+ // Native campaign forms use the same validated WCM model as the engine.
+ use retzar::world::editor_catalog::campaign::{Draft,MAX_BYTES};
+ use std::path::{Path,PathBuf};
+-fn campaign_text(owner:isize,title:&str,label:&str,old:&str,multi:bool)->Dialog<String>{
++pub(super) fn campaign_text(owner:isize,title:&str,label:&str,old:&str,multi:bool)->Dialog<String>{
+     let mut f=Form{title:title.into(),w:360,h:if multi{176}else{106},controls:vec![]};
+     f.label([8,8,344,28],label);
+     f.add(6100,[8,40,344,if multi{104}else{14}],"",if multi{Kind::MultiText(old.into())}else{Kind::Text(old.into())});
+diff --git a/src/frontend/mission.rs b/src/frontend/mission.rs
+index eeabc2c..abbd44c 100644
+--- a/src/frontend/mission.rs
++++ b/src/frontend/mission.rs
+@@ -278,6 +278,12 @@ fn item_click(ui: &mut MissionUi, scene: &super::scene::Scene, j: usize, right:
+         retzar::world::class::ITEM_PLUSPLUS | retzar::world::class::ITEM_SCROLL
+     );
+     let order = if right { "item_drop" } else { "item_use" };
++    if !right && ctrl && o.class==class::ITEM_MAGIC {
++        ui.target_order=None;
++        ui.hud.inspected_content=None;
++        ui.requests.push(retzar::gameplay::Request::command("item_learn_book",vec![j]));
++        return;
++    }
+     if ctrl || (!right && instant) {
+         ui.requests.push(retzar::gameplay::Request {
+             order: if right { order } else { "item_use_instant" }.into(),
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index ed385fe..31d2d50 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -3536,7 +3536,7 @@ fn issue_as(
+         mark_item(sim, m, j);
+         return Ok(String::new());
+     }
+-    if c.action(&req.order).starts_with("item_") {
++    if req.order=="item_learn_book" || c.action(&req.order).starts_with("item_") {
+         return item_command(sim, m, g, lib, c, req);
+     }
+     let _profile = (!script && !req.append && req.target.is_none() && req.cell.is_some()
+@@ -12278,6 +12278,26 @@ fn consume(sim: &mut Simulation, m: &mut MissionWorld, j: usize) {
+     sim.gameplay.actors[j] = Default::default();
+     m.objects[j].flags = (m.objects[j].flags & !FLAG_HELD) | FLAG_INACTIVE;
+ }
++fn learn_from_inventory(known:&mut Vec<u8>,spell:u8,mana:bool,native:bool)->std::result::Result<(),String>{
++    let key=world::spell_key(spell).ok_or("Nieznane zaklęcie")?;
++    if !mana{return Err("Jednostka nie ma puli many".into());}
++    if native || known.iter().any(|&s|world::spell_key(s)==Some(key)){
++        return Err("Jednostka już zna to zaklęcie".into());
++    }
++    known.push(spell);
++    Ok(())
++}
++#[test]
++fn editor_fix20_book_learning(){
++    let mut known=vec![];
++    assert!(learn_from_inventory(&mut known,2,false,false).is_err());
++    assert!(learn_from_inventory(&mut known,2,true,true).is_err());
++    assert!(learn_from_inventory(&mut known,255,true,false).is_err());
++    assert!(known.is_empty());
++    learn_from_inventory(&mut known,2,true,false).unwrap();
++    assert!(learn_from_inventory(&mut known,2,true,false).is_err());
++    assert_eq!(known,vec![2]);
++}
+ /// Book (0x4640f0). Without a target the holder learns the spell when it has
+ /// a mana pool and does not know it, and the book is spent. With a target a
+ /// full book casts for free, spends a charge and empties its mana; a book
+@@ -12298,10 +12318,7 @@ fn read_book(
+     let spell = item.byte(96);
+     let key = item.spell_key().ok_or("Libro non riconosciuto")?;
+     if target.is_none() && cell.is_none() {
+-        if sim.objects[i].max_mana == 0 || knows_spell(sim, m, c, lib, i, key) {
+-            return Err("Questa unità non può imparare l'incantesimo".into());
+-        }
+-        sim.gameplay.actors[i].spells.push(spell);
++        learn_from_inventory(&mut sim.gameplay.actors[i].spells,spell,sim.objects[i].max_mana>0,c.permitted(key,&m.objects[i],lib))?;
+         consume(sim, m, j);
+         return Ok(());
+     }
+@@ -12450,6 +12467,15 @@ fn item_command(
+     if holder.is_some_and(|i| !m.controls(m.objects[i].owner)) {
+         return Err("L'inventario non appartiene al tuo regno".into());
+     }
++    if req.order=="item_learn_book" || (req.order=="item_use_instant" && m.objects[j].class==class::ITEM_MAGIC) {
++        let i=holder.ok_or("Księga musi być w ekwipunku")?;
++        if m.objects[j].class!=class::ITEM_MAGIC || !sim.objects[i].contents.contains(&j) ||
++            !alive(&m.objects[i]) || !class::is_unit(m.objects[i].class) {
++            return Err("Wskaż księgę w ekwipunku jednostki".into());
++        }
++        read_book(sim,m,g,lib,c,i,j,None,None)?;
++        return Ok("Nauczono się zaklęcia".into());
++    }
+     let action = c.action(&req.order);
+     // The inventory's click, Ctrl+click and right click (vt+0x2b4,
+     // vt+0x2b8, `item_use_instant` at 0x4a1c58) use or drop any item,
+diff --git a/src/hud.rs b/src/hud.rs
+index 3a7a73b..e4119a3 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -2891,7 +2891,9 @@ pub fn widgets(
+             if let Some(o) = mission.objects.get(index) {
+                 add(
+                     layout.command(slot),
+-                    library.label(o),
++                    if o.class==crate::world::class::ITEM_MAGIC {
++                        format!("{} · Ctrl+LPM: nauka · LPM: rzuć",library.label(o))
++                    }else{library.label(o)},
+                     HudAction::InspectContent(index),
+                     checked == Some(index),
+                 );
+diff --git a/src/scenario.rs b/src/scenario.rs
+index bf7ac07..d322e92 100644
+--- a/src/scenario.rs
++++ b/src/scenario.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     Result,
+-    assets::{Ini, legacy_text},
++    assets::{Ini, map_text},
+     hpfs::Container,
+     invalid,
+     map::MapGrid,
+@@ -167,7 +167,7 @@ fn story_order(missions: Vec<Scenario>, next: &[Vec<String>]) -> Vec<Scenario> {
+ /// A text of the map files, in the language of the moment.
+ fn description(c: &Container, name: &str) -> String {
+     c.get(name)
+-        .map(|d| crate::lang::mission_text(legacy_text(&d).trim_end_matches('\0').trim()))
++        .map(|d| crate::lang::mission_text(map_text(&d).trim_end_matches('\0').trim()))
+         .unwrap_or_default()
+ }
+ fn scenario_bitmap(c:&Container,name:&str)->Option<crate::bitmap::Bitmap>{
+@@ -187,7 +187,7 @@ fn scenario(
+         .name;
+     let grid = MapGrid::read(c, header)?;
+     let bytes = c.get(header)?;
+-    let title = legacy_text(
++    let title = map_text(
+         bytes
+             .get(0x56..0x96)
+             .unwrap_or(&[])
+diff --git a/src/script.rs b/src/script.rs
+index 116d35a..2018616 100644
+--- a/src/script.rs
++++ b/src/script.rs
+@@ -11,7 +11,7 @@
+ //! (kinds 0–27) are what rules run; rules hold a condition (an expression,
+ //! see [`expr`]) and the names of their actions. The runtime is in
+ //! `gameplay::scripting`.
+-use crate::{Result, assets::legacy_text, invalid};
++use crate::{Result, assets::map_text, invalid};
+ use serde::{Deserialize, Serialize};
+ 
+ pub mod audit;
+@@ -218,7 +218,7 @@ pub struct Quest {
+ /// The id of an objective: `h = h * 5 + c` over the signed bytes of the
+ /// action's name.
+ pub fn quest_id(name: &str) -> i32 {
+-    crate::assets::legacy_bytes(name)
++    crate::assets::map_bytes(name)
+         .iter()
+         .fold(0i32, |h, &c| h.wrapping_mul(5).wrapping_add(c as i8 as i32))
+ }
+@@ -240,7 +240,7 @@ fn records(data: &[u8], count: u16) -> Result<Vec<(String, u16, &[u8])>> {
+         let head = data
+             .get(at..at + 36)
+             .ok_or_else(|| invalid("Record di script troncato"))?;
+-        let name = legacy_text(head[..32].split(|b| *b == 0).next().unwrap_or_default());
++        let name = map_text(head[..32].split(|b| *b == 0).next().unwrap_or_default());
+         let kind = u16::from_le_bytes([head[32], head[33]]);
+         let len = u16::from_le_bytes([head[34], head[35]]) as usize;
+         let body = data
+@@ -286,7 +286,7 @@ impl Reader<'_> {
+         let s = &rest[..n];
+         let start = s.iter().position(|&b| b > 0x20).unwrap_or(s.len());
+         let end = s.iter().rposition(|&b| b > 0x20).map_or(start, |e| e + 1);
+-        Ok(legacy_text(&s[start..end]))
++        Ok(map_text(&s[start..end]))
+     }
+     fn selector(&mut self) -> Result<Selector> {
+         let by_class = self.u8()? != 0;
+diff --git a/src/world.rs b/src/world.rs
+index 5dc845f..fc0732f 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -348,7 +348,7 @@ fn word(d: &[u8], at: usize) -> Result<u16> {
+     ))
+ }
+ fn string(d: &[u8]) -> String {
+-    legacy_text(d.split(|b| *b == 0).next().unwrap_or_default())
++    crate::assets::map_text(d.split(|b| *b == 0).next().unwrap_or_default())
+         .trim()
+         .to_owned()
+ }
+@@ -2125,7 +2125,7 @@ impl ObjectLibrary {
+     }
+     pub fn item_description(&self, o: &MapObject) -> String {
+         if o.class == class::ITEM_SCROLL {
+-            return legacy_text(
++            return crate::assets::map_text(
+                 o.data
+                     .get(96..)
+                     .unwrap_or(&[])
+diff --git a/src/world/editor_catalog/campaign.rs b/src/world/editor_catalog/campaign.rs
+index 3f16c5c..964555f 100644
+--- a/src/world/editor_catalog/campaign.rs
++++ b/src/world/editor_catalog/campaign.rs
+@@ -2,7 +2,7 @@
+ //! Existing WMP payloads are preserved verbatim. Unknown WCM metadata is
+ //! not silently discarded; such archives remain read-only in this candidate.
+ use super::{hpfs,save,triggers,workspace::Workspace};
+-use crate::{assets::{Ini,legacy_bytes,legacy_text},hpfs::Container,script::{self,Action,Script},Result};
++use crate::{assets::{Ini,map_bytes,map_text},hpfs::Container,script::{self,Action,Script},Result};
+ use std::{collections::{BTreeMap,BTreeSet},path::Path,fs,io};
+ 
+ pub const MAX_MISSIONS:usize=128;
+@@ -25,8 +25,8 @@ fn normalize(path:&str)->String{path.replace('\\',"/").to_ascii_lowercase()}
+ fn mission_path(name:&str)->String{format!("maps/{name}.wmp").to_ascii_lowercase()}
+ fn encoded(text:&str,max:usize)->Result<Vec<u8>>{
+     if text.contains('\0')||text.chars().count()>max{return Err("Nieprawidłowa długość opisu".into());}
+-    let bytes=legacy_bytes(text);
+-    if legacy_text(&bytes)!=text{return Err("Opis nie mieści się w kodowaniu Tzara".into());}
++    let bytes=map_bytes(text);
++    if map_text(&bytes)!=text{return Err("Opis nie mieści się w kodowaniu Tzara".into());}
+     Ok(bytes)
+ }
+ fn inspect(raw:&[u8])->Result<(String,String,usize,Script)>{
+@@ -38,8 +38,8 @@ fn inspect(raw:&[u8])->Result<(String,String,usize,Script)>{
+     let member=|suffix:&str|a.files.get(format!("{base}.{suffix}").as_bytes()).map(|m|m.data.as_slice()).unwrap_or(&[]);
+     let header=member("header");
+     if header.len()<0x96{return Err("Niepełny nagłówek misji".into());}
+-    let title=legacy_text(header[0x56..0x96].split(|&b|b==0).next().unwrap_or(&[])).trim().to_owned();
+-    let description=legacy_text(member("description")).trim_end_matches('\0').to_owned();
++    let title=map_text(header[0x56..0x96].split(|&b|b==0).next().unwrap_or(&[])).trim().to_owned();
++    let description=map_text(member("description")).trim_end_matches('\0').to_owned();
+     let parsed=Script::parse(script::counts(header),member("events"),member("actions"),member("rules"))?;
+     if c.entries.iter().filter(|e|e.name.to_ascii_lowercase().ends_with(".header")).count()!=1{return Err("Wymagana pojedyncza mapa WMP".into());}
+     if parsed.rules.iter().any(|r|r.actions.iter().any(|n|parsed.action(n).is_none())){return Err("Misja ma nierozwiązane odwołanie do akcji".into());}
+@@ -206,10 +206,10 @@ impl Draft{
+         if raw.len()>MAX_BYTES+8*1024*1024{return Err("Kampania przekracza limit edytora".into());}
+         let archive=hpfs::read(raw)?;
+         let c=Container::from_bytes(raw.to_vec())?;
+-        let description=legacy_text(&c.get("MAPS/campaign description.ini")?).trim_end_matches('\0').to_owned();
++        let description=map_text(&c.get("MAPS/campaign description.ini")?).trim_end_matches('\0').to_owned();
+         let index=c.get("MAPS/maps.ini")?;
+         let ini=Ini::parse(&index);
+-        let text=legacy_text(&index);
++        let text=map_text(&index);
+         let mut entries=Vec::new();let mut section=false;
+         for line in text.trim_end_matches('\0').lines().map(str::trim){
+             if line.is_empty()||line.starts_with(';'){continue;}
+diff --git a/src/world/editor_catalog/conversations.rs b/src/world/editor_catalog/conversations.rs
+index 7f7007d..9877ea1 100644
+--- a/src/world/editor_catalog/conversations.rs
++++ b/src/world/editor_catalog/conversations.rs
+@@ -1,12 +1,12 @@
+ //! Native linear conversations. Preserve the existing conversation file
+ //! exactly apart from its count and the newly appended record.
+-use crate::{assets::{legacy_bytes,legacy_text},dialogue,Result};
++use crate::{assets::{map_bytes,map_text},dialogue,Result};
+ use super::triggers::{valid_conversation_name,validate_message};
+ #[derive(Clone,Debug)]
+ pub struct Line{pub speaker:u16,pub text:String}
+ fn string(s:&str)->Result<Vec<u8>>{
+     if s.contains('\0'){return Err("Niedozwolony znak w dialogu".into());}
+-    let mut b=legacy_bytes(s);if legacy_text(&b)!=s{return Err("Kodowanie dialogu niedostępne".into());}
++    let mut b=map_bytes(s);if map_text(&b)!=s{return Err("Kodowanie dialogu niedostępne".into());}
+     b.push(0);Ok(b)
+ }
+ /// Check exact record boundaries, including fields ignored by the reader.
+@@ -25,7 +25,7 @@ fn records(raw:&[u8])->Result<Vec<TalkRecord>>{
+     let count=word(raw,&mut at)?;
+     for _ in 0..count{
+         let start=at;skip_string(raw,&mut at)?;
+-        let name=legacy_text(&raw[start..at-1]);
++        let name=map_text(&raw[start..at-1]);
+         let phrases=word(raw,&mut at)?;
+         let mut list=Vec::new();
+         for _ in 0..phrases{
+@@ -106,7 +106,7 @@ pub fn edit_with_script(raw:&[u8],name:&str,index:u16,change:&PhraseEdit,script:
+     if !valid{return Err("Silnik nie potwierdził zmiany frazy".into());}
+     Ok(out)
+ }
+-fn phrase_text(s:&str)->Result<&str>{let v=s.trim();if v.len()>1000||v.contains('\0')||legacy_text(&legacy_bytes(v))!=v||v.contains('\r'){return Err("Tekst frazy: do 1000 znaków w kodowaniu Tzara".into())}Ok(v)}
++fn phrase_text(s:&str)->Result<&str>{let v=s.trim();if v.len()>1000||v.contains('\0')||map_text(&map_bytes(v))!=v||v.contains('\r'){return Err("Tekst frazy: do 1000 znaków w kodowaniu Tzara".into())}Ok(v)}
+ pub fn append(raw:&[u8],name:&str,lines:&[Line])->Result<Vec<u8>>{
+     if !valid_conversation_name(name)||!(1..=32).contains(&lines.len()){return Err("Wymagana nazwa ASCII i 2–32 wypowiedzi".into());}
+     complete(raw)?;
+@@ -228,6 +228,6 @@ pub(super) fn restructure(raw:&[u8],name:&str,change:&Structure)->Result<Vec<u8>
+ 
+ /// Preserve every other phrase field, including the native unused string.
+ pub(crate) fn rename_script_symbol(raw:&[u8],old:&str,new:&str)->Result<Vec<u8>>{
+-    let talks=records(raw)?;let mut swaps=Vec::new();for talk in talks{for p in talk.phrases{for r in [p.fields[1].clone(),p.fields[2].clone()]{let t=legacy_text(&raw[r.start..r.end-1]);let updated=super::triggers::full_edit::rename_symbol(&t,old,new);if updated!=t{swaps.push((r,string(&updated)?));}}}}
++    let talks=records(raw)?;let mut swaps=Vec::new();for talk in talks{for p in talk.phrases{for r in [p.fields[1].clone(),p.fields[2].clone()]{let t=map_text(&raw[r.start..r.end-1]);let updated=super::triggers::full_edit::rename_symbol(&t,old,new);if updated!=t{swaps.push((r,string(&updated)?));}}}}
+     let mut out=raw.to_vec();swaps.sort_by_key(|(r,_)|std::cmp::Reverse(r.start));for (r,v) in swaps{out.splice(r,v);}complete(&out)?;dialogue::parse(&out)?;Ok(out)
+ }
+diff --git a/src/world/editor_catalog/hero.rs b/src/world/editor_catalog/hero.rs
+index 67fff7c..f3a549e 100644
+--- a/src/world/editor_catalog/hero.rs
++++ b/src/world/editor_catalog/hero.rs
+@@ -1,5 +1,5 @@
+ //! Native object descriptions and initial unit levels.
+-use crate::{assets::{legacy_bytes,legacy_text},world::MapObject,Result};
++use crate::{assets::{map_bytes,map_text},world::MapObject,Result};
+ use std::collections::BTreeSet;
+ pub const EXT_SIZE:usize=258;
+ #[derive(Clone,Debug,Default,PartialEq,Eq)]
+@@ -11,10 +11,10 @@ impl Identity{
+         Self{name:o.name.clone(),subtitle:o.subtitle.clone(),portrait:o.portrait.clone(),portrait_large:o.portrait_large.clone()}
+     }
+ }
+-fn string(p:&[u8])->String{legacy_text(p.split(|&v|v==0).next().unwrap_or(&[])).trim().to_owned()}
++fn string(p:&[u8])->String{map_text(p.split(|&v|v==0).next().unwrap_or(&[])).trim().to_owned()}
+ fn field(p:&mut [u8],value:&str)->Result<()>{
+-    let b=legacy_bytes(value);
+-    if value.trim()!=value||value.chars().any(|c|c.is_control())||b.len()>=p.len()||legacy_text(&b)!=value{
++    let b=map_bytes(value);
++    if value.trim()!=value||value.chars().any(|c|c.is_control())||b.len()>=p.len()||map_text(&b)!=value{
+         return Err("Tekst za długi lub niedostępny w kodowaniu Tzara".into());
+     }
+     if string(p)!=value{p.fill(0);p[..b.len()].copy_from_slice(&b);}
+@@ -44,8 +44,8 @@ pub fn patch(raw:&[u8],id:u16,value:&Identity)->Result<Vec<u8>>{
+     let at=out.chunks_exact(EXT_SIZE).position(|p|u16::from_le_bytes([p[0],p[1]])==id).map(|i|i*EXT_SIZE).unwrap_or(out.len());
+     if at==out.len(){out.resize(at+EXT_SIZE,0);out[at..at+2].copy_from_slice(&id.to_le_bytes());}
+     let p=&mut out[at..at+EXT_SIZE];
+-    field(&mut p[2..34],&value.name)?;field(&mut p[34..66],&value.subtitle)?;
+-    field(&mut p[66..130],&value.portrait)?;field(&mut p[130..194],&value.portrait_large)?;
++    if old.name!=value.name{field(&mut p[2..34],&value.name)?;}if old.subtitle!=value.subtitle{field(&mut p[34..66],&value.subtitle)?;}
++    if old.portrait!=value.portrait{field(&mut p[66..130],&value.portrait)?;}if old.portrait_large!=value.portrait_large{field(&mut p[130..194],&value.portrait_large)?;}
+     if read(&out,id)?!=*value{return Err("Kontrola opisu nieudana".into());}
+     Ok(out)
+ }
+diff --git a/src/world/editor_catalog/newmap.rs b/src/world/editor_catalog/newmap.rs
+index 6ade248..e7e7703 100644
+--- a/src/world/editor_catalog/newmap.rs
++++ b/src/world/editor_catalog/newmap.rs
+@@ -102,7 +102,7 @@ pub fn generate(assets:&crate::assets::GameAssets,side:usize,biome:&str,seed:u64
+     if m.kingdoms.len()!=8||m.kingdoms.iter().filter(|k|k.active).count()!=players{return Err("Niepoprawna liczba królestw".into())}
+     for (i,p) in kingdoms.chunks_exact_mut(152).enumerate(){
+         let src=slots.iter().position(|v|*v as usize==i+1);let k=&m.kingdoms[src.unwrap_or(i)];
+-        for (i,text) in [&k.name,&k.leader].into_iter().enumerate(){let v=crate::assets::legacy_bytes(text);if v.len()<32&&crate::assets::legacy_text(&v)==*text{p[i*32..i*32+32].fill(0);p[i*32..i*32+v.len()].copy_from_slice(&v)}}
++        for (i,text) in [&k.name,&k.leader].into_iter().enumerate(){let v=crate::assets::map_bytes(text);if v.len()<32&&crate::assets::map_text(&v)==*text{p[i*32..i*32+32].fill(0);p[i*32..i*32+v.len()].copy_from_slice(&v)}}
+         p[64]=u8::from(src.is_some());p[66]=(i+1)as u8;p[67]=k.team;p[88]=k.civilization;p[122]=u8::from(src.is_some()&&k.computer);
+         for (j,v) in k.resources.iter().enumerate(){p[68+j*4..72+j*4].copy_from_slice(&v.to_le_bytes())}
+         let pos=src.and_then(|j|m.starting_positions[j]).unwrap_or([0;2]);
+diff --git a/src/world/editor_catalog/triggers.rs b/src/world/editor_catalog/triggers.rs
+index c5cf779..ee2e852 100644
+--- a/src/world/editor_catalog/triggers.rs
++++ b/src/world/editor_catalog/triggers.rs
+@@ -46,8 +46,8 @@ fn record(name:&str,kind:u16,body:&[u8])->Res<Vec<u8>>{
+ }
+ fn text(s:&str)->Res<Vec<u8>>{
+     if s.contains('\0'){return Err("Tekst zawiera niedozwolony znak".into());}
+-    let bytes=crate::assets::legacy_bytes(s);
+-    if crate::assets::legacy_text(&bytes)!=s{return Err("Tekstu nie można zapisać w kodowaniu Tzara".into());}
++    let bytes=crate::assets::map_bytes(s);
++    if crate::assets::map_text(&bytes)!=s{return Err("Tekstu nie można zapisać w kodowaniu Tzara".into());}
+     let mut out=bytes;out.push(0);Ok(out)
+ }
+ /// Validate exactly the message the game will receive, before a dialog closes.
+@@ -348,7 +348,7 @@ fn text_record(actions:&[u8],name:&str,kind:u16,old:&str)->Option<(std::ops::Ran
+     let raw=actions.get(range.clone())?;
+     if u16::from_le_bytes([raw[32],raw[33]])!=kind{return None;}
+     let n=raw[36..].iter().position(|&b|b==0)?+1;
+-    if crate::assets::legacy_text(&raw[36..36+n-1])!=old{return None;}
++    if crate::assets::map_text(&raw[36..36+n-1])!=old{return None;}
+     Some((range,36+n))
+ }
+ fn patch_text_record(actions:&[u8],range:std::ops::Range<usize>,end:usize,value:&str)->Res<Vec<u8>>{
+@@ -1127,8 +1127,8 @@ mod tests{
+         // The engine can preserve UTF-8 in legacy text. Test the actual
+         // codec contract rather than assuming every non-CP1250 character fails.
+         for sample in ["Zażółć gęślą jaźń","🙂","漢字"]{
+-            let bytes=crate::assets::legacy_bytes(sample);
+-            let lossless=crate::assets::legacy_text(&bytes)==sample;
++            let bytes=crate::assets::map_bytes(sample);
++            let lossless=crate::assets::map_text(&bytes)==sample;
+             assert_eq!(validate_message(sample).is_ok(),lossless);
+             if lossless{
+                 let h=vec![0;1570];
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 9065029..1e7c300 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -1313,6 +1313,36 @@ impl Workspace{
+     }
+     /// Group edits are atomic, with a single undo snapshot. A move is
+     /// validated against the final arrangement, not the old positions.
++    pub fn propose_rotations(&self,turns:&[(u16,u16)])->crate::Result<State>{
++        if turns.is_empty()||turns.len()>512{return Err("Wybierz od 1 do 512 jednostek".into());}
++        let s=&self.state;let a=hpfs::read(&s.bytes)?;
++        let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
++        let header=data(&a,&hn)?;
++        let mut recs=records::decode(data(&a,&on)?,header)?;
++        let mut expected=s.mission.clone();
++        let mut seen=std::collections::BTreeSet::new();
++        for &(id,variant) in turns{
++            let i=object_pos(s,id)?;
++            let o=&mut expected.objects[i];
++            let r=recs.get_mut(i).ok_or("Brak rekordu")?;
++            if !seen.insert(id)||!o.selectable()||!class::is_unit(o.class)||variant>255||
++                r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||r.payload.len()<18{
++                return Err("Nie można obrócić grupy".into());
++            }
++            put_word(&mut r.payload,16,variant);
++            o.variant=variant;put_word(&mut o.data,16,variant);
++        }
++        let (objects,h)=records::encode(&recs,header)?;
++        let next=self.rewrite(&a,BTreeMap::from([(on.clone(),objects.clone()),(hn.clone(),h.clone())]))?;
++        let check=hpfs::read(&next.bytes)?;
++        if next.mission.script!=s.mission.script||data(&check,&on)?!=objects.as_slice()||data(&check,&hn)?!=h.as_slice()||
++            next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
++            next.mission.objects.len()!=expected.objects.len()||
++            next.mission.objects.iter().zip(&expected.objects).any(|(a,b)|!same_object(a,b)){
++            return Err("Silnik nie potwierdził operacji grupowej".into());
++        }
++        Ok(next)
++    }
+     pub fn propose_group(&self,ids:&[u16],delta:Option<[i32;2]>,lib:&ObjectLibrary)->crate::Result<State>{
+         self.propose_group_checked(ids,delta,|grid,mission,i,cell|crate::gameplay::editor_can_move(grid,mission,lib,i,cell))
+     }
+@@ -2105,6 +2135,25 @@ mod group_transaction_tests{
+         assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
+     }
+     #[test]
++    fn editor_fix20_rotation_and_name(){
++        let mut doc=fixture();
++        let mut identity=doc.object_identity(1).unwrap();
++        identity.name="Żółć Łęś ąńź".into();
++        identity.subtitle="Straż".into();
++        let named=doc.propose_identity(1,&identity).unwrap();
++        doc.commit(named);
++        let before=doc.state.bytes.clone();
++        assert!(doc.propose_rotations(&[(1,1),(1,3)]).is_err());
++        assert!(doc.propose_rotations(&[(2,1),(3,256)]).is_err());
++        let next=doc.propose_rotations(&[(1,7),(3,2)]).unwrap();
++        doc.commit(next);
++        let reopened=Workspace::open(doc.state.bytes.clone()).unwrap();
++        assert_eq!(reopened.object_identity(1).unwrap(),identity);
++        assert_eq!(reopened.state.mission.objects.iter().map(|o|(o.variant,o.x)).collect::<Vec<_>>(),vec![(7,11),(0,12),(2,13)]);
++        let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
++        assert_eq!(doc.state.bytes,before);
++    }
++    #[test]
+     fn editor_group_transaction_final_positions_and_undo(){
+         let mut doc=fixture();let original=doc.state.bytes.clone();
+         let check=|_:&MapGrid,m:&MissionWorld,i:usize,cell:[u16;2]|m.objects.iter().enumerate().all(|(j,o)|j==i||[o.x,o.y]!=cell);
+@@ -2462,17 +2511,17 @@ mod advanced_tests{
+ 
+ impl Workspace{
+     pub fn map_labels(&self)->crate::Result<(String,String)>{
+-        use crate::assets::legacy_text;
++        use crate::assets::map_text;
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;
+         let h=data(&a,&key(&s.grid,"header"))?;
+         let title=h.get(0x56..0x96).ok_or("Brak pola tytułu")?;
+         let d=data(&a,&key(&s.grid,"description"))?;
+-        Ok((legacy_text(title.split(|&v|v==0).next().unwrap()).trim().to_owned(),legacy_text(d).trim_end_matches('\0').to_string()))
++        Ok((map_text(title.split(|&v|v==0).next().unwrap()).trim().to_owned(),map_text(d).trim_end_matches('\0').to_string()))
+     }
+     pub fn propose_labels(&self,player:Option<u8>,first:&str,second:&str)->crate::Result<State>{
+         fn encode(v:&str,max:usize)->crate::Result<Vec<u8>>{
+-            let mut b=crate::assets::legacy_bytes(v);
+-            if v.contains('\0')||b.len()>max||crate::assets::legacy_text(&b)!=v{return Err(format!("Nieobsługiwane znaki lub przekroczono limit {max} bajtów").into())}
++            let mut b=crate::assets::map_bytes(v);
++            if v.contains('\0')||b.len()>max||crate::assets::map_text(&b)!=v{return Err(format!("Nieobsługiwane znaki lub przekroczono limit {max} bajtów").into())}
+             b.push(0);Ok(b)
+         }
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;let mut edits=BTreeMap::new();
+@@ -2714,7 +2763,7 @@ pub struct ScrollSettings{pub text:String,pub image:String,pub sound:String,pub
+ impl Workspace {
+     pub fn scroll_settings(&self,id:u16)->crate::Result<ScrollSettings>{
+         let o=&self.state.mission.objects[object_pos(&self.state,id)?];if o.class!=class::ITEM_SCROLL||o.data.len()<0x528{return Err("Wybierz zwój z kompletnym rekordem".into())}
+-        let string=|from:usize,to:usize|crate::assets::legacy_text(o.data[from..to].split(|b|*b==0).next().unwrap_or(&[]));
++        let string=|from:usize,to:usize|crate::assets::map_text(o.data[from..to].split(|b|*b==0).next().unwrap_or(&[]));
+         Ok(ScrollSettings{text:string(0x60,0x460),image:string(0x460,0x4a0),sound:string(0x4a0,0x4e0),music:string(0x4e0,0x520),time:if o.dword(0x520)==u32::MAX{None}else{Some(o.dword(0x520))},close:o.dword(0x524)!=0})
+     }
+     pub fn propose_scroll(&self,id:u16,v:&ScrollSettings)->crate::Result<State>{
+@@ -2723,7 +2772,7 @@ impl Workspace {
+         let assets=self.story_assets()?;for (n,l) in [(&v.image,&assets[0]),(&v.sound,&assets[1]),(&v.music,&assets[2])]{if !n.is_empty()&&!l.contains(n){return Err("Brak zasobu w mapie".into())}}
+         if v.close&&(v.time.is_none()||v.time==Some(0)){return Err("Zamknięcie automatyczne wymaga dodatniego czasu".into())}
+         let p=&mut rec.payload;for (value,from,to) in [(&v.text,0x60,0x460),(&v.image,0x460,0x4a0),(&v.sound,0x4a0,0x4e0),(&v.music,0x4e0,0x520)]{
+-            let bytes=crate::assets::legacy_bytes(value);if value.contains('\0')||bytes.len()>=to-from||crate::assets::legacy_text(&bytes)!=*value{return Err("Treść zwoju przekracza rozmiar pola lub kodowanie Tzara".into())};p[from..to].fill(0);p[from..from+bytes.len()].copy_from_slice(&bytes);
++            let bytes=crate::assets::map_bytes(value);if value.contains('\0')||bytes.len()>=to-from||crate::assets::map_text(&bytes)!=*value{return Err("Treść zwoju przekracza rozmiar pola lub kodowanie Tzara".into())};p[from..to].fill(0);p[from..from+bytes.len()].copy_from_slice(&bytes);
+         }
+         p[0x520..0x524].copy_from_slice(&v.time.unwrap_or(u32::MAX).to_le_bytes());p[0x524..0x528].copy_from_slice(&(v.close as u32).to_le_bytes());
+         let (raw,header)=records::encode(&records,h)?;if header!=h{return Err("Zmiana liczby obiektów".into())};let next=self.rewrite(&a,BTreeMap::from([(k,raw)]))?;
+@@ -2806,10 +2855,10 @@ impl Workspace{
+ impl Workspace{
+     /// Original e1misja.wmp header stores "Autor nieznany" at 0x96, between
+     /// the documented title and terrain-name fields. Fixed 64-byte slot.
+-    pub fn map_author(&self)->crate::Result<String>{let a=hpfs::read(&self.state.bytes)?;let h=data(&a,&key(&self.state.grid,"header"))?;let field=h.get(0x96..0xd6).ok_or("Brak pola autora mapy")?;Ok(crate::assets::legacy_text(field.split(|b|*b==0).next().unwrap_or(&[])))}
++    pub fn map_author(&self)->crate::Result<String>{let a=hpfs::read(&self.state.bytes)?;let h=data(&a,&key(&self.state.grid,"header"))?;let field=h.get(0x96..0xd6).ok_or("Brak pola autora mapy")?;Ok(crate::assets::map_text(field.split(|b|*b==0).next().unwrap_or(&[])))}
+     pub fn propose_map_author(&self,name:&str)->crate::Result<State>{
+-        let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"header");let mut h=data(&a,&k)?.to_vec();let b=crate::assets::legacy_bytes(name);
+-        if b.len()>63||name.contains('\0')||crate::assets::legacy_text(&b)!=name{return Err("Autor: do 63 bajtów w kodowaniu Tzara".into())}
++        let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"header");let mut h=data(&a,&k)?.to_vec();let b=crate::assets::map_bytes(name);
++        if b.len()>63||name.contains('\0')||crate::assets::map_text(&b)!=name{return Err("Autor: do 63 bajtów w kodowaniu Tzara".into())}
+         let field=h.get_mut(0x96..0xd6).ok_or("Brak pola autora mapy")?;field.fill(0);field[..b.len()].copy_from_slice(&b);self.rewrite(&a,BTreeMap::from([(k,h)]))
+     }
+ }
+@@ -2996,16 +3045,16 @@ mod editor20_real_install {
+ }
+ 
+ fn defeat_ranges(raw:&[u8])->crate::Result<Vec<(std::ops::Range<usize>,String)>>{
+-    let mut at=0;let mut result=Vec::new();for _ in 0..8{let n=raw.get(at..).and_then(|b|b.iter().position(|&v|v==0)).ok_or("Niepełne komunikaty porażki")?;let end=at+n;raw.get(end+1).ok_or("Niepełna flaga komunikatu")?;result.push((at..end,crate::assets::legacy_text(&raw[at..end])));at=end+2;}Ok(result)
++    let mut at=0;let mut result=Vec::new();for _ in 0..8{let n=raw.get(at..).and_then(|b|b.iter().position(|&v|v==0)).ok_or("Niepełne komunikaty porażki")?;let end=at+n;raw.get(end+1).ok_or("Niepełna flaga komunikatu")?;result.push((at..end,crate::assets::map_text(&raw[at..end])));at=end+2;}Ok(result)
+ }
+ impl Workspace{
+     pub fn propose_defeat_message(&self,owner:u8,value:&str)->crate::Result<State>{
+         if !(1..=8).contains(&owner)||value.len()>1000||value.contains('\0'){return Err("Nieprawidłowy tekst porażki".into())}
+-        let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"defeat.messages");let mut raw=data(&a,&k)?.to_vec();let fields=defeat_ranges(&raw)?;let b=crate::assets::legacy_bytes(value);if crate::assets::legacy_text(&b)!=value{return Err("Tekst poza kodowaniem gry".into())}raw.splice(fields[owner as usize-1].0.clone(),b);let next=self.rewrite(&a,BTreeMap::from([(k,raw)]))?;if next.mission.script.defeat[owner as usize-1].as_deref().unwrap_or("")!=value{return Err("Niezgodność komunikatu porażki".into())}Ok(next)
++        let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"defeat.messages");let mut raw=data(&a,&k)?.to_vec();let fields=defeat_ranges(&raw)?;let b=crate::assets::map_bytes(value);if crate::assets::map_text(&b)!=value{return Err("Tekst poza kodowaniem gry".into())}raw.splice(fields[owner as usize-1].0.clone(),b);let next=self.rewrite(&a,BTreeMap::from([(k,raw)]))?;if next.mission.script.defeat[owner as usize-1].as_deref().unwrap_or("")!=value{return Err("Niezgodność komunikatu porażki".into())}Ok(next)
+     }
+     pub fn propose_scroll_text(&self,id:u16,value:&str)->crate::Result<State>{
+         self.scroll_settings(id)?;let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"objects");let h=data(&a,&key(&self.state.grid,"header"))?;let mut recs=records::decode(data(&a,&k)?,h)?;
+-        let idx=object_pos(&self.state,id)?;let r=&mut recs[idx];let b=crate::assets::legacy_bytes(value);if value.contains('\0')||b.len()>=1024||crate::assets::legacy_text(&b)!=value{return Err("Tekst zwoju do 1023 bajtów w kodowaniu gry".into())}r.payload[0x60..0x460].fill(0);r.payload[0x60..0x60+b.len()].copy_from_slice(&b);let(raw,header)=records::encode(&recs,h)?;if header!=h{return Err("Zmiana nagłówka".into())}self.rewrite(&a,BTreeMap::from([(k,raw)]))
++        let idx=object_pos(&self.state,id)?;let r=&mut recs[idx];let b=crate::assets::map_bytes(value);if value.contains('\0')||b.len()>=1024||crate::assets::map_text(&b)!=value{return Err("Tekst zwoju do 1023 bajtów w kodowaniu gry".into())}r.payload[0x60..0x460].fill(0);r.payload[0x60..0x60+b.len()].copy_from_slice(&b);let(raw,header)=records::encode(&recs,h)?;if header!=h{return Err("Zmiana nagłówka".into())}self.rewrite(&a,BTreeMap::from([(k,raw)]))
+     }
+ }
+ 
