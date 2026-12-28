@@ -1,0 +1,4 @@
+WMP-1.7.21 • Woda i księgi
+• W edytorze map klawisz W wybiera wodę. Kliknij lub przeciągnij i puść LPM. Brzeg omija przeszkody, zachowując drzewa i obiekty.
+• Ctrl+LPM na księdze w ekwipunku jednostki z pulą many pozwala nauczyć się również zaklęcia czekającego na badanie. Zna je tylko ta jednostka. Zakazy scenariusza pozostają w mocy.
+• Jeśli problem na starej mapie nadal występuje, podeślijcie plik WMP oraz nazwę jednostki i czaru.

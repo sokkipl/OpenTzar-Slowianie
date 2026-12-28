@@ -1,0 +1,266 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 9f7cb1d..aed2aba 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -1149,7 +1149,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         Action::Owner(d)=>{e.owner=step_u8(e.owner-1,d,7)+1;e.brush=Brush::Select;refresh_palette(e);}
+         Action::Category=>{e.category=(e.category+1)%4;e.brush=Brush::Select;refresh_palette(e);}
+         Action::Scroll(d)=>{e.scroll=(e.scroll as i32+d as i32).clamp(0,10000)as usize;}
+-        Action::Brush(b)=>{e.brush=b;e.scenery_choice=0;if b==Brush::Start{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}}
++        Action::Brush(b)=>{e.brush=b;e.scenery_choice=0;if b==Brush::Surface(0){e.status="Woda (W) · kliknij lub przeciągnij i puść LPM".into();}if b==Brush::Start{e.page=if e.category==0{Page::Terrain}else{Page::Objects};}}
+         Action::Rotate=>{if e.brush==Brush::Select{rotate_selection(w,e,true);}else{e.orientation=(e.orientation+1)%8;if let Brush::SceneryGroup(_)=e.brush{e.scenery_choice=e.scenery_choice.wrapping_add(1);}if e.brush==Brush::Cliff{e.cliff=(e.cliff+1)%84;}}}
+         Action::RotateLeft=>{if e.brush==Brush::Select{rotate_selection(w,e,false);}else{e.orientation=(e.orientation+7)%8;if let Brush::SceneryGroup(g)=e.brush{let len=scenery_groups(e).get(g).map_or(1,|g|g.2.len().max(1));e.scenery_choice=(e.scenery_choice%len+len-1)%len;}if e.brush==Brush::Cliff{e.cliff=(e.cliff+83)%84;}}}
+         Action::Radius(d)=>e.radius=(e.radius as i32+d as i32).clamp(0,8)as u8,
+@@ -1429,6 +1429,7 @@ fn commit_paint(w:&mut World,e:&mut Editor){
+     })();
+     match result{
+         Ok((Some((next,rendered)),skipped))=>{e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;e.status=format!("Pędzel: zatwierdzono odcinek. Pominięte pola: {skipped}. Ctrl+Z cofa całość.");}
++        Ok((None,skipped)) if e.brush==Brush::Surface(0)&&skipped>0=>e.status="Woda: brak miejsca na brzeg. Sprawdź obiekty, drzewa, klify i przejścia terenu.".into(),
+         Ok((None,skipped))=>e.status=format!("Pędzel: bez zmian. Pominięte pola: {skipped}."),
+         Err(err)=>e.status=format!("Odrzucono odcinek: {err}"),
+     }
+@@ -1556,6 +1557,9 @@ fn update(w:&mut World){
+         if ctrl&&keys.just_pressed(KeyCode::KeyV){a.push(Action::Paste);}
+         if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::DuplicateSelection);}
+         if keys.just_pressed(KeyCode::Delete){a.push(Action::Delete);}
++        if !ctrl&&!shift&&keys.just_pressed(KeyCode::KeyW)&&matches!(w.resource::<Editor>().page,Page::Terrain|Page::Objects){
++            a.push(Action::Brush(Brush::Surface(0)));
++        }
+         if keys.just_pressed(KeyCode::F2){a.push(Action::RenameUnit);}
+         if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
+         if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index 31d2d50..ca9de41 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -458,6 +458,9 @@ impl Catalog {
+         o: &MapObject,
+         m: &MissionWorld,
+     ) -> std::result::Result<(), String> {
++        self.available_for(key,o,m,false)
++    }
++    fn available_for(&self,key:&str,o:&MapObject,m:&MissionWorld,learned:bool)->std::result::Result<(),String>{
+         let Some(r) = m.rules.get(o.owner.wrapping_sub(1) as usize) else {
+             return Err("Regno non valido".into());
+         };
+@@ -486,13 +489,13 @@ impl Catalog {
+             return Ok(());
+         }
+         // 0x496362: `[orders]` is one per order, the last tree loaded wins.
+-        if let Some(dep) = self.order_research(key)
++        if !learned && let Some(dep) = self.order_research(key)
+             && !known(dep)
+         {
+             return Err(format!("Richiede {dep}"));
+         }
+         if let Some(tree) = self.trees.get(civ_section(o.civilization)) {
+-            if let Some(dep) = tree.get("depend", &name)
++            if !learned && let Some(dep) = tree.get("depend", &name)
+                 && !known(dep)
+             {
+                 return Err(format!("Richiede {dep}"));
+@@ -3612,7 +3615,8 @@ fn issue_as(
+             failure = Some("Questa unità non può eseguire l'ordine".into());
+             continue;
+         }
+-        if !script && let Err(e) = c.available(&req.order, &o, m) {
++        let learned=sim.gameplay.actors[i].spells.iter().any(|&s|world::spell_key(s)==Some(req.order.as_str()));
++        if !script && let Err(e) = c.available_for(&req.order, &o, m,learned) {
+             failure = Some(e);
+             continue;
+         }
+@@ -12318,7 +12322,12 @@ fn read_book(
+     let spell = item.byte(96);
+     let key = item.spell_key().ok_or("Libro non riconosciuto")?;
+     if target.is_none() && cell.is_none() {
+-        learn_from_inventory(&mut sim.gameplay.actors[i].spells,spell,sim.objects[i].max_mana>0,c.permitted(key,&m.objects[i],lib))?;
++        let unit=&m.objects[i];
++        // The menu lists potential orders, including spells not yet researched.
++        // Respect explicit mission bans and building requirements before consuming a book.
++        c.available_for(key,unit,m,true)?;
++        let native=c.permitted(key,unit,lib)&&c.available(key,unit,m).is_ok();
++        learn_from_inventory(&mut sim.gameplay.actors[i].spells,spell,sim.objects[i].max_mana>0,native)?;
+         consume(sim, m, j);
+         return Ok(());
+     }
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 1bece97..6e058ba 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -447,3 +447,36 @@ fn forest1710_ground_order_and_patrol() {
+     bear.civilization=1;
+     assert_ne!(lib.property(&bear,"menu"),Some("sl_animal"));
+ }
++
++#[test]
++fn editor_fix21_native_book_locked_by_research(){
++    for size in [0x6a,0x70]{
++        let (c,lib,mut m,g,mut sim)=magic165_fixture(3,class::MAGE);
++        let key="spell_spawndragon";
++        let spell=(0..21u8).find(|&s|world::spell_key(s)==Some(key)).unwrap();
++        m.rules[0].initial_researches.clear();
++        assert!(c.permitted(key,&m.objects[0],&lib));
++        assert!(c.available(key,&m.objects[0],&m).is_err());
++        for j in [1,2]{
++            let o=&mut m.objects[j];o.class=class::ITEM_MAGIC;
++            o.data=vec![0;size];o.data[96]=spell;o.flags=FLAG_HELD;
++            sim.objects[j].holder=Some(0);sim.objects[0].contents.push(j);
++        }
++        let learn=|j|Request::command("item_learn_book",vec![j]);
++        sim.objects[0].mana=0;
++        m.rules[0].forbidden_researches.push(key.into());
++        assert!(issue(&mut sim,&mut m,&g,&lib,&c,&learn(2)).is_err());
++        assert_eq!(sim.objects[0].contents,vec![1,2]);
++        m.rules[0].forbidden_researches.clear();
++        issue(&mut sim,&mut m,&g,&lib,&c,&learn(2)).unwrap();
++        assert_eq!(sim.gameplay.actors[0].spells,vec![spell]);
++        assert!(issue(&mut sim,&mut m,&g,&lib,&c,&learn(1)).is_err());
++        assert_eq!(sim.objects[0].contents,vec![1]);
++        assert_eq!(sim.objects[2].holder,None);
++        assert!(m.objects[2].flags&FLAG_INACTIVE!=0);
++        let req=super::tests::request(key,vec![0],[13,10],None);
++        issue(&mut sim,&mut m,&g,&lib,&c,&req).unwrap();
++        assert_eq!(sim.objects[0].max_mana,800);
++        assert!(!m.rules[0].initial_researches.iter().any(|s|s=="te_dragon"));
++    }
++}
+diff --git a/src/hud.rs b/src/hud.rs
+index e4119a3..3934e3c 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -2008,6 +2008,10 @@ pub fn commands(
+         }
+         Some(_) => None,
+     };
++    let personal=if let [i]=state.selected[..] && mission.commands_at(i) {
++        mission.simulation.as_ref().and_then(|sim|sim.gameplay.actors.get(i)).map(|a|a.spells.as_slice()).unwrap_or_default()
++    }else{&[][..]};
++    let menu=menu.or_else(||(!personal.is_empty()).then(||"ot_personal_spells".to_owned()));
+     let Some(menu) = menu.filter(|m| !m.is_empty()) else {
+         return Vec::new();
+     };
+@@ -2305,10 +2309,11 @@ pub fn commands(
+                 .find_map(|c| skin.tech_trees.get(*c)?.get("orders", key));
+             // «notech»: nothing a type depends on is asked (0x494c90).
+             let free = mission.cheats.no_tech;
++            let learned=personal.iter().any(|&s|crate::world::spell_key(s)==Some(key.as_str()));
+             let missing_research = tree
+                 .and_then(|t| t.get("depend", &class))
+                 .or(ordered)
+-                .filter(|_| !free)
++                .filter(|_| !free && !learned)
+                 .filter(|required| {
+                     !researches
+                         .iter()
+diff --git a/src/world/editor_catalog/paint.rs b/src/world/editor_catalog/paint.rs
+index 9884ed9..2130f5e 100644
+--- a/src/world/editor_catalog/paint.rs
++++ b/src/world/editor_catalog/paint.rs
+@@ -202,3 +202,68 @@ fn editor_surface_preserves_existing_tree_on_dry_land(){
+     // Undo/full restore is handled by Workspace; this verifies original tree bits.
+     assert_ne!(g.cells,before);
+ }
++
++// WMP stores two ground types per tile. Protect all four shared vertices
++// of a blocked tile; never discard an entire lake because one bank is busy.
++pub(super) fn water_dab(g:&mut MapGrid,cell:[u16;2],radius:u8,occupied:&[bool])->EditResult<Vec<usize>>{
++    let n=g.side;
++    let [x,y]=cell.map(usize::from);
++    if x>=n||y>=n||radius>8||g.cells.len()!=n*n||occupied.len()!=n*n{return Err("Nieprawidłowy pędzel wody");}
++    let r=usize::from(radius);
++    let mut wet=std::collections::BTreeSet::new();
++    for vy in y.saturating_sub(r)..=(y+r+1).min(n){
++        for vx in x.saturating_sub(r)..=(x+r+1).min(n){wet.insert((vx,vy));}
++    }
++    let mut tiles=Vec::new();
++    for cy in y.saturating_sub(r+1)..(y+r+2).min(n){
++        for cx in x.saturating_sub(r+1)..(x+r+2).min(n){
++            let i=cy*n+cx;
++            let v=[(cx,cy),(cx+1,cy),(cx+1,cy+1),(cx,cy+1)];
++            let raw=g.cells[i];
++            if let Ok(old)=corners(raw) && !occupied[i] && raw&0xf800==0 {
++                tiles.push((i,v,old));
++            }else{
++                for p in v {wet.remove(&p);}
++            }
++        }
++    }
++    // A three-way transition has no native sprite. Keep the two original
++    // textures at that vertex and recompute all adjoining edges together.
++    loop{
++        let mut changed=false;
++        for &(_,v,old) in &tiles{
++            let next=std::array::from_fn(|j|if wet.contains(&v[j]){0}else{old[j]});
++            if encode(next).is_err(){
++                for p in v {changed|=wet.remove(&p);}
++            }
++        }
++        if !changed{break;}
++    }
++    if wet.is_empty(){return Err("Brak wolnego miejsca na wodę");}
++    let mut changed=Vec::new();
++    for (i,v,old) in tiles{
++        let next=std::array::from_fn(|j|if wet.contains(&v[j]){0}else{old[j]});
++        if next!=old{g.cells[i]=encode(next)?;changed.push(i);}
++    }
++    Ok(changed)
++}
++#[cfg(test)]
++#[test]
++fn editor_fix21_water_clips_obstacles_and_keeps_seams(){
++    let mut g=MapGrid{name:"test".into(),side:32,cells:vec![0x9f;1024]};
++    surface(&mut g,[21,16],2,2).unwrap();
++    let mut blocked=vec![false;1024];blocked[16*32+12]=true;
++    g.cells[12*32+16]|=7<<11;
++    let before=g.cells.clone();
++    water_dab(&mut g,[16,16],4,&blocked).unwrap();
++    assert_eq!(g.cells[16*32+16],15);
++    for i in [16*32+12,12*32+16,16*32+23]{assert_eq!(g.cells[i],before[i]);}
++    for y in 0..31{for x in 0..31{
++        let i=y*32+x;
++        let v=corners(g.cells[i]).unwrap();
++        let h=corners(g.cells[i+1]).unwrap();
++        let b=corners(g.cells[i+32]).unwrap();
++        assert_eq!([v[1],v[2]],[h[0],h[3]]);
++        assert_eq!([v[3],v[2]],[b[0],b[1]]);
++    }}
++}
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 1e7c300..3f1ceb7 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -1749,6 +1749,7 @@ fn paint_stroke(grid:&crate::map::MapGrid,ops:&[Edit],occupied:&[bool])->crate::
+     for &op in ops{
+         scratch.cells.copy_from_slice(&next.cells);
+         let changed=match op{
++            Edit::Paint{cell,kind:0,radius}=>super::paint::water_dab(&mut scratch,cell,radius,occupied),
+             Edit::Paint{cell,kind,radius}=>super::paint::surface(&mut scratch,cell,kind,radius),
+             Edit::Tree{cell,image}=>super::paint::tree(&mut scratch,cell,image),
+             Edit::Forest{cell,image,radius,density,seed}=>super::paint::forest_density(&mut scratch,cell,image,radius,density,seed),
+@@ -2135,6 +2136,26 @@ mod group_transaction_tests{
+         assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
+     }
+     #[test]
++    fn editor_fix21_water_wmp_all_sizes(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
++            locale:Default::default(),objects:Default::default(),trunks:0,shrubs:0,masks:Default::default(),
++            frames:Default::default(),footprints:Default::default(),
++        };
++        for r in [0u8,1,2,3,4,8]{
++            let mut doc=fixture();
++            let original=doc.state.bytes.clone();
++            let (proposal,skips)=doc.propose_terrain_stroke(&[Edit::Paint{cell:[32,32],kind:0,radius:r}],&lib).unwrap();
++            assert_eq!(skips,0);
++            let next=proposal.unwrap();
++            let reopened=Workspace::open(next.bytes.clone()).unwrap();
++            assert_eq!(reopened.state.grid.cells.iter().filter(|&&c|c==15).count(),(2*usize::from(r)+1).pow(2));
++            doc.commit(next);
++            let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
++            assert_eq!(doc.state.bytes,original);
++        }
++    }
++    #[test]
+     fn editor_fix20_rotation_and_name(){
+         let mut doc=fixture();
+         let mut identity=doc.object_identity(1).unwrap();
