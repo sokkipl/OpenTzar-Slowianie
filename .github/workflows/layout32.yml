@@ -1,0 +1,53 @@
+name: TEST32 V6 controls and layout
+on:
+  push:
+    branches: ['test/online-32-diagnostics']
+    paths: ['.github/workflows/layout32.yml']
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise packaged frontend with simulated WebView messages
+        run: |
+          python3 -m pip install -q playwright==1.51.0
+          cp launcher/stone/skin/play.png Online30/skin.png
+          cp launcher/stone/neutral-stone.jpg Online30/stone.jpg
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          with sync_playwright() as pl:
+           b=pl.chromium.launch(executable_path=__import__('shutil').which('google-chrome'),args=['--no-sandbox'])
+           failures=[]
+           for w,h in [(1920,1080),(1366,768),(1280,720),(1024,768),(800,600)]:
+            p=b.new_page(viewport=dict(width=w,height=h));p.set_default_timeout(2200)
+            p.on("pageerror",lambda e: print(e))
+            p.add_init_script("""window.chrome.webview={addEventListener:(k,f)=>window.reply=f,postMessage:q=>{let v=({init:{Nick:"Tester32",Local:true},profile:[{Counts:[0,0,0,0]}],stats:[{Favorite:4}],hall:['Zażółć gęślą jaźń'],tv21:[{Players:['Tester32','Żerca'],Live:true,Delay:300,Ranked:true,Viewers:3}]})[q.Action]||[];reply({data:{id:q.id,value:v}})}}""")
+            p.goto(Path('Online30/index.html').resolve().as_uri())
+            p.wait_for_selector('#line')
+            assert 'Zażółć' in p.inner_text('.chat')
+            problems=[];n=0
+            for a in ('go:home go:rooms go:rank board:1 board:2 category:1 category:2 category:3 go:profile profile:1 profile:2 profile:3 profile:4 go:tv go:lobby').split():
+             try:
+              p.locator('[data-do="'+a+'"],[data-cmd="'+a+'"]').first
+              if a=='go:rooms':p.locator('[data-do="go:rooms"]').first.press('Enter')
+              else:p.locator('[data-do="'+a+'"],[data-cmd="'+a+'"]').first.click()
+              p.wait_for_function('!busy');assert not p.inner_text('#notice')
+              if a.startswith('go:'):assert p.evaluate('state.page')==a[3:]
+              if a=='go:tv':
+               assert '5 min' in p.inner_text('#page')
+               for i in range(6):
+                p.select_option('#type',str(i));p.click('[data-cmd=filter]');assert p.evaluate('kind')==i
+              dims=p.evaluate('[document.documentElement.scrollWidth,document.documentElement.scrollHeight,document.querySelector("#page").scrollWidth-document.querySelector("#page").clientWidth]')
+              if dims[0]>w+1 or dims[2]>1:problems.append((a,dims))
+              n+=1
+             except Exception as e: print(a,str(e)[:500]);failures.append((w,a));break
+            print(w,h,n,'overflow',problems,'height',p.evaluate('document.documentElement.scrollHeight'),flush=True);p.close()
+           b.close()
+           assert not failures,failures
+          PY
