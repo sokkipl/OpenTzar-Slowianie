@@ -50,7 +50,7 @@ impl Resign37{
     self.label=label;
     let over=self.label.is_some()&&pos.is_some_and(|(x,y)|x>=w-153&&x<w&&y>=0&&y<29);
     if self.label.is_none()||now>=self.until||escape||!over{self.until=0.;}
-    else if click{
+    if self.label.is_some()&&over&&!escape&&click{
         if self.until>now{self.until=0.;return (true,true)}
         self.until=now+5.;
     }
