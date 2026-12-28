@@ -1,0 +1,389 @@
+diff --git a/src/assets.rs b/src/assets.rs
+index 722371b..aa337dc 100644
+--- a/src/assets.rs
++++ b/src/assets.rs
+@@ -468,7 +468,7 @@ mod tests {
+ }
+ 
+ // Only scenario fields use this codec. Archive INIs and engine keys keep their own codec.
+-fn polish_map() -> bool {
++pub(crate) fn polish_map() -> bool {
+     crate::lang::current()==Language::Polish || crate::lang::installation()==Some(Language::Polish)
+ }
+ pub fn map_text(data:&[u8])->String {
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index d6263bd..0ad4143 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -467,6 +467,17 @@ fn checked(e:&Editor,a:Action)->bool{match a{
+     Action::Pan=>e.pan_mode,_=>false,
+ }}
+ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
++    match e.edit.refresh_encoding(){
++        Err(err)=>{e.status=format!("Nie udało się odświeżyć kodowania mapy: {err}");e.ui_dirty=true;return;}
++        Ok(true)=>{e.ui_dirty=true;}
++        Ok(false)=>{}
++    }
++    // Simple presets own their records. Native scripts use the named editor
++    // so shared events and actions aren't deleted with an individual rule.
++    let native=matches!(a,Action::AppendTriggerAction|Action::EditTriggerStep|Action::EditTriggerMessage|Action::EditTriggerSpawn|Action::RemoveTrigger)
++        && e.edit.state.mission.script.rules.iter().any(|r|!r.name.starts_with("ot_rule_"));
++    let route=if native{Some(a)}else{None};
++    let a=if native{Action::Actions}else{a};
+     let before=e.layout();
+     e.marquee=None;e.wall_drag.clear();e.paint_drag.clear();
+     if e.picking_spawn_area&&!matches!(a,Action::PickSpawnArea){
+@@ -894,7 +905,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     Action::KingdomGrid=>native_dialog::properties03::kingdoms(owner,&e.edit,&e.opened.as_ref().ok_or("Brak sceny")?.library)?,
+                     Action::MissionOptions=>workbench::options(owner,&e.edit,e.selected,e.picked_spawn_area)?,
+                     Action::Events=>workbench::full_events(owner,&e.edit,e.picked_spawn_area,&ids)?,
+-                    Action::Actions=>workbench::full_actions(owner,&e.edit,e.picked_spawn_area,&ids)?,
++                    Action::Actions=>workbench::full_actions(owner,&e.edit,e.picked_spawn_area,&ids,route)?,
+                     Action::ScrollSettings=>workbench::scroll_settings(owner,&e.edit,e.selected)?,
+                     Action::SoundSettings=>workbench::sound_settings(owner,&e.edit,e.picked_spawn_area,e.selected)?,
+                     Action::MapMusic=>workbench::map_music(owner,&e.edit)?,
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index d403226..6fa0c5b 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1316,7 +1316,9 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+                             if SendDlgItemMessageW(hwnd,c.id as i32,0x14e,*index,0)<0{EndDialog(hwnd,-2);return 1;}
+                         }
+                         Kind::Text(text)|Kind::MultiText(text)=>{
+-                            SendDlgItemMessageW(hwnd,c.id as i32,0xc5,1000,0);
++                            let limit=if c.id==6100 && matches!(&c.kind,Kind::MultiText(_)){65535}else{1000};
++                            if text.encode_utf16().count()>limit{EndDialog(hwnd,-2);return 1;}
++                            SendDlgItemMessageW(hwnd,c.id as i32,0xc5,limit,0);
+                             if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}
+                         }
+                         Kind::ReadOnly(text)=>{if SetDlgItemTextW(hwnd,c.id as i32,wide(text).as_ptr())==0{EndDialog(hwnd,-2);return 1;}}
+@@ -1383,7 +1385,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+             let state=&mut *ptr;let mut result=Vec::new();
+             for c in &state.form.controls{
+                 if matches!(&c.kind,Kind::Text(..)|Kind::MultiText(..)){
+-                    let mut buf=[0u16;1001];
++                    let mut buf=vec![0u16;if c.id==6100 && matches!(&c.kind,Kind::MultiText(_)){65536}else{1001}];
+                     let n=GetDlgItemTextW(hwnd,c.id as i32,buf.as_mut_ptr(),buf.len()as i32)as usize;
+                     result.push(n as u32);result.extend(buf[..n].iter().map(|&v|v as u32));
+                     continue;
+@@ -1458,6 +1460,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+         unsafe{
+             let result=procedure(hwnd,msg,w,l);
+             if msg!=0x110{return result}
++            if !GetDlgItem(hwnd,6100).is_null(){return procedure(hwnd,0x111,1,0)}
+             // Run inside WM_INITDIALOG, before the modal loop, without a desktop click.
+             for page in [1,2,0]{
+                 procedure(hwnd,0x111,9100+page,0);
+@@ -1484,6 +1487,13 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+ mod tests{
+     use super::*;
+     #[test]
++    #[cfg(windows)]
++    fn editor_test07_story_windows_roundtrip(){
++        let text="Łąki Świętosława. ".repeat(100);
++        let Dialog::Accepted(s)=campaign_text(-1,"Próba","Narracja",&text,true) else{panic!("Brak tekstu")};
++        assert_eq!(s,text);
++    }
++    #[test]
+     fn editor_native_dialog_layout_and_resource_order(){
+         let form=new_form(&[64,128],&["grass".into()],1,0);
+         assert_eq!((form.w,form.h),(249,166));
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index b28693f..31f8f68 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -70,7 +70,12 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+         15=>{let(t,i,n)=match old{Some(Message{text,image,title})=>(text.as_str(),image.as_str(),title.as_str()),_=>("","","OpenTzar")};Message{text:get!(z.text("Komunikat",t,true)),image:get!(z.asset("Grafika komunikatu",0,i)),title:get!(z.text("Tytuł komunikatu",n,false))}},
+         16=>{let(c,n,o,r)=match old{Some(Spawn{class,count,owner,civilization,..})=>(*class,count.as_str(),*owner,*civilization),_=>(3,"1",1,1)};let owner=get!(z.number("Właściciel 0–10 (9 Ratunek, 10 Natura)",o));let civilization=get!(z.number("ID nacji (0 domyślna, 1 Europa, 2 Arabia, 3 Azja, 4 Słowianie)",r));let choices=retzar::world::editor_catalog::class_catalog().into_iter().filter(|v|retzar::world::editor_catalog::templates::script_spawn_supported(v.id,owner,civilization)).collect::<Vec<_>>();let idx=get!(z.pick(&format!("Klasa (obecnie {c})"),choices.iter().map(|v|format!("{} • {}",v.id,v.key)).collect()));if choices[idx].id==retzar::world::class::ITEM_SOUL&&!super::super::super::file_dialog::confirm(z.owner,"Utworzony przedmiot duszy nie jest powiązany z żadną jednostką. Nie ma efektu schwytanej duszy. Kontynuować?"){return Ok(None)}Spawn{class:choices[idx].id as u16,count:get!(z.text("Liczba obiektów lub wyrażenie",n,false)),owner,area:get!(z.area(oa)),civilization}},
+         17=>UnlockView,
+-        18=>{let code=match old{Some(Order(_,_,n))=>*n,_=>1};let n=[0,1,2,3,5,6,7,8,9,4,10,11,12][get!(z.choice(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"]))];if matches!(n,4|10..=12)&&!super::super::super::file_dialog::confirm(z.owner,"Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?"){return Ok(None)}Order(get!(z.selector(os)),get!(z.area(oa)),n)},
++        18=>{let code=match old{Some(Order(_,_,n))=>*n,_=>1};let n=[0,1,2,3,5,6,7,8,9,4,10,11,12][get!(z.choice(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"]))];if matches!(n,4|10..=12)&&!super::super::super::file_dialog::confirm(z.owner,"Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?"){return Ok(None)}let sel=if let Some(empty)=os.filter(|s|!s.by_class&&s.ids.is_empty()){
++            match get!(z.choice("Oryginalny rozkaz nie ma odbiorców",&["Zachowaj pustą listę","Wskaż odbiorców"])){
++                0=>empty.clone(),_=>get!(z.selector(os)),
++            }
++        }else{get!(z.selector(os))};
++        Order(sel,get!(z.area(oa)),n)},
+         19=>ScrollView(get!(z.area(oa)),get!(z.area(match old{Some(ScrollView(_,b))=>Some(b),_=>None}))),
+         20=>Conversation(get!(z.reference("Wybierz rozmowę",simple,z.w.state.mission.conversations.iter().map(|c|c.name.clone()).collect()))),
+         21=>Destroy(get!(z.selector(os))),22=>Explore(get!(z.area(oa)),get!(z.text("Czas odkrycia w milisekundach",match old{Some(Explore(_,t))=>t,_=>"10000"},false))),23=>Appear(get!(z.selector(os))),
+@@ -80,8 +85,23 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+ pub fn events(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16])->Result<Option<State>>{
+     let z=Wizard{owner,title:"Zdarzenia mapy",w,rect,selected:ids};let es=&w.state.mission.script.events;let mut list=vec!["Nowe zdarzenie…".into()];list.extend(es.iter().map(|e|format!("{} • {}",e.name,EVENTS[(full_edit::event_kind(&e.value)-1000)as usize])));let i=get!(z.pick("Dodaj zdarzenie lub edytuj istniejące",list));let (name,kind,old)=if i==0{let k=get!(z.choice("Typ zdarzenia",&EVENTS));let n=get!(z.text("Nazwa, litery ASCII/cyfry/podkreślenie",&format!("zdarzenie_{}",es.len()+1),false));(n,1000+k as u16,None)}else{let v=&es[i-1];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(true,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywane zdarzenie?"){return Ok(None)}return Ok(Some(w.propose_delete_named(true,&v.name)?))};(v.name.clone(),full_edit::event_kind(&v.value),Some(&v.value))};let v=get!(event_value(&z,kind,old));if old==Some(&v){return Ok(None)}Ok(Some(w.propose_full_event(name.trim(),v)?))
+ }
+-pub fn actions(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16])->Result<Option<State>>{
+-    let z=Wizard{owner,title:"Akcje scenariusza",w,rect,selected:ids};let sc=&w.state.mission.script;let mut list=vec!["Nowa akcja…".into(),"Zmień kolejność akcji w istniejącej regule…".into(),"Usuń regułę (zachowaj akcje i zdarzenia)…".into()];list.extend(sc.actions.iter().map(|a|format!("{} • {}",a.name,ACTIONS[full_edit::action_kind(&a.value)as usize])));let i=get!(z.pick("Dodaj lub edytuj akcję",list));
++pub fn actions(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16],route:Option<super::super::super::Action>)->Result<Option<State>>{
++    let z=Wizard{owner,title:"Akcje scenariusza",w,rect,selected:ids};let sc=&w.state.mission.script;let mut list=vec!["Nowa akcja…".into(),"Zmień kolejność akcji w istniejącej regule…".into(),"Usuń regułę (zachowaj akcje i zdarzenia)…".into()];list.extend(sc.actions.iter().map(|a|format!("{} • {}",a.name,ACTIONS[full_edit::action_kind(&a.value)as usize])));use super::super::super::Action as MenuAction;
++    let i=match route{
++        Some(MenuAction::RemoveTrigger)=>2,
++        Some(MenuAction::EditTriggerStep|MenuAction::AppendTriggerAction)=>1,
++        Some(MenuAction::EditTriggerSpawn|MenuAction::EditTriggerMessage)=>{
++            let spawn=matches!(route,Some(MenuAction::EditTriggerSpawn));
++            let indices:Vec<_>=sc.actions.iter().enumerate().filter_map(|(i,a)|{
++                let ok=if spawn{matches!(a.value,Action::Spawn{..})}else{
++                    matches!(a.value,Action::Story{..}|Action::Message{..}|Action::Chat(_)|Action::ChatTo(..)|Action::AddQuest{..})
++                };
++                ok.then_some(i+3)
++            }).collect();
++            indices[get!(z.pick("Wybierz akcję scenariusza",indices.iter().map(|&i|list[i].clone()).collect()))]
++        }
++        _=>get!(z.pick("Dodaj lub edytuj akcję",list)),
++    };
+     if i==1{let r=get!(z.reference("Reguła","",sc.rules.iter().map(|r|r.name.clone()).collect()));let old=&sc.rules.iter().find(|v|v.name==r).unwrap().actions;let mut names=old.clone();loop{let t=names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect::<Vec<_>>().join("\n");let op=get!(z.choice(&format!("Liczba kroków {}",names.len()),&["Dodaj na końcu","Przenieś krok","Usuń krok","Pokaż kolejność","Zapisz kolejność"]));match op{0=>{let n=get!(z.reference("Akcja","",sc.actions.iter().map(|a|a.name.clone()).collect()));names.push(n)},1 if !names.is_empty()=>{let p=get!(z.pick("Krok do przeniesienia",names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect()));let q=get!(z.number("Nowa pozycja (od 1)",p+1)) as usize;if q==0||q>names.len(){return Err("Pozycja poza kolejnością".into())};let n=names.remove(p);names.insert(q-1,n)},2 if !names.is_empty()=>{let p=get!(z.pick("Krok do usunięcia",names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect()));names.remove(p);},3=>display(owner,"Kolejność akcji",&t)?,4=>return if names==*old{Ok(None)}else{Ok(Some(w.propose_rule_actions(&r,names)?))},_=>{}}}}
+     if i==2{let r=get!(z.reference("Reguła do usunięcia","",sc.rules.iter().map(|r|r.name.clone()).collect()));if !super::super::super::file_dialog::confirm(owner,"Usunąć regułę bez usuwania współdzielonych akcji i zdarzeń?"){return Ok(None)}return Ok(Some(w.propose_delete_rule_only(&r)?))}
+     let (name,kind,old)=if i==0{let k=get!(z.choice("Typ akcji",&ACTIONS));let n=get!(z.text("Nazwa do wykorzystania w regule",&format!("akcja_{}",sc.actions.len()+1),false));(n,k as u16,None)}else{let v=&sc.actions[i-3];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(false,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywaną akcję?"){return Ok(None)}return Ok(Some(w.propose_delete_named(false,&v.name)?))};(v.name.clone(),full_edit::action_kind(&v.value),Some(&v.value))};let v=get!(action_value(&z,kind,old));if old==Some(&v){return Ok(None)}Ok(Some(w.propose_full_action(name.trim(),v)?))
+diff --git a/src/game.rs b/src/game.rs
+index db834a6..ab41536 100644
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -218,12 +218,26 @@ pub fn portraits(c: &Container, mission: &MissionWorld) -> HashMap<String, Bitma
+ }
+ 
+ // OpenTzar start with scenario inventory
++fn use_map_directions(selection:&Selection,setup:Option<&GameSetup>)->bool{
++    matches!(selection,Selection::Scenario{campaign:Some(_),..})
++        || (matches!(selection,Selection::Scenario{campaign:None,..}) && setup.is_none_or(|s|!s.custom_start))
++}
++#[test]
++fn editor_test05_campaign_direction_policy(){
++    let custom=GameSetup{custom_start:true,..Default::default()};
++    for campaign in [None,Some(0)]{
++        let mode=Selection::Scenario{campaign,mission:0};
++        assert!(use_map_directions(&mode,None));
++        assert_eq!(use_map_directions(&mode,Some(&custom)),campaign.is_some());
++    }
++}
++
+ pub fn start_with_assets(
+     assets:&GameAssets,mission:&mut MissionWorld,grid:&MapGrid,library:&ObjectLibrary,
+     biome:&str,selection:&Selection,setup:Option<&GameSetup>,climate:Climate,
+ )->Result<()>{
+     start(mission,grid,library,biome,selection,setup,climate)?;
+-    if matches!(selection,Selection::Scenario{campaign:None,..}) && setup.is_none_or(|s|!s.custom_start) {
++    if use_map_directions(selection,setup) {
+         let mut widths=HashMap::<String,usize>::new();
+         initial_directions(mission,|o|{
+             let section=library.final_image(o)?;
+diff --git a/src/world/editor_catalog/full_edit.rs b/src/world/editor_catalog/full_edit.rs
+index e44f689..58a24b8 100644
+--- a/src/world/editor_catalog/full_edit.rs
++++ b/src/world/editor_catalog/full_edit.rs
+@@ -46,7 +46,12 @@ pub(crate) fn check_event(v:&Event,sc:&Script,ids:&BTreeSet<u16>,side:usize)->Re
+ pub(crate) fn check_action(v:&Action,sc:&Script,ids:&BTreeSet<u16>,side:usize)->Res<()>{
+     let se=|s:&Selector|check_selector(s,sc,ids);let ar=|a:&Area|check_area(a,sc,ids,side);let ex=|t:&str|expr(t,sc,Mode::Condition);
+     match v{
+-        Action::AddQuest{text,..}|Action::Message{text,..}|Action::Story{text,..}=>{validate_message(text)?;if let Action::Story{time,..}=v{ex(time)?}},
++        Action::AddQuest{text,..}|Action::Message{text,..}=>{validate_message(text)?;},
++        Action::Story{text:body,time,..}=>{
++            if body.trim().is_empty(){return Err("Brak tekstu narracji".into())}
++            text(body)?;
++            ex(time)?;
++        },
+         Action::RemoveQuest(n)=>if !sc.actions.iter().any(|a|a.name.eq_ignore_ascii_case(n)&&matches!(a.value,Action::AddQuest{..})){return Err("Brak akcji dodającej cel".into())},
+         Action::Diplomacy{from,to,flags}=>{player(*from)?;player(*to)?;if from==to||!matches!(*flags,0x1000_0000|0x2000_0000|0x4000_0000){return Err("Nieobsługiwana zmiana dyplomacji".into())}},
+         Action::Owner(s,n)=>{se(s)?;if *n>10{return Err("Właściciel 0–10".into())}},Action::SetProperty(s,t)=>{se(s)?;expr(t,sc,Mode::ObjectStatements)?},Action::Expression(t)=>expr(t,sc,Mode::Statements)?,Action::SetTimer{init,..}=>ex(init)?,Action::StopTimer(n)=>if !sc.actions.iter().any(|a|a.name.eq_ignore_ascii_case(n)&&matches!(a.value,Action::SetTimer{..})){return Err("Brak zegara".into())},Action::Lose(m,_)|Action::Win(m,_)=>mask(*m)?,Action::KeepRule|Action::UnlockView=>{},Action::LoadMap(t)=>{let n=t.strip_prefix("MAPS\\").or_else(||t.strip_prefix("maps/")).and_then(|s|s.strip_suffix(".wmp")).ok_or("Wymagana ścieżka misji MAPS\\nazwa.wmp")?;if !valid_mission_name(n){return Err("Nieprawidłowa nazwa misji".into())}},Action::LockView(t,a)=>{ex(t)?;ar(a)?},Action::ChatTo(m,t)=>{if !(1..=254).contains(m){return Err("Nieprawidłowi odbiorcy".into())}validate_message(t)?;},Action::Chat(t)=>{validate_message(t)?;},Action::Spawn{class,count,owner,area,civilization}=>{if !crate::world::editor_catalog::templates::script_spawn_supported(*class as usize,*owner,*civilization){return Err("Klasa obiektu nie ma potwierdzonego konstruktora dla tej nacji i właściciela".into())}ex(count)?;ar(area)?},Action::Order(s,a,n)=>{se(s)?;ar(a)?;if *n>12||matches!(n,3|6|9)&&!a.around{return Err("Rozkaz wymaga właściwego celu".into())}},Action::ScrollView(a,b)=>{ar(a)?;ar(b)?},Action::Conversation(t)=>{if !name_ok(t){return Err("Nieprawidłowa nazwa rozmowy".into())}},Action::Destroy(s)|Action::Appear(s)|Action::Erase(s)|Action::Lock(s,_)=>se(s)?,Action::Explore(a,t)=>{ar(a)?;ex(t)?},Action::Status{kingdom,..}=>player(*kingdom)?,Action::Delay(t)=>ex(t)?}
+@@ -93,7 +98,17 @@ fn finish(mut m:Members,s:&Script)->Res<Members>{let counts=[u16::try_from(s.rul
+ pub(crate) fn edit_event(mut m:Members,name:&str,v:Event,ids:&BTreeSet<u16>,side:usize)->Res<Members>{let mut s=parsed_members(&m.header,&m.events,&m.actions,&m.rules)?;check_event(&v,&s,ids,side)?;let kind=event_kind(&v);let b=event_data(&v)?;
+  if let Some(i)=s.events.iter().position(|e|e.name==name){let old=&s.events[i].value;if kind!=event_kind(old){return Err("Typ istniejącego zdarzenia musi pozostać bez zmian".into())}change_record(&mut m.events,name,kind,&event_data(old)?,&b)?;s.events[i].value=v;}else{if !name_ok(name)||script_names(&s)?.contains(&name.to_ascii_lowercase()){return Err("Zajęta lub niedozwolona nazwa".into())};m.events.extend(record(name,kind,&b)?);s.events.push(Named{name:name.into(),value:v});}finish(m,&s)
+ }
+-pub(crate) fn edit_action(mut m:Members,name:&str,v:Action,ids:&BTreeSet<u16>,side:usize)->Res<Members>{let mut s=parsed_members(&m.header,&m.events,&m.actions,&m.rules)?;check_action(&v,&s,ids,side)?;let kind=action_kind(&v);let b=action_data(&v)?;
++pub(crate) fn edit_action(mut m:Members,name:&str,v:Action,ids:&BTreeSet<u16>,side:usize)->Res<Members>{let mut s=parsed_members(&m.header,&m.events,&m.actions,&m.rules)?;// An empty native patrol has no recipients. Preserve that selector only
++ // on the same existing order, still validating the destination and code.
++ match (&v,s.actions.iter().find(|a|a.name==name).map(|a|&a.value)){
++    (Action::Order(sel,area,code),Some(Action::Order(old,_,_)))
++        if sel==old && !sel.by_class && sel.ids.is_empty()=>{
++            check_area(area,&s,ids,side)?;
++            if *code>12 || matches!(*code,3|6|9)&&!area.around{return Err("Rozkaz wymaga właściwego celu".into())}
++        },
++    _=>check_action(&v,&s,ids,side)?,
++ }
++ let kind=action_kind(&v);let b=action_data(&v)?;
+  if let Some(i)=s.actions.iter().position(|a|a.name==name){let old=&s.actions[i].value;if kind!=action_kind(old){return Err("Typ istniejącej akcji musi pozostać bez zmian".into())}change_record(&mut m.actions,name,kind,&action_data(old)?,&b)?;s.actions[i].value=v;}else{if !name_ok(name)||script_names(&s)?.contains(&name.to_ascii_lowercase()){return Err("Zajęta lub niedozwolona nazwa".into())};m.actions.extend(record(name,kind,&b)?);s.actions.push(Named{name:name.into(),value:v});}finish(m,&s)
+ }
+ /// Rewrite the entire sequence of references, preserving the rule name and
+@@ -140,6 +155,25 @@ mod tests{
+  fn ids()->BTreeSet<u16>{[1,2].into_iter().collect()}
+  fn sel()->Selector{Selector{ids:vec![1,2],all:true,..Default::default()}}
+  fn ar()->Area{Area{rect:[1,2,3,4],..Default::default()}}
++ #[test]fn editor_test05_native_story_and_dormant_order(){
++    let story=Action::Story{text:"Ł".repeat(636),image:String::new(),sound:String::new(),music:String::new(),time:"1".into(),close:true};
++    let mut m=edit_action(seed(),"intro",story,&ids(),64).unwrap();
++    m=translate_action(m,"intro",&"Ż".repeat(1200),false).unwrap();
++    let empty=Action::Order(Selector::default(),ar(),7);
++    assert!(edit_action(seed(),"order",empty.clone(),&ids(),64).is_err());
++    let bytes=record("order",action_kind(&empty),&action_data(&empty).unwrap()).unwrap();
++    m.actions.extend(bytes);
++    m.header[14..16].copy_from_slice(&2u16.to_le_bytes());
++    m.header[18..20].copy_from_slice(&(m.actions.len()as u16).to_le_bytes());
++    let parsed=parsed_members(&m.header,&m.events,&m.actions,&m.rules).unwrap();
++    assert_eq!(parsed.actions.len(),2);
++    let mut order=parsed.actions[1].value.clone();
++    if let Action::Order(_,area,_)=&mut order{area.rect=[2,2,4,4];}
++    let updated=edit_action(m,"order",order.clone(),&ids(),64).unwrap();
++    let sc=parsed_members(&updated.header,&updated.events,&updated.actions,&updated.rules).unwrap();
++    assert_eq!(sc.actions[1].value,order);
++    assert_eq!(sc.actions[0],parsed.actions[0]);
++ }
+  #[test]fn all_known_native_records_roundtrip(){
+     let mut m=seed();let ids=ids();let s=sel();let a=ar();
+     let ev=[Event::Exists(s.clone()),Event::Destroyed(s.clone()),Event::Entered(s.clone(),Holder{object:2,..Default::default()}),Event::Left,Event::InArea(s.clone(),a.clone()),Event::Defeated(1),Event::Won(3),Event::Expression(s.clone(),"($health<30) && $level>=1".into())];
+@@ -172,7 +206,7 @@ pub(crate) fn edit_condition(mut m:Members,name:&str,when:&str)->Res<Members>{le
+ 
+ pub(crate) fn translate_action(mut m:Members,name:&str,v:&str,title:bool)->Res<Members>{
+     let mut s=parsed_members(&m.header,&m.events,&m.actions,&m.rules)?;let a=s.actions.iter_mut().find(|a|a.name==name).ok_or("Brak akcji tłumaczenia")?;let old=a.value.clone();let kind=action_kind(&old);
+-    if v.chars().count()>500{return Err("Tekst akcji przekracza 500 znaków".into())}
++    if !matches!(&old,Action::Story{..}) && v.chars().count()>500{return Err("Tekst akcji przekracza 500 znaków".into())}
+     match (&mut a.value,title){(Action::Message{title,..},true)=>*title=v.into(),(Action::AddQuest{text,..}|Action::Message{text,..}|Action::Story{text,..}|Action::Chat(text)|Action::ChatTo(_,text),false)=>*text=v.into(),(Action::Win(_,text)|Action::Lose(_,text),false)=>{let (prefix,_)=text.split_once('|').ok_or("Akcja wyniku nie zawiera tekstu po separatorze")?;*text=format!("{prefix}|{v}");},_=>return Err("Nieobsługiwane pole tekstowe".into())};
+     change_record(&mut m.actions,name,kind,&action_data(&old)?,&action_data(&a.value)?)?;finish(m,&s)
+ }
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index dfd1fc9..9944040 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -179,7 +179,11 @@ fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
+     // references are not accepted as ordinary portable items.
+     let item_size=match o.class{class::ITEM_PLUSPLUS|class::ITEM_HEALTH=>0x6a,class::ITEM_MAGIC=>0x70,_=>0};
+     if item_size!=0&&p.len()==item_size&&o.selectable()&&o.owner==0&&o.flags==0&&!o.custom_image.is_empty(){
+-        return p[40..56].iter().all(|&b|b==0)&&p[0..2]==(item_size as u16).to_le_bytes();
++        let size=u16::from_le_bytes([p[0],p[1]]) as usize;
++        // TzarEdit also serializes a 96-byte base followed by the book payload.
++        let native_book=o.class==class::ITEM_MAGIC && size==96 && world::spell_key(p[96]).is_some()
++            && p[97..100].iter().all(|&b|b<=1);
++        return p[40..56].iter().all(|&b|b==0)&&(size==item_size||native_book);
+     }
+     // Registered terrain scenery has a known 116-byte constructor layout.
+     if o.class==class::GROUND_OBJECT&&p.len()==116&&o.flags==0&&o.owner==0&&
+@@ -188,7 +192,9 @@ fn copy_record_safe(r:&records::Record,o:&MapObject)->bool{
+     }
+     if safe_remove(r){return o.selectable()&&o.custom_image.is_empty();}
+     if o.selectable()&&o.custom_image.is_empty()&&p.len()==56&&templates::supported_layout(o.class){
+-        return u32::from_le_bytes(p[4..8].try_into().unwrap())&!world::wmp_compat::DEFAULT_STATS==0&&
++        let mut allowed=world::wmp_compat::DEFAULT_STATS;
++        if class::is_unit(o.class) && !o.name.trim().is_empty(){allowed|=world::FLAG_CARRIED;}
++        return u32::from_le_bytes(p[4..8].try_into().unwrap())&!allowed==0&&
+             p[30..36].iter().chain(&p[40..56]).all(|&b|b==0);
+     }
+     false
+@@ -322,6 +328,7 @@ impl ScenarioSettings {
+ pub struct Proposal{ pub state:State, pub selected:Option<u16> }
+ pub struct Workspace{
+     original:Vec<u8>,
++    polish:bool,
+     pub state:State,
+     undo:Vec<Vec<u8>>,
+     redo:Vec<Vec<u8>>,
+@@ -332,7 +339,15 @@ fn put_cell(p:&mut [u8],cell:[u16;2]){put_word(p,8,cell[0]);put_word(p,10,cell[1
+ impl Workspace{
+     pub fn open(raw:Vec<u8>)->crate::Result<Self>{
+         let state=decode(raw.clone())?;
+-        Ok(Self{original:raw,state,undo:Vec::new(),redo:Vec::new()})
++        Ok(Self{original:raw,state,polish:crate::assets::polish_map(),undo:Vec::new(),redo:Vec::new()})
++    }
++    /// Re-decode the working bytes, including unsaved edits, after late language detection.
++    pub fn refresh_encoding(&mut self)->crate::Result<bool>{
++        let polish=crate::assets::polish_map();
++        if self.polish==polish{return Ok(false)}
++        self.state=decode(self.state.bytes.clone())?;
++        self.polish=polish;
++        Ok(true)
+     }
+     /// Staging copy for a multi-page dialog. The live document remains untouched until OK.
+     pub fn staged(&self)->crate::Result<Self>{Self::open(self.state.bytes.clone())}
+@@ -448,7 +463,14 @@ impl Workspace{
+         }
+         if matches!(op,Edit::Blank)&&!identity_ids.is_empty(){return Err("Najpierw usuń opisy obiektów".into());}
+         if let Edit::Delete{id}|Edit::Duplicate{id,..}=op{
+-            if identity_ids.contains(&id){return Err("Użyj schowka dla nazwanego obiektu; usuwanie rozszerzeń wymaga osobnej operacji".into());}
++            if identity_ids.contains(&id){
++                if let Edit::Duplicate{cell,..}=op{
++                    let clip=self.copy_selection(&[id],&[])?;
++                    let (state,ids)=self.propose_paste(&clip,cell,lib)?;
++                    return Ok(Proposal{state,selected:ids.first().copied()});
++                }
++                return Err("Usuwanie rozszerzeń wymaga osobnej operacji".into());
++            }
+         }
+         let on=key(&s.grid,"objects");let hn=key(&s.grid,"header");
+         let kn=key(&s.grid,"kingdominfo");let tn=key(&s.grid,"tiles");
+@@ -1196,8 +1218,22 @@ impl Workspace{
+         let ids=(first..0xfc17).chain(1..first.min(0xfc17)).filter(|v|!used.contains(v)).take(clip.objects.len()).collect::<Vec<_>>();
+         if ids.len()!=clip.objects.len(){return Err("Brak wolnych ID dla całej grupy".into());}
+         let mut records=Vec::with_capacity(ids.len());let start=mission.objects.len();
++        let mut hero_names=mission.objects.iter().filter(|o|o.flags&world::FLAG_CARRIED!=0)
++            .map(|o|world::campaign_hero_key(&o.name)).collect::<std::collections::BTreeSet<_>>();
+         for ((o,r),&id) in clip.objects.iter().zip(&clip.records).zip(&ids){
+             let mut o=o.clone();let mut r=r.clone();
++            if o.flags&world::FLAG_CARRIED!=0 && !hero_names.insert(world::campaign_hero_key(&o.name)){
++                // Keep the campaign flag without aliasing the source hero on mission transfer.
++                let mut stem=o.name.trim().to_owned();
++                let mut serial=2;
++                loop{
++                    let suffix=format!(" {serial}");
++                    while crate::assets::map_bytes(&stem).len()+suffix.len()>31 {stem.pop();}
++                    let candidate=format!("{stem}{suffix}");
++                    if hero_names.insert(world::campaign_hero_key(&candidate)){o.name=candidate;break}
++                    serial+=1;
++                }
++            }
+             let cell=shifted_cell([o.x,o.y],clip.anchor,to,grid.side)?;
+             if (1..=8).contains(&o.owner)&&!mission.kingdoms.get(o.owner as usize-1).is_some_and(|k|k.active){return Err("Właściciel kopii nie jest aktywny".into());}
+             o.id=id;o.x=cell[0];o.y=cell[1];
+@@ -1282,7 +1318,7 @@ impl Workspace{
+         let ek=key(&s.grid,"objext");
+         let mut ext=a.files.get(&ek).map(|m|m.data.clone()).unwrap_or_default();
+         let original_ext=ext.clone();
+-        for (o,&id) in clip.objects.iter().zip(&ids){
++        for (o,&id) in expected.objects[recs.len()-ids.len()..].iter().zip(&ids){
+             let identity=super::hero::Identity::from_object(o);
+             if identity==Default::default(){continue;}
+             for path in [&identity.portrait,&identity.portrait_large]{
+@@ -1953,6 +1989,49 @@ mod group_transaction_tests{
+         Workspace::open(next.bytes).unwrap()
+     }
+     #[test]
++    fn editor_test06_mana_and_undo(){
++        let mut doc=fixture();
++        let original=doc.state.bytes.clone();
++        let mut fields=[None;8];
++        fields[5]=Some(17);
++        assert!(doc.propose_group_stats(&[1,2],fields).is_err());
++        assert_eq!(doc.state.bytes,original);
++        fields[6]=Some(80);
++        doc.commit(doc.propose_group_stats(&[1,2],fields).unwrap());
++        for id in [1,2]{assert_eq!(&doc.native_object_stats(id).unwrap().values[5..7],&[17,80]);}
++        assert_eq!(doc.native_object_stats(3).unwrap().values[5],0);
++        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);
++        assert_eq!(doc.state.bytes,original);
++    }
++    #[test]
++    fn editor_test05_hero_book_clipboard(){
++        let mut doc=fixture();
++        let mut identity=doc.object_identity(1).unwrap();
++        identity.name="Żelisław".into();
++        doc.commit(doc.propose_identity(1,&identity).unwrap());
++        doc.commit(doc.propose_campaign_carry(1,true).unwrap());
++        let a=hpfs::read(&doc.state.bytes).unwrap();
++        let on=key(&doc.state.grid,"objects");let hn=key(&doc.state.grid,"header");
++        let mut recs=records::decode(data(&a,&on).unwrap(),data(&a,&hn).unwrap()).unwrap();
++        let mut p=vec![0u8;112];put_word(&mut p,0,96);put_word(&mut p,2,class::stored_base(class::ITEM_MAGIC)as u16);
++        put_cell(&mut p,[11,14]);put_word(&mut p,14,4);p[56..66].copy_from_slice(b"item_book1");
++        p[96..104].copy_from_slice(&[17,0,0,1,30,0,1,0]);
++        recs.push(records::Record{marker:0,code:(6<<16)|(class::ITEM_MAGIC as u32-74),payload:p});
++        let (o,h)=records::encode(&recs,data(&a,&hn).unwrap()).unwrap();
++        doc.commit(doc.rewrite(&a,BTreeMap::from([(on,o),(hn,h)])).unwrap());
++        let before=doc.state.bytes.clone();
++        let clip=doc.copy_selection(&[1,4],&[]).unwrap();
++        for (x,n) in [(20,2),(30,3)]{
++            let (next,ids)=doc.propose_paste_checked(&clip,[x,30],None,|_|[1,1],|_,_,_,_|true).unwrap();
++            doc.commit(next);
++            assert_eq!(doc.object_identity(ids[0]).unwrap().name,format!("Żelisław {n}"));
++            assert!(doc.campaign_carry(ids[0]).unwrap());
++            assert_eq!(doc.state.mission.objects.last().unwrap().data[96..],[17,0,0,1,30,0,1,0,0,0,0,0,0,0,0,0]);
++        }
++        for _ in 0..2{let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);}
++        assert_eq!(doc.state.bytes,before);
++    }
++    #[test]
+     fn editor_inventory_wmp_clipboard_and_save(){
+         use super::super::inventory;
+         let mut doc=fixture();
