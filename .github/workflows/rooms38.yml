@@ -1,0 +1,75 @@
+name: TEST35 lobby regression through TEST38 team voting
+on:
+  push:
+    paths: ['.github/workflows/rooms38.yml']
+    branches: ['test/online-37-38']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          python Online37/server.py
+          (cd Online03 && go build -o ../server .)
+          python -u - <<'PY'
+          from pathlib import Path
+          src=Path('Online29/lifecycle.py').read_text().split('\ntry:\n    boot(True)')[0]
+          exec(src.replace("Mode='ranked',Civ=1","Mode='normal',Match=room,Civ=1").replace("in (6,8)","in (6,8,9)"))
+          def act(i,op,**kw):return request(i,op,Session=tokens[i],**kw)
+          try:
+           boot(True);create()
+           tokens=[request(i,'login')['Session'] for i in range(16)]
+           for n in range(1,5):
+            cfg=dict(Players=2*n,Pop=200,Fog=True,Cliffs=True,Shape=3,Limit=30,Level=2,Resources=1,Terrain=1)
+            room=act(0,'create',Side=192,Civ=4,Config=cfg)['ID']
+            for i in range(1,n*2):act(i,'enter',Match=room,Civ=1+(i-1)%4)
+            act(0,'chat',Match=room,Target='Zażółć gęślą jaźń')
+            act(1,'chat',Match=room,Target='Łódź')
+            for i in range(2*n):
+             h=act(i,'ready',Match=room)
+             assert h['Start']==(i==2*n-1) and h['Chat']==['readiness0 • Zażółć gęślą jaźń','readiness1 • Łódź']
+            ps=match(0,n)
+            assert len({p.h[0] for p in ps})==1
+            for p in ps:
+             assert p.h[6]==192 and sorted(p.h[7])==list(range(1,2*n+1)) and p.h[8]['Players']==2*n
+             assert p.h[4][p.h[2]-1][1]==(4 if not p.id else 1+(p.id-1)%4)
+            assert len(act(15,'tv21'))==1
+            for t in range(5):
+             for p in ps:p.step()
+            # One side votes. Disconnect and resume cancels an earlier ballot.
+            side=[p for p in ps if p.h[2]<=n]
+            if n>1:
+             old=side[0]
+             write(old.s,dict(Tick=5,Surrender37=True))
+             for q in side:
+              while q.step()[0]!=-37:pass
+             old.close()
+             new=Seat(old.id,n,'back')
+             new.h=read(new.f)
+             assert new.h[:3]==old.h[:3]
+             for t in range(new.h[5]):assert read(new.f)[0]==t
+             new.ack(new.h[5])
+             ps[ps.index(old)]=new;side[0]=new
+             for q in side[1:]:write(q.s,dict(Tick=5,Surrender37=True))
+             for i in range(1,n):
+              z=new.step()
+              while z[0]>=0:z=new.step()
+              assert z==[-37,i,n],z
+            write(side[0].s,dict(Tick=5,Surrender37=True))
+            for q in ps:
+             z=read(q.f)
+             while z[0]>=0 or z[0]==-37:z=read(q.f)
+             assert z==[-38,2],z
+             q.close()
+            time.sleep(.5)
+            assert not act(15,'tv21') and not act(0,'board')
+            assert act(0,'history')[0]['Replay']
+            print('ROOM_PASS',n,'v',n)
+          finally:
+           if proc is not None:stop()
+          PY
