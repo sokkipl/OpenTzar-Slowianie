@@ -101,7 +101,7 @@ jobs:
       - run: |
           set -eu
           export OT_NET_TEST=1 OT_LIMIT=200
-cp "$(find build-editor/src/target/debug/deps -name 'retzar-*' -type f -executable | head -1)" duel
+          cp "$(find build-editor/src/target/debug/deps -name 'retzar-*' -type f -executable | head -1)" duel
           python - <<'PY'
           from pathlib import Path
           s=Path('Online04/run.py').read_text().replace('[3,4]','[2,3,4]').replace('12001','200').replace('if __name__', 'if __name__')
