@@ -1,0 +1,53 @@
+name: TEST34 public channel compatibility audit
+on:
+  push:
+    branches: ['test/online-34-35']
+    paths: ['.github/workflows/compat34.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify published launcher and game files against channel hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release download launcher-public-channel -p update.json
+          gh release download launcher-self-channel -p launcher.json
+          python - <<'PY'
+          import json,subprocess,hashlib,zipfile,os
+          for name,field,key in [('launcher','url','sha256'),('update','full_url','full_sha256')]:
+              m=json.load(open(name+'.json',encoding='utf-8-sig'))
+              url=m[field]
+              assert url.startswith('https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/')
+              tag,file=url.split('/')[-2:]
+              print('CHANNEL34',name,m['version'],tag,file,len(m['files']))
+              subprocess.run(['gh','release','download',tag,'-p',file,'-O',name+'.zip'],check=True)
+              assert hashlib.sha256(open(name+'.zip','rb').read()).hexdigest()==m[key].lower()
+              with zipfile.ZipFile(name+'.zip') as z:
+                  paths={p.lower().replace(chr(92),'/'):p for p in z.namelist()}
+                  for k,v in m['files'].items():
+                      p=k.lower().replace(chr(92),'/')
+                      match=[q for q in paths if q==p or q.endswith('/'+p)]
+                      assert len(match)==1,(p,match[:3])
+                      b=z.read(paths[match[0]])
+                      assert hashlib.sha256(b).hexdigest()==v.lower(),p
+                      if p.endswith('.exe'):
+                          print('PUBLIC34',p,len(b),'OT_LAUNCH30',b'OT_LAUNCH30' in b,'OT11_HOST',b'OT11_HOST' in b,'OT11_HOST16','OT11_HOST'.encode('utf-16le') in b)
+                  print('VERIFIED34',name,'all files match')
+          PY
+      - name: Compare original runtime used in the private package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52272816422 -n OpenTzar-TEST30-V6 -D core
+          if($LASTEXITCODE){throw 'runtime missing'}
+          Get-FileHash core/*.exe | Format-List
+          ./core/retzar.exe --help | Select-String -Pattern 'source|root|skip-intro'
