@@ -1,0 +1,113 @@
+name: TEST32 profile full diagnostic snapshot
+on:
+  push:
+    branches: ['test/online-32-diagnostics']
+    paths: ['.github/workflows/snapshot32.yml']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CASE: tv
+      CARGO_PROFILE_TEST_LTO: 'false'
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+      RUSTFLAGS: '-C target-cpu=native'
+      CARGO_PROFILE_TEST_STRIP: 'symbols'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          python Online02/install.py build-editor/src
+          python Online12/install.py build-editor/src
+          python Online13/install.py build-editor/src
+          rustup toolchain install 1.99.0 --profile minimal
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev iproute2 iputils-ping iptables; fi
+      - name: Measure diagnostic serialization independently from transport
+        run: |
+          python Online26/setup.py
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('Online04/duel.rs')
+          s=p.read_text()
+          anchor='let mut views=online::Views::default();'
+          assert anchor in s
+          start=s.index('let resources:Vec<_>',s.index('else if step%20==0'))
+          snapshot=s[start:s.index('writeln!(trace',start)]
+          probe="""
+              if let Ok(id)=std::env::var("BENCH32"){
+                  let status=vec![[0i64;4];count];
+                  for t in 0..12000u64{
+                      let start=std::time::Instant::now();
+                      online::advance14(&mut views,&mut sim,&mut m,&mut g,&lib,&c,t,1,vec![],&status);
+                      let frame=start.elapsed().as_micros();
+                      if (t+1)%1000==0 {
+                          let start=std::time::Instant::now();
+                          """+snapshot+"""
+                          let hash=blake3::hash(&data);
+                          println!("PROBE32 {} {} {} {} {} {}",id,t+1,frame,start.elapsed().as_micros(),data.len(),hash);
+                      }
+                  }
+                  std::fs::write(format!("seat32-{id}"),"ok").unwrap();
+                  for (k,n) in [1,8,4,8,1,4].iter().enumerate(){
+                      while !std::path::Path::new(&format!("go32-{k}")).exists(){std::thread::sleep(Duration::from_millis(1));}
+                      if id.parse::<usize>().unwrap()<*n {
+                          for j in 0..6{
+                              let start=std::time::Instant::now();
+                              """+snapshot+"""
+                              let hash=blake3::hash(&data);
+                              println!("BENCH32 {} {} {} {} {} {}",id,k,n,j,start.elapsed().as_micros(),hash);
+                          }
+                      }
+                      std::fs::write(format!("done32-{k}-{id}"),"ok").unwrap();
+                  }
+                  return;
+              }
+          """
+          p.write_text(s.replace(anchor,anchor+probe,1))
+          PY
+          python Online04/setup.py
+          python Online13/setup.py
+          python Online04/build.py
+          python3 -u - <<'PY'
+          import subprocess as sp,os,json,time,statistics
+          from pathlib import Path
+          ps=[]
+          for i in range(8):
+              p=sp.Popen(['./duel','ot04_duel','--nocapture'],env=dict(os.environ,BENCH32=str(i),OT14_REVIEW='1',OT_NET_TEST='1'),stdin=sp.PIPE,stdout=open(f'log{i}','w'),stderr=sp.STDOUT)
+              p.stdin.write((json.dumps(dict(Seed=12345,Roster=[{}]*8))+'\n').encode());p.stdin.close();ps.append(p)
+          def wait(pattern):
+              while len(list(Path('.').glob(pattern)))<8:
+                  for i,p in enumerate(ps):
+                      if p.poll() not in (0,None):raise RuntimeError(Path(f'log{i}').read_text()[-800:])
+                  time.sleep(.1)
+          wait('seat32-*')
+          for k in range(6):
+              Path(f'go32-{k}').touch()
+              wait(f'done32-{k}-*')
+          assert all(p.wait()==0 for p in ps)
+          lines=[l.split() for i in range(8) for l in Path(f'log{i}').read_text().splitlines()]
+          for n in ('1','4','8'):
+              rows=[r for r in lines if r and r[0]=='BENCH32' and r[3]==n]
+              assert len(rows)==12*int(n) and len({r[-1] for r in rows})==1
+              ms=sorted(int(r[5])/1000 for r in rows)
+              print('SNAPSHOT32',n,len(ms),statistics.median(ms),ms[int(.95*len(ms))],max(ms),sum(x>200 for x in ms))
+          for t in ('1000','11000','12000'):
+              rows=[r for r in lines if r and r[0]=='PROBE32' and r[2]==t]
+              print('TIMING32',t,'frame us, trace us, bytes',[[r[3],r[4],r[5]] for r in rows])
+          PY
