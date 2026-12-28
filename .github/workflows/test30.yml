@@ -1,0 +1,23 @@
+name: TEST30 private integration checks
+on:
+  push:
+    branches: ['test/online-30-31-launcher-v6']
+    paths: ['Online30/**', '.github/workflows/test30.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          ls Online03 Online13 Online14 Online25 Online28 Online29 launcher/stone
+          ls .github/workflows
+          git ls-files | grep -Ei 'footer[.](jpg|png)|StoneLauncher|launcher.*/skin/|neutral-stone' | head -80
+          go version
+          cp QA21/*_test.go QA22/*_test.go Online03/
+          cd Online03
+          go test -race -v .
