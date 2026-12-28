@@ -1,4 +1,5 @@
 // V6 frame, navigation, controls and original map rules. No preview accounts.
+const levels=['Łatwy','Średni','Trudny']
 let state, small=false
 const sizeNames=['Malutka','Mała','Średnia','Duża','Ogromna','Gigantyczna','Prawdziwy świat']
 const mapName=side=>sizeNames[sizes.indexOf(side)]
