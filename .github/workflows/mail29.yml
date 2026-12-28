@@ -1,0 +1,22 @@
+name: TEST29 TLS account lifecycle with isolated SMTP
+on:
+  push:
+    branches: ['test/online-29-readiness']
+    paths: ['Online29/mail.py','.github/workflows/mail29.yml']
+permissions:
+  contents: read
+jobs:
+  accounts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: |
+            Online03
+            Online29
+          persist-credentials: false
+      - name: Test server and mail paths in a private loopback namespace
+        run: |
+          (cd Online03 && go vet ./... && go build -trimpath -o ../server .)
+          sudo unshare --net bash -c 'ip link set lo up && sudo -u "$1" python3 -u Online29/mail.py' bash "$(id -un)"
