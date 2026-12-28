@@ -1,0 +1,6 @@
+WMP-1.7.22 • Ustawienia scenariusza
+• Mapa → Królestwo i władca pozwala wybrać G1–G8. Nację królestwa można zmienić bez zmiany pochodzenia jednostek na mapie.
+• W technologiach królestwa wybierz badania ukończone na starcie i katalog nacji, np. Słowian.
+• Scenariusze z ustawieniami mapy uwzględniają nazwę królestwa i obrót jednostek. Zmiana liczby we właściwościach jednostki przełącza parametr na własny. Przy starszych zapisach sprawdź tryb „Własna”.
+• Ctrl+LPM na księdze w ekwipunku pokazuje wynik nauki. Po sukcesie wracasz do poleceń jednostki.
+• Poprawiono rysowanie wody na terenach bez osobnej grafiki brzegu.

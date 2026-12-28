@@ -1,0 +1,557 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index aed2aba..3ab0c39 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -38,7 +38,7 @@ enum Action{
+     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
+     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),TerrainSubgroup(usize),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
+-    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),RenameUnit,ObjectIdentity,UnitLevel,CampaignCarry,InitialInventory,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,AuditMap,SearchObject,Equalize,ResourcePresets,AdvancedRule,RuleCondition,MapLabels,MapAuthor,KingdomLabels,ForestOptions,ScriptInspector,CreateConversation,EditConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
++    ToggleToolbar,TogglePlayers,ToggleBrushes,ToggleWorkspace,ToggleStatus,Locate(u16),LocatorPage(i8),TreePick(u8),CliffPick(u8),DockWorkspace(bool),RenameUnit,ObjectIdentity,UnitLevel,CampaignCarry,InitialInventory,Equipment,ImportPortrait(usize),KingdomResources,KingdomTechnology,KingdomAi,InitialDiplomacy,ScenarioSettings,AuditMap,SearchObject,Equalize,ResourcePresets,AdvancedRule,RuleCondition,MapLabels,MapAuthor,KingdomNation,KingdomLabels,ForestOptions,ScriptInspector,CreateConversation,EditConversation,ImportStoryAsset,CreateTrigger,AppendTriggerAction,EditTriggerStep,EditTriggerMessage,EditTriggerTimer,EditTriggerSpawn,PickSpawnArea,RemoveTrigger,
+ }
+ #[derive(Clone,Copy)]
+ struct Rect{x:i32,y:i32,w:i32,h:i32}
+@@ -393,7 +393,7 @@ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
+             0=>vec![("Generator map...",Action::Generate),("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Ostatnie mapy...",Action::Recent),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
+             1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
+             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Znajdź obiekt...",Action::SearchObject),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+-            3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
++            3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Nacja królestwa...",Action::KingdomNation),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+             _=>vec![("Sterowanie",Action::Help)],
+     }
+ }
+@@ -442,6 +442,17 @@ fn technology_catalogue(e:&Editor)->Result<native_dialog::RuleCatalogue>{
+             if category==2 {rows[4].entry(key).or_insert(label);}
+         }
+     }
++    // Scenario research is selectable even if the corresponding building is absent.
++    if world::editor_catalog::selectable_nations().contains(&world::SLAVS){
++        let rows=names.entry(world::SLAVS).or_insert_with(||std::array::from_fn(|_|Default::default()));
++        for order in catalog.orders.section_names().filter(|k|k.starts_with("te_sl_")){
++            if catalog.action(order)!="technology"{continue;}
++            let key=catalog.class_name(order);
++            if !valid_name(&key){continue;}
++            let label=retzar::chram::label(order).map(str::to_owned).unwrap_or_else(||order.to_owned());
++            for cat in [2,4]{rows[cat].insert(key.clone(),label.clone());}
++        }
++    }
+     Ok(names.into_iter().map(|(n,rows)|(n,rows.map(|m|m.into_iter().collect()))).collect())
+ }
+ fn checked(e:&Editor,a:Action)->bool{match a{
+@@ -867,7 +878,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             }
+             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+         }
+-        Action::MissionOptions|Action::Batch|Action::Events|Action::Actions|Action::ScrollSettings|Action::SoundSettings|Action::MapMusic|Action::MapGraphic|Action::MediaLibrary|Action::Structure|Action::Translations|Action::AuditMap|Action::Equalize|Action::ResourcePresets|Action::AdvancedRule|Action::RuleCondition|Action::MapLabels|Action::MapAuthor|Action::KingdomLabels=>{
++        Action::MissionOptions|Action::Batch|Action::Events|Action::Actions|Action::ScrollSettings|Action::SoundSettings|Action::MapMusic|Action::MapGraphic|Action::MediaLibrary|Action::Structure|Action::Translations|Action::AuditMap|Action::Equalize|Action::ResourcePresets|Action::AdvancedRule|Action::RuleCondition|Action::MapLabels|Action::MapAuthor|Action::KingdomNation|Action::KingdomLabels=>{
+             use native_dialog::workbench;
+             let owner=file_dialog::owner(w);
+             let result=(||->Result<()>{
+@@ -889,7 +900,32 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     Action::ResourcePresets=>workbench::resource_presets(owner,&e.edit,&e.assets)?,
+                     Action::MapLabels=>workbench::labels(owner,&e.edit,None)?,
+                     Action::MapAuthor=>workbench::author(owner,&e.edit)?,
+-                    Action::KingdomLabels=>workbench::labels(owner,&e.edit,Some(e.owner))?,
++                    Action::KingdomNation|Action::KingdomLabels=>{
++                        let players=e.edit.state.mission.kingdoms.iter().take(8).enumerate()
++                            .map(|(i,k)|format!("G{}: {} · {}{}",i+1,k.name,race(k.civilization),if k.active{""}else{" (nieaktywny)"})).collect();
++                        let index=match native_dialog::campaign_combo(owner,"Królestwa","Wybierz gracza:",players){
++                            native_dialog::Dialog::Accepted(i) if i<8=>i,
++                            native_dialog::Dialog::Cancelled=>return Ok(()),
++                            _=>return Err("Nie można wybrać gracza".into()),
++                        };
++                        let id=index as u8+1;
++                        if matches!(a,Action::KingdomLabels){
++                            workbench::labels(owner,&e.edit,Some(id))?
++                        }else{
++                            let old=e.edit.state.mission.kingdoms.get(index).ok_or("Brak gracza")?.civilization;
++                            let mut nations=world::editor_catalog::selectable_nations();
++                            nations.sort_by_key(|&n|n!=old);
++                            let labels=nations.iter().map(|&n|race(n).to_owned()).collect();
++                            let n=match native_dialog::campaign_combo(owner,&format!("Nacja G{id}"),"Istniejące obiekty zachowają swoją nację.",labels){
++                                native_dialog::Dialog::Accepted(i)=>*nations.get(i).ok_or("Brak nacji")?,
++                                native_dialog::Dialog::Cancelled=>return Ok(()),
++                                _=>return Err("Nie można wybrać nacji".into()),
++                            };
++                            if n==old{return Ok(());}
++                            let lib=&e.opened.as_ref().ok_or("Brak sceny")?.library;
++                            Some(e.edit.propose(Edit::Player{owner:id,change:PlayerEdit::Nation(n)},lib)?.state)
++                        }
++                    },
+                     _=>workbench::rule(owner,&e.edit,matches!(a,Action::RuleCondition),e.picked_spawn_area,e.selected)?
+                 };
+                 if let Some(next)=next{
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 33b8838..4fbe420 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -101,7 +101,9 @@ fn native_stats_form(label:&str,id:u16,owner:u8,stats:NativeObjectStats)->Form{
+     let mut f=Form{title:"Właściwości obiektu — parametry natywne".into(),w:345,h:264,controls:vec![]};
+     f.label([8,8,329,10],label);
+     f.label([8,22,329,10],&format!("ID: {id}     Właściciel: {owner}"));
+-    f.label([8,36,329,25],"Domyślna: użyj klasy. Własna: zapisz dokładną wartość. W oryginalnym Tzarze także własne zero oznacza wartość klasy.");
++    f.label([8,36,329,25],if stats.resistance.is_some(){
++        "Domyślna: użyj klasy. Własna: zapisz dokładną wartość. W oryginalnym Tzarze także własne zero oznacza wartość klasy."
++    }else{"Wpisanie nowej liczby w polu domyślnym ustawia wartość własną. Zero HP, ataku lub obrony przywraca wartość klasy."});
+     for (i,key) in ["HP","Maks. HP","Atak","Obrona","Widzenie","Mana","Maks. mana"].into_iter().enumerate(){
+         let y=66+20*i as i16;f.label([8,y+2,94,12],key);
+         f.add(3150+i as u16,[104,y,68,14],"",Kind::Bounded(stats.values[i]as u32,if i==4{255}else{65535}));
+@@ -119,6 +121,7 @@ fn native_stats_form(label:&str,id:u16,owner:u8,stats:NativeObjectStats)->Form{
+     f.buttons([225,244,50,14],[285,244,50,14]);f
+ }
+ fn native_stats_values(mut stats:NativeObjectStats,v:&[u32])->Option<NativeObjectStats>{
++    let old=stats;
+     if v.len()!=if stats.resistance.is_some(){14}else{13}{return None}
+     let mut at=0;
+     for i in 0..7{
+@@ -128,8 +131,21 @@ fn native_stats_values(mut stats:NativeObjectStats,v:&[u32])->Option<NativeObjec
+     if stats.values[4]>255{return None}
+     if stats.resistance.is_some(){stats.resistance=Some(u16::try_from(v[at]).ok()?);if v[at+1]==0{stats.defaults|=0x400}else if v[at+1]==1{stats.defaults&=!0x400}else{return None}}
+     else{stats.level=u16::try_from(v[at]).ok()?}
++    if stats.resistance.is_some(){return Some(stats);}
++    for (i,flag) in NativeObjectStats::FLAGS.into_iter().enumerate(){
++        let changed=if i==4{stats.values[5..]!=old.values[5..]}else{stats.values[i]!=old.values[i]};
++        if old.defaults&flag!=0 && changed{stats.defaults&=!flag;}
++    }
+     Some(stats)
+ }
++#[test]
++fn editor_fix22_stats_inheritance(){
++    let old=NativeObjectStats{values:[0;7],defaults:0xbc0,level:0,resistance:None};
++    let next=native_stats_values(old,&[150,0,200,0,24,0,7,0,9,40,0,140,0]).unwrap();
++    assert_eq!(next.defaults,0);
++    assert_eq!(next.values,[150,200,24,7,9,40,140]);
++    assert_eq!(native_stats_values(next,&[150,1,200,1,24,0,7,1,9,40,1,140,0]).unwrap().defaults,0x100);
++}
+ pub fn native_object_stats(owner:isize,label:&str,id:u16,player:u8,stats:NativeObjectStats)->Dialog<NativeObjectStats>{
+     match show(owner,native_stats_form(label,id,player,stats)){Dialog::Accepted(v)=>native_stats_values(stats,&v).map_or(Dialog::Unavailable,Dialog::Accepted),Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable}
+ }
+@@ -781,14 +797,21 @@ pub fn technology_dialog(owner:isize,players:&[(u8,String,u8,String)],catalogue:
+         Dialog::Accepted(i) if i<5=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
+     };
+     let p=*player as usize-1;
+-    let local=catalogue.get(nation).map(|rows|rows[category].clone()).unwrap_or_default();
++    let mut sources:Vec<_>=catalogue.keys().copied().collect();
++    sources.sort_by_key(|n|n!=nation);
++    let labels=sources.iter().map(|&n|format!("{}{}",super::race(n),if n==*nation{" (nacja gracza)"}else{""})).collect();
++    let source=match campaign_combo(owner,&format!("G{player} · {nation_label}"),"Katalog nacji (nie zmienia nacji gracza):",labels){
++        Dialog::Accepted(i)=>match sources.get(i){Some(&n)=>n,None=>return Dialog::Unavailable},
++        Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable,
++    };
++    let local=catalogue.get(&source).map(|rows|rows[category].clone()).unwrap_or_default();
+     let mut all=std::collections::BTreeMap::new();
+     for (key,label) in &local{all.insert(key.clone(),label.clone());}
+     for rows in catalogue.values(){
+         for (key,label) in &rows[category]{all.entry(key.clone()).or_insert_with(||label.clone());}
+     }
+     let picker=RulePicker::new(local,all.into_iter().collect(),lists[category][p].clone());
+-    match show_rule_picker(owner,technology_form(*player,nation_label,category),picker){
++    match show_rule_picker(owner,technology_form(*player,super::race(source),category),picker){
+         Dialog::Accepted(row)=>{let mut result=lists.clone();result[category][p]=row;Dialog::Accepted((*player,result))}
+         Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable,
+     }
+@@ -1051,7 +1074,7 @@ pub fn create_conversation(owner:isize,speakers:&[(u16,String)])->Dialog<(String
+     }
+     Dialog::Accepted((name,lines))
+ }
+-fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog<usize>{
++pub(super) fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog<usize>{
+     if choices.is_empty(){return Dialog::Unavailable;}
+     let mut f=Form{title:title.into(),w:360,h:82,controls:vec![]};
+     f.label([8,8,344,10],label);
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index 9414ed9..e7f660b 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -847,7 +847,28 @@ pub fn update(world: &mut World) {
+                 }
+                 // A refusal the original says goes to the message list
+                 // (vt+0x40, 0x501470); an order given says nothing.
+-                if let Err(e) = result
++                if request.order=="item_learn_book" {
++                    let now=world.resource::<Time>().elapsed_secs();
++                    let mut ui=world.resource_mut::<MissionUi>();
++                    let message=match result{
++                        Ok(msg)=>{
++                            ui.hud.contents_owner=None;
++                            ui.hud.inspected_content=None;
++                            ui.hud.command_menu=None;
++                            ui.hud.command_history.clear();
++                            ui.hud.page=0;
++                            msg
++                        }
++                        Err(msg)=>match msg.as_str(){
++                            "Ordine vietato in questa missione"=>"Scenariusz zabrania tego zaklęcia".to_owned(),
++                            "Libro non riconosciuto"=>"Nie rozpoznano zaklęcia w księdze".to_owned(),
++                            _=>msg,
++                        },
++                    };
++                    super::mission::post(&mut ui,message,now);
++                    drop(ui);
++                    world.resource_mut::<MenuState>().dirty=true;
++                }else if let Err(e) = result
+                     && game.gameplay.said(&e)
+                 {
+                     let now = world.resource::<Time>().elapsed_secs();
+diff --git a/src/frontend/mission.rs b/src/frontend/mission.rs
+index abbd44c..0ad8958 100644
+--- a/src/frontend/mission.rs
++++ b/src/frontend/mission.rs
+@@ -36,6 +36,8 @@ use std::time::Instant;
+ /// Interface state of an open mission.
+ #[derive(Resource, Default)]
+ pub struct MissionUi {
++    // Capture Ctrl on button-down as well as release. Dragging off still cancels.
++    pub book_press: Option<usize>,
+     pub target_order: Option<String>,
+     pub requests: Vec<retzar::gameplay::Request>,
+     /// Chat lines of the AI command (0x404880), for the next step.
+@@ -2011,6 +2013,11 @@ pub fn mission_input(
+         ui.hud.press = press_hud
+             .and_then(|p| hud::under(&widgets, &ui.hud, layout, [p.x, p.y]))
+             .map(|i| widgets[i].action);
++        ui.book_press=match ui.hud.press {
++            Some(HudAction::InspectContent(j)) if ctrl && !alt &&
++                scene.mission.objects.get(j).is_some_and(|o|o.class==class::ITEM_MAGIC)=>Some(j),
++            _=>None,
++        };
+         menu.dirty = true;
+         // 0x47ef80: the left button on a window's own ground (no control
+         // under it) takes the window along until it comes up.
+@@ -2171,7 +2178,10 @@ pub fn mission_input(
+                         ui.hud.page = 0;
+                     }
+                 }
+-                HudAction::InspectContent(i) => content_click(&mut ui, scene, i, false, ctrl, alt),
++                HudAction::InspectContent(i) => {
++                    let held_ctrl=ui.book_press.take()==Some(i);
++                    content_click(&mut ui, scene, i, false, ctrl||held_ctrl, alt);
++                },
+                 HudAction::BackMenu => {
+                     if let Some(previous) = ui.hud.command_history.pop() {
+                         ui.hud.command_menu = previous;
+diff --git a/src/frontend/mod.rs b/src/frontend/mod.rs
+index 2fa7e50..d88b7c9 100644
+--- a/src/frontend/mod.rs
++++ b/src/frontend/mod.rs
+@@ -1106,7 +1106,9 @@ fn present(
+                             .status
+                             .as_ref()
+                             .map_or(waiting.as_str(), |(s, _)| s.as_str()),
+-                        player_name: &shown.player_name,
++                        player_name: if matches!(&s.selection,retzar::menu::Selection::Scenario{campaign:None,..}) && menu.setup.as_ref().is_none_or(|setup|!setup.custom_start) {
++                            ""
++                        }else{&shown.player_name},
+                         selection: s.selection_color,
+                         map_text: shown.map_text,
+                     },
+diff --git a/src/game.rs b/src/game.rs
+index 18d1165..db834a6 100644
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -223,6 +223,22 @@ pub fn start_with_assets(
+     biome:&str,selection:&Selection,setup:Option<&GameSetup>,climate:Climate,
+ )->Result<()>{
+     start(mission,grid,library,biome,selection,setup,climate)?;
++    if matches!(selection,Selection::Scenario{campaign:None,..}) && setup.is_none_or(|s|!s.custom_start) {
++        let mut widths=HashMap::<String,usize>::new();
++        initial_directions(mission,|o|{
++            let section=library.final_image(o)?;
++            let file=format!("IMAGES/{}",library.images.get(&section,"image")?.replace('\\',"/"));
++            if let Some(&n)=widths.get(&file){return Some(n);}
++            let path=if assets.contains(&file){file.clone()}else{
++                format!("{}.RLE",file.strip_suffix(".bmp").or_else(||file.strip_suffix(".BMP")).unwrap_or(&file))
++            };
++            let bytes=assets.get(&path).ok()?;
++            if bytes.get(..4)!=Some(b" elr"){return None;}
++            let n=u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
++            widths.insert(file,n);
++            Some(n)
++        });
++    }
+     if !mission.initial_inventory.is_empty(){
+         let catalog=crate::gameplay::Catalog::load(assets)?;
+         let mut sim=mission.simulation.take().ok_or("Brak symulacji")?;
+@@ -232,3 +248,14 @@ pub fn start_with_assets(
+     }
+     Ok(())
+ }
++
++pub(crate) fn initial_directions(m:&mut MissionWorld,mut columns:impl FnMut(&crate::world::MapObject)->Option<usize>){
++    let Some(sim)=m.simulation.as_mut() else{return};
++    for (o,actor) in m.objects.iter().zip(&mut sim.gameplay.actors){
++        if !crate::world::class::is_unit(o.class)||o.variant==0{continue;}
++        if o.variant&0x8000!=0 { actor.direction=(o.variant&7) as u8; }
++        else if let Some(n)=columns(o).filter(|n|*n>=8&&*n<=256&&*n%8==0){
++            actor.direction=((o.variant as usize%n)/(n/8)) as u8;
++        }
++    }
++}
+diff --git a/src/gameplay.rs b/src/gameplay.rs
+index ca9de41..22150df 100644
+--- a/src/gameplay.rs
++++ b/src/gameplay.rs
+@@ -4655,7 +4655,7 @@ fn issue_as(
+                             if charges_summon(old) && old != key)
+                     {
+                         let state = &mut sim.objects[i];
+-                        state.mana = state.mana.min(100);
++                        state.mana = state.mana.min(crate::simulation::authored_mana_cap(&o));
+                     }
+                     set_order(
+                         sim,
+@@ -11893,10 +11893,11 @@ fn sync_mana_limit(sim: &mut Simulation, m: &MissionWorld, c: &Catalog, i: usize
+     let o = &m.objects[i];
+     if !matches!(o.class, class::MAGE | class::LESZY) { return; }
+     let actor = &sim.gameplay.actors[i];
++    let base=crate::simulation::authored_mana_cap(o);
+     let limit = match &actor.intent {
+         Some(Intent::Cast { key, .. }) if actor.pose_until.is_none() && charges_summon(key) =>
+-            spell_parameters(c, m, o, key).1.max(100),
+-        _ => 100,
++            spell_parameters(c, m, o, key).1.max(base),
++        _ => base,
+     };
+     let state = &mut sim.objects[i];
+     state.max_mana = limit;
+@@ -12679,7 +12680,7 @@ fn plant_forest(sim: &mut Simulation, m: &MissionWorld, g: &mut MapGrid,
+         sim.gameplay.islands = islands::Islands::build(g,m,lib);
+     }
+     sim.objects[i].mana -= 300;
+-    sim.objects[i].max_mana = 100;
++    sim.objects[i].max_mana = crate::simulation::authored_mana_cap(&m.objects[i]);
+     Ok(false)
+ }
+ fn cast(
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 6e058ba..862ed75 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -480,3 +480,40 @@ fn editor_fix21_native_book_locked_by_research(){
+         assert!(!m.rules[0].initial_researches.iter().any(|s|s=="te_dragon"));
+     }
+ }
++
++#[test]
++fn editor_fix22_legacy_one_charge_books(){
++    for (class_id,civ,mana,spell) in [(5,3,50u16,1u8),(class::MAGE,3,0,17),(class::MAGE,2,0,12)]{
++        let (c,lib,mut m,g,mut sim)=magic165_fixture(civ,class_id);
++        m.kingdoms[0].civilization=1;
++        let unit=&mut m.objects[0];
++        unit.flags=0x1000;
++        unit.data=vec![0;56];
++        unit.data[36..38].copy_from_slice(&mana.to_le_bytes());
++        sim.objects[0]=crate::simulation::ObjectState::read(unit,&lib);
++        let book=&mut m.objects[1];
++        book.class=class::ITEM_MAGIC;book.owner=0;book.civilization=0;
++        book.health=0;book.max_health=0;book.flags=0;
++        book.data=vec![0;112];
++        book.data[0]=96;
++        book.data[96..104].copy_from_slice(&[spell,0,0,1,30,0,1,0]);
++        sim.objects[1]=crate::simulation::ObjectState::read(book,&lib);
++        garrison(&mut sim,&mut m,0,1);
++        issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("item_learn_book",vec![1])).unwrap();
++        assert_eq!(sim.gameplay.actors[0].spells,vec![spell]);
++        assert!(sim.objects[0].contents.is_empty());
++        assert_ne!(m.objects[1].flags&FLAG_INACTIVE,0);
++    }
++}
++
++#[test]
++fn editor_fix22_mage_mana(){
++    let (c,lib,mut m,_,mut sim)=magic165_fixture(3,class::MAGE);
++    m.objects[0].data[36..40].copy_from_slice(&[130,0,240,0]);
++    sim.objects[0]=crate::simulation::ObjectState::read(&m.objects[0],&lib);
++    sync_mana_limit(&mut sim,&m,&c,0);
++    assert_eq!((sim.objects[0].mana,sim.objects[0].max_mana),(130,240));
++    m.objects[0].flags|=0x800;
++    sync_mana_limit(&mut sim,&m,&c,0);
++    assert_eq!(sim.objects[0].max_mana,100);
++}
+diff --git a/src/hud.rs b/src/hud.rs
+index 3934e3c..6520691 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -4983,7 +4983,9 @@ fn owner_name(mission: &MissionWorld, player_name: &str, owner: u8) -> Option<St
+     if !(1..=8).contains(&owner) {
+         return None;
+     }
+-    if owner == mission.player() {
++    if player_name.is_empty() && let Some(k)=mission.kingdoms.get(owner as usize-1)
++        && !k.name.trim().is_empty(){return Some(k.name.trim().to_owned());}
++    if owner == mission.player() && !player_name.is_empty() {
+         return Some(player_name.to_owned());
+     }
+     let name = mission.kingdoms.get(owner as usize - 1).and_then(|k| {
+@@ -5905,3 +5907,12 @@ fn v7_hud_icons() {
+     assert_eq!(keys.len(),49);
+     println!("49 gold buttons, 36 separate unit portraits");
+ }
++
++#[test]
++fn editor_fix22_owner_labels(){
++    let mut m=MissionWorld::default();
++    m.kingdoms=vec![crate::world::Kingdom{name:"Wolin".into(),leader:"Władca".into(),active:true,..Default::default()};2];
++    assert_eq!(owner_name(&m,"",1).as_deref(),Some("Wolin"));
++    assert_eq!(owner_name(&m,"",2).as_deref(),Some("Wolin"));
++    assert_eq!(owner_name(&m,"Profil",1).as_deref(),Some("Profil"));
++}
+diff --git a/src/menu.rs b/src/menu.rs
+index 6d66b42..a88f9de 100644
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -2739,7 +2739,7 @@ impl Menu {
+             .active_kingdoms()
+             .map(|(owner, k)| SetupRow {
+                 record: owner as usize - 1,
+-                name: [k.leader.trim(), k.name.trim()]
++                name: [k.name.trim(), k.leader.trim()]
+                     .into_iter()
+                     .find(|n| !n.is_empty())
+                     .map_or_else(|| format!("Tzar {owner}"), str::to_owned),
+@@ -3231,7 +3231,7 @@ impl Menu {
+                     let name = if row.human {
+                         let w = c.add(
+                             r(110, 30 + y, 182, 14),
+-                            self.draft.player_name.clone(),
++                            if self.setup_map_defaults && !self.editing_name { row.name.clone() } else { self.draft.player_name.clone() },
+                             Action::EditName,
+                             Style::Name,
+                         );
+diff --git a/src/simulation.rs b/src/simulation.rs
+index 80e1879..acd6068 100644
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -346,7 +346,8 @@ impl ObjectState {
+             };
+         let (mana,max_mana)=if crate::gameplay::myth::caster(o.class){(50,100)}else{(mana,max_mana)};
+         let (mana, max_mana) = if matches!(o.class, class::LESZY | class::MAGE) {
+-            (if max_mana == 0 { 100 } else { mana.min(100) }, 100)
++            let cap=authored_mana_cap(o);
++            (if max_mana == 0 { cap } else { mana.min(cap) }, cap)
+         } else { (mana, max_mana) };
+         // 0x494f66: `fog_range` of the INI seeds the record's sight; the
+         // tables then overwrite it for the classes they list.
+@@ -1288,3 +1289,7 @@ mod rng_tests {
+ 
+ #[cfg(test)]
+ include!("turbo_reference.rs");
++
++pub(crate) fn authored_mana_cap(o:&MapObject)->u16{
++    if o.flags&0x800==0 && o.word(38)>0{o.word(38)}else{100}
++}
+diff --git a/src/terrain.rs b/src/terrain.rs
+index fcc59ff..864ee59 100644
+--- a/src/terrain.rs
++++ b/src/terrain.rs
+@@ -265,6 +265,11 @@ impl Terrain {
+             .pairs
+             .get(&(a, b))
+             .or_else(|| self.pairs.get(&(b, a)))
++            // Some tilesets only define the basic coastline. Reuse its
++            // mask, while prepare() still samples the actual ground type.
++            .or_else(|| if a==0 && b>1 {
++                self.pairs.get(&(0,1)).or_else(||self.pairs.get(&(1,0)))
++            }else{None})
+             .ok_or_else(|| invalid(format!("Missing terrain pair {a}{b} in {}", self.biome)))?;
+         let s = &self.sheets[sheet];
+         let (column, row) = if a == b {
+@@ -573,5 +578,13 @@ mod tests {
+         assert_eq!(batches.len(), 1);
+         assert_eq!(batches[0].positions.len(), 4);
+         assert_eq!(batches[0].indices, [0, 1, 2, 0, 2, 3]);
++        t.pairs=BTreeMap::from([((0,0),0),((4,4),1),((0,1),2)]);
++        let coast=MapGrid{name:"rock".into(),side:1,cells:vec![4<<4]};
++        t.prepare(&coast).unwrap();
++        let tile=t.tile(coast.cells[0],0,0).unwrap();
++        let rgba=&t.sheets[tile.sheet].image.rgba;
++        assert_eq!(&rgba[4..8],&[100,10,20,255]);
++        assert_eq!(&rgba[64..68],&[20,10,100,255]);
++        assert!(t.tile((2<<7)|(4<<4),0,0).is_err());
+     }
+ }
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 3f1ceb7..e038f22 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -560,7 +560,7 @@ impl Workspace{
+                 match change{
+                     PlayerEdit::Nation(n)=>{
+                         if !super::selectable_nations().contains(&n){return Err("Nacja niedostępna".into());}
+-                        if owns&&p[88]!=n{return Err("Najpierw usuń obiekty tego gracza".into());}
++                        // Native maps may mix unit origins. Only the kingdom record changes.
+                         p[88]=n;
+                     }
+                     PlayerEdit::Active(v)=>{
+@@ -2136,6 +2136,71 @@ mod group_transaction_tests{
+         assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
+     }
+     #[test]
++    fn editor_fix22_save_reopen_start(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
++            locale:Default::default(),objects:Default::default(),trunks:0,shrubs:0,masks:Default::default(),
++            frames:Default::default(),footprints:Default::default(),
++        };
++        let mut doc=fixture();
++        let mut stats=doc.native_object_stats(1).unwrap();
++        stats.values=[150,200,24,7,9,40,140];
++        stats.defaults=0;
++        let next=doc.propose_native_object_stats(1,stats).unwrap();
++        doc.commit(next);
++        let next=doc.propose_rotations(&[(1,21),(2,3)]).unwrap();
++        doc.commit(next);
++        let mut id=doc.object_identity(1).unwrap();
++        id.name="Żelisław".into();
++        let named=doc.propose_identity(1,&id).unwrap();
++        doc.commit(named);
++        let hero=doc.propose_campaign_carry(1,true).unwrap();
++        doc.commit(hero);
++        let check=Workspace::open(doc.state.bytes.clone()).unwrap();
++        assert!(check.campaign_carry(1).unwrap());
++        let mut m=check.mission();
++        let setup=crate::world::GameSetup{human:Some(0),custom_start:false,..Default::default()};
++        crate::game::apply_scenario_setup(&mut m,&setup);
++        crate::game::start(&mut m,&check.state.grid,&lib,"grass",&crate::menu::Selection::Scenario{campaign:None,mission:0},Some(&setup),Default::default()).unwrap();
++        crate::game::initial_directions(&mut m,|o|Some(if o.id==1{24}else{8}));
++        let sim=m.simulation.as_ref().unwrap();
++        assert_eq!(m.objects[0].name,"Żelisław");
++        assert_eq!((m.objects[0].health,m.objects[0].max_health),(150,200));
++        let st=&sim.objects[0];
++        assert_eq!((st.attack,st.defence,st.sight,st.mana,st.max_mana),(24,7,9,40,140));
++        assert_eq!((sim.gameplay.actors[0].direction,sim.gameplay.actors[1].direction),(7,3));
++    }
++    #[test]
++    fn editor_fix22_kingdom_with_units_and_starting_spells(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
++            locale:Default::default(),objects:Default::default(),trunks:0,shrubs:0,masks:Default::default(),
++            frames:Default::default(),footprints:Default::default(),
++        };
++        let mut doc=fixture();
++        let original=doc.state.bytes.clone();
++        let old=doc.state.mission.objects.clone();
++        for player in 1..=8u8{
++            let next=doc.propose_labels(Some(player),&format!("Gród {player}"),"Świętosław").unwrap();
++            doc.commit(next);
++        }
++        let next=doc.propose(Edit::Player{owner:1,change:PlayerEdit::Nation(4)},&lib).unwrap();
++        doc.commit(next.state);
++        let mut rules=doc.technology_lists().unwrap();
++        rules[4][0]=vec!["te_sl_perun".into(),"te_sl_mist".into()];
++        let next=doc.propose_technology(1,&rules).unwrap();
++        doc.commit(next);
++        let check=Workspace::open(doc.state.bytes.clone()).unwrap();
++        assert_eq!(check.technology_lists().unwrap(),rules);
++        assert_eq!(check.state.mission.kingdoms[0].civilization,4);
++        for (i,k) in check.state.mission.kingdoms.iter().enumerate(){
++            assert_eq!(k.name,format!("Gród {}",i+1));assert_eq!(k.leader,"Świętosław");
++        }
++        assert!(old.iter().zip(&check.state.mission.objects).all(|(a,b)|same_object(a,b)));
++        while let Some(prev)=doc.undo_preview().unwrap(){doc.commit_undo(prev);}
++        assert_eq!(doc.state.bytes,original);
++    }
++    #[test]
+     fn editor_fix21_water_wmp_all_sizes(){
+         let lib=ObjectLibrary{
+             icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
