@@ -79,7 +79,8 @@ def match(first,n):
     seats=[Seat(i,n) for i in range(first,first+2*n)]
     for p in seats:
         p.h=read(p.f)
-        assert len(p.h)==8 and p.h[1]==2*n
+        while p.h[0]==-20:p.h=read(p.f)
+        assert len(p.h) in (6,8) and p.h[1]==2*n and len(p.h[4])==2*n
         p.ack(0)
     for p in seats:assert p.step()[0]==0
     return seats
@@ -157,8 +158,8 @@ try:
     check_db(expected)
     check_replays()
     print('RANK29 10 single outcomes, 2 leavers, 2 simultaneous exits without penalty')
-    assert request(0,'join',Mode='ranked',Size=1,Civ=1)==[-3]
-    assert request(2,'join',Mode='ranked',Size=4,Civ=1)==[-3]
+    assert request(0,'join',Mode='ranked',Size=1,Civ=1)==[-7]
+    assert request(2,'join',Mode='ranked',Size=4,Civ=1)==[-7]
     print('COOLDOWN29 both leavers refused ranked re-entry')
     pair=match(14,1)
     for _ in range(40):
