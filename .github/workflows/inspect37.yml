@@ -1,0 +1,17 @@
+name: TEST37 locate server and lobby test fixtures
+on:
+  push:
+    paths: ['.github/workflows/inspect37.yml']
+    branches: ['test/online-37-38']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          git ls-files 'Online*' '.github/workflows/*' | grep -Ei '\.(rs|cs|py|yml|html|js|toml)$'
