@@ -1,0 +1,126 @@
+name: TEST34 private fixture settlement and abrupt server stop
+on:
+  push:
+    branches: ['test/online-34-35']
+    paths: ['.github/workflows/recovery34.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Concurrent scores, duplicate calls and restart under traffic
+        run: |
+          mkdir lab
+          cat >Online03/qa34_test.go <<'EOF'
+          package main
+          import("fmt";"testing";"os";"sync";"time";"path/filepath")
+          func TestSimultaneous34(t *testing.T){
+           dir:=t.TempDir()
+           path:=filepath.Join(dir,"accounts11.json")
+           if e:=initDB(path);e!=nil{t.Fatal(e)}
+           games:=[]*game10{}
+           id:=0
+           for n:=1;n<=4;n++{for j:=0;j<3;j++{
+            g:=&game10{ranked:true}
+            for k:=0;k<n*2;k++{
+             key:=fmt.Sprintf("rank%02d",id);id++
+             db.users[key]=account{Score:score{Nick:key,Elo:1000}}
+             g.ids=append(g.ids,key)
+            }
+            games=append(games,g)
+           }}
+           gate:=make(chan struct{})
+           var ready,done sync.WaitGroup
+           for _,g:=range games{
+            ready.Add(1);done.Add(1)
+            go func(g *game10){defer done.Done();ready.Done();<-gate
+             if !db.finish(g,1)||!db.finish(g,1){t.Error("finish or duplicate")}
+            }(g)
+           }
+           ready.Wait();begin:=time.Now();close(gate);done.Wait()
+           t.Log("FINISH34 12 concurrent settlements plus retries",time.Since(begin))
+           if e:=initDB(path);e!=nil{t.Fatal(e)}
+           rows:=db.board()
+           if len(rows)!=60{t.Fatal(len(rows))}
+           for i,r:=range rows{
+            if r.W+r.L!=1||r.Elo!=1000+16*(r.W-r.L)||(i<30)!=(r.W==1)||len(db.users[r.Nick].History)!=1{t.Fatal(i,r)}
+           }
+           if v:=os.Getenv("SEED34");v!=""{
+            b,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
+            if e=os.WriteFile(v,b,0600);e!=nil{t.Fatal(e)}
+           }
+          }
+          EOF
+          (cd Online03 && go test -race -v . && SEED34="$PWD/../lab/accounts11.json" go test -race -count=1 -run TestSimultaneous34 -v . && go build -o ../server .)
+          python3 -u - <<'PY'
+          import os,time,subprocess as sp,ssl,socket,json,secrets
+          from pathlib import Path
+          root=Path.cwd()
+          tmp=root/'lab'
+          addr=('127.0.0.1',18762)
+          pw=secrets.token_urlsafe(24)
+          def launch():
+           global proc,ctx
+           proc=sp.Popen([root/'server','-local10'],cwd=tmp,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+           for i in range(100):
+            assert proc.poll() is None
+            try:
+             ctx=ssl.create_default_context(cafile=str(tmp/'cert.pem'))
+             with socket.create_connection(addr,1):return
+            except OSError:time.sleep(.05)
+           raise RuntimeError('startup')
+          def connect(i,q):
+           s=ctx.wrap_socket(socket.create_connection(addr,timeout=10,source_address=(f'127.0.0.{i+2}',0)),server_hostname=addr[0])
+           s.sendall(json.dumps(q).encode()+b'\n')
+           return s,s.makefile('rb')
+          def ask(i,action,**kw):
+           s,f=connect(i,dict(Nick=f'Test{i}',Action=action,**kw))
+           with s,f:return json.loads(f.readline())
+          def login():
+           return [ask(i,'login',Password=pw)['Session'] for i in range(5)]
+          def start(n):
+           clients=[connect(i,dict(Nick=f'Test{i}',Action='join',Session=tokens[i],Size=1,Mode='normal',Civ=1)) for i in range(n)]
+           for s,f in clients:
+            v=json.loads(f.readline())
+            while v[0]==-20:v=json.loads(f.readline())
+            assert len(v)>=6 and v[1]==2
+           for t in range(35):
+            for s,f in clients:s.sendall(json.dumps(dict(Tick=t,Hash='a'*64,Orders=[])).encode()+b'\n')
+            for s,f in clients:assert json.loads(f.readline())[0]==t
+           return clients
+          launch()
+          try:
+           for i in range(5):
+            email=f'test{i}@example.test'
+            assert ask(i,'verify',Email=email)==[1]
+            path=tmp/'skrzynka-testowa.txt'
+            for _ in range(200):
+             if path.exists() and len(path.read_text().splitlines())==i+1:break
+             time.sleep(.025)
+            code=json.loads(path.read_text().splitlines()[-1])[2]
+            assert len(ask(i,'register',Email=email,Code=code,Password=pw))==60
+           tokens=login()
+           board=ask(4,'board',Session=tokens[4])
+           assert len(board)==60
+           clients=start(4)
+           assert len(ask(4,'tv21',Session=tokens[4]))==2
+           old=(tmp/'accounts11.json').read_bytes()
+           print("LIVE34 2 active games 35 ticks")
+           proc.kill();proc.wait()
+           for s,f in clients:f.close();s.close()
+           launch()
+           tokens=login()
+           assert (tmp/'accounts11.json').read_bytes()==old
+           assert ask(4,'board',Session=tokens[4])==board
+           assert not ask(4,'tv21',Session=tokens[4])
+           assert ask(0,'back',Session=tokens[0])==[-3]
+           clients=start(4)
+           print("RESTART34 previous games gone; same 60 scores, same DB, 2 fresh games running")
+          finally:
+           if proc.poll() is None:proc.kill();proc.wait()
+          PY
