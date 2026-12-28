@@ -1,5 +1,5 @@
 diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
-index d283b9b..41d47c5 100644
+index d283b9b..d6263bd 100644
 --- a/src/frontend/editor.rs
 +++ b/src/frontend/editor.rs
 @@ -33,7 +33,7 @@ enum Page{Objects,Terrain,Players,New,Properties,Locator}
@@ -142,7 +142,7 @@ index d283b9b..41d47c5 100644
          Action::Create=>{
              let owner=file_dialog::owner(w); if maybe_save_before(e,owner){
                  let biome=e.biomes[e.biome_index].clone();
-@@ -1632,6 +1674,20 @@ fn update(w:&mut World){
+@@ -1632,6 +1674,12 @@ fn update(w:&mut World){
          if !ctrl&&!shift&&keys.just_pressed(KeyCode::KeyW)&&matches!(w.resource::<Editor>().page,Page::Terrain|Page::Objects){
              a.push(Action::Brush(Brush::Surface(0)));
          }
@@ -150,20 +150,12 @@ index d283b9b..41d47c5 100644
 +        let alt_key=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
 +        let catalog=editor.catalog_focus.is_some()&&editor.show_workspace;
 +        if matches!(editor.page,Page::Objects|Page::Terrain)&&editor.popup.is_none(){
-+            if keys.just_pressed(KeyCode::F1){a.push(if shift{Action::ContextHelp}else{Action::Help});}
-+            if keys.just_pressed(KeyCode::F6){a.push(Action::FocusPane);}
-+            if keys.just_pressed(KeyCode::Enter)||keys.just_pressed(KeyCode::NumpadEnter){
-+                if alt_key{a.push(Action::Properties)}else if catalog{a.push(Action::ChooseRow)}
-+            }
-+            if catalog{
-+                if keys.just_pressed(KeyCode::ArrowUp){a.push(Action::FocusRow(-1));}
-+                if keys.just_pressed(KeyCode::ArrowDown){a.push(Action::FocusRow(1));}
-+            }
++            sheet_keys(keys,alt_key,shift,catalog,&mut a);
 +        }
          if keys.just_pressed(KeyCode::F2){a.push(Action::RenameUnit);}
          if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
          if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
-@@ -1639,7 +1695,7 @@ fn update(w:&mut World){
+@@ -1639,7 +1687,7 @@ fn update(w:&mut World){
          if !ctrl&&keys.just_pressed(KeyCode::KeyM){a.push(Action::Pan);}
          let x=keys.pressed(KeyCode::ArrowRight)as i32-keys.pressed(KeyCode::ArrowLeft)as i32;
          let y=keys.pressed(KeyCode::ArrowUp)as i32-keys.pressed(KeyCode::ArrowDown)as i32;
@@ -172,7 +164,7 @@ index d283b9b..41d47c5 100644
      };
      let scroll=w.resource::<AccumulatedMouseScroll>().delta.y;
      let dt=w.resource::<Time>().delta_secs().min(0.1);
-@@ -1676,6 +1732,7 @@ fn update(w:&mut World){
+@@ -1676,6 +1724,7 @@ fn update(w:&mut World){
              return;
          }
          if e.modifiers!=(ctrl,alt){e.modifiers=(ctrl,alt);e.ui_dirty=true;}
@@ -180,7 +172,7 @@ index d283b9b..41d47c5 100644
          for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}
          let layout=e.layout();
          let floating=e.floating_rect(size);
-@@ -2549,10 +2606,15 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+@@ -2549,10 +2598,15 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
      c.fill(Rect{x:5,y:tree_top,w:panel-24,h:tree_end-tree_top},[255,255,255,255]);
      let rows=tree_rows(e);
      let capacity=((tree_end-tree_top)/TREE_ROW).max(1)as usize;
@@ -197,8 +189,42 @@ index d283b9b..41d47c5 100644
          if let Some(open)=row.group{
              let color=[78,104,130,255];
              for i in 0..5{
+@@ -2907,3 +2961,33 @@ fn editor_test02_floating_bounds(){
+     assert_eq!(r.x,0);assert_eq!(r.y+r.h,570);assert!(r.contains(Vec2::new(15.,190.)));
+     assert!(!r.contains(Vec2::new(265.,190.)));
+ }
++
++fn sheet_keys(keys:&ButtonInput<KeyCode>,alt_key:bool,shift:bool,catalog:bool,a:&mut Vec<Action>){
++    if keys.just_pressed(KeyCode::F1){a.push(if shift{Action::ContextHelp}else{Action::Help});}
++    if keys.just_pressed(KeyCode::F6){a.push(Action::FocusPane);}
++    if keys.just_pressed(KeyCode::Enter)||keys.just_pressed(KeyCode::NumpadEnter){
++        if alt_key{a.push(Action::Properties)}else if catalog{a.push(Action::ChooseRow)}
++    }
++    if catalog{
++        if keys.just_pressed(KeyCode::ArrowUp){a.push(Action::FocusRow(-1));}
++        if keys.just_pressed(KeyCode::ArrowDown){a.push(Action::FocusRow(1));}
++    }
++}
++
++#[test]
++fn editor_test03_shortcuts(){
++    let actions=|key,alt,shift,focus|{
++        let mut keys=ButtonInput::default();keys.press(key);
++        let mut a=Vec::new();sheet_keys(&keys,alt,shift,focus,&mut a);a
++    };
++    assert!(matches!(actions(KeyCode::F1,false,false,false).as_slice(),[Action::Help]));
++    assert!(matches!(actions(KeyCode::F1,false,true,false).as_slice(),[Action::ContextHelp]));
++    for shift in [false,true]{
++        assert!(matches!(actions(KeyCode::F6,false,shift,true).as_slice(),[Action::FocusPane]));
++    }
++    assert!(matches!(actions(KeyCode::Enter,true,false,true).as_slice(),[Action::Properties]));
++    assert!(matches!(actions(KeyCode::Enter,false,false,true).as_slice(),[Action::ChooseRow]));
++    assert!(actions(KeyCode::Enter,false,false,false).is_empty());
++    assert!(actions(KeyCode::F2,false,false,false).is_empty());
++    assert!(actions(KeyCode::Tab,false,false,false).is_empty());
++}
 diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
-index a71795d..9d89925 100644
+index a71795d..d403226 100644
 --- a/src/frontend/editor/native_dialog.rs
 +++ b/src/frontend/editor/native_dialog.rs
 @@ -2,6 +2,8 @@
@@ -227,7 +253,7 @@ index a71795d..9d89925 100644
          fn SetWindowLongPtrW(hwnd:H,index:i32,value:isize)->isize;
          fn GetWindowLongPtrW(hwnd:H,index:i32)->isize;
          fn SendDlgItemMessageW(hwnd:H,id:i32,msg:u32,w:usize,l:isize)->isize;
-@@ -1319,11 +1324,26 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+@@ -1319,11 +1324,32 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
                          _=>{}
                      }
                  }
@@ -237,10 +263,16 @@ index a71795d..9d89925 100644
              if msg==0x10{EndDialog(hwnd,2);return 1;}
              if msg!=0x111{return 0;}
              let command=(w&0xffff)as u16;
++            if command==9556 && w>>16==0{
++                for (id,index) in [(9551,0),(9552,0),(9554,1)]{SendDlgItemMessageW(hwnd,id,0x14e,index,0);}
++                SetDlgItemTextW(hwnd,9553,wide("30").as_ptr());
++                SetDlgItemTextW(hwnd,9555,wide("1").as_ptr());
++                return 1
++            }
 +            if (9100..=9102).contains(&command) && w>>16==0 {
 +                let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
 +                if ptr.is_null(){return 0}
-+                let ids=(*ptr).form.controls.iter().map(|c|c.id).collect::<Vec<_>>();
++                let ids=(&(*ptr).form.controls).iter().map(|c|c.id).collect::<Vec<_>>();
 +                let page=command-9100;
 +                for id in ids{
 +                    if (9200..9500).contains(&id){
@@ -254,12 +286,44 @@ index a71795d..9d89925 100644
              if (2000..2032).contains(&command) && w>>16==0x100 {
                  let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
                  if !ptr.is_null(){(*ptr).focus=(command-2000)as usize;}
+@@ -1427,7 +1453,30 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+     }
+     if owner==0{return Dialog::Unavailable;}
+     let words=template(&form);let mut state=State{form,result:None,pictures:vec![],focus:0};
+-    let result=unsafe{DialogBoxIndirectParamW(GetModuleHandleW(null_mut()),words.as_ptr().cast(),owner as H,procedure,&mut state as *mut _ as isize)};
++    #[cfg(test)]
++    unsafe extern "system" fn exercise_sheet(hwnd:H,msg:u32,w:usize,l:isize)->isize{
++        unsafe{
++            let result=procedure(hwnd,msg,w,l);
++            if msg!=0x110{return result}
++            // Run inside WM_INITDIALOG, before the modal loop, without a desktop click.
++            for page in [1,2,0]{
++                procedure(hwnd,0x111,9100+page,0);
++                for i in 0..3{
++                    let control=GetDlgItem(hwnd,9200+100*i as i32);
++                    if control.is_null() || (GetWindowLongPtrW(control,-16)&0x10000000!=0)!=(page==i){
++                        EndDialog(hwnd,-2);return 1
++                    }
++                }
++                if page==1{SetDlgItemTextW(hwnd,9301,wide("Łowca").as_ptr());}
++                if page==2{SendDlgItemMessageW(hwnd,9401,0x14e,1,0);}
++            }
++            procedure(hwnd,0x111,1,0)
++        }
++    }
++    let (parent,callback)=(owner as H,procedure as Proc);
++    #[cfg(test)]
++    let (parent,callback)=if owner == -1{(null_mut(),exercise_sheet as Proc)}else{(parent,callback)};
++    let result=unsafe{DialogBoxIndirectParamW(GetModuleHandleW(null_mut()),words.as_ptr().cast(),parent,callback,&mut state as *mut _ as isize)};
+     for h in state.pictures.drain(..){unsafe{DeleteObject(h)};}
+     match result{1=>state.result.map_or(Dialog::Unavailable,Dialog::Accepted),2=>Dialog::Cancelled,_=>Dialog::Unavailable}
+ }
 diff --git a/src/frontend/editor/properties03.rs b/src/frontend/editor/properties03.rs
 new file mode 100644
-index 0000000..e3c955d
+index 0000000..6971a53
 --- /dev/null
 +++ b/src/frontend/editor/properties03.rs
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,229 @@
 +// Additional property sheets. Only return a proposal after every field validates.
 +use super::{Form,Kind,Dialog,show,identity_form,identity_values,native_stats_form,native_stats_values,Identity,NativeObjectStats};
 +use super::super::{Workspace,State,Edit,PlayerEdit,ObjectLibrary,race,world};
@@ -343,23 +407,25 @@ index 0000000..e3c955d
 +    if changes.iter().all(Option::is_none){return Ok(None)}
 +    Ok(Some(w.propose_group_stats(ids,changes)?))
 +}
-+fn item(owner:isize,w:&Workspace,id:u16,o:&world::MapObject)->Result<Option<State>>{
++fn item(owner:isize,w:&Workspace,id:u16,o:&world::MapObject,lib:&ObjectLibrary)->Result<Option<State>>{
 +    let book=o.class==class::ITEM_MAGIC;
 +    let mut f=Form{title:format!("{} #{id}",if book{"Księga zaklęć"}else{"Mikstura"}),w:340,h:200,controls:vec![]};
 +    let mut spells=Vec::new();
++    let mut identity=w.object_identity(id).ok();
 +    if book{
 +        if !matches!(o.data.len(),106|112){return Err("Nieznany format księgi".into())}
 +        let mut names=Vec::new();
 +        for n in 0..=255u8{
-+            if let Some(key)=world::spell_key(n){spells.push(n);names.push(format!("{n} • {key}"));}
++            if let Some(key)=world::spell_key(n){spells.push(n);names.push(format!("{n} • {}",lib.locale.label("spell_names",key)));}
 +        }
 +        let pos=spells.iter().position(|&n|n==o.byte(96)).ok_or("Nieznane zaklęcie. Użyj parametrów obiektów.")?;
 +        f.label([10,9,83,12],"Zaklęcie");f.add(9550,[96,7,231,160],"",Kind::Combo(names,pos));
 +        toggle(&mut f,9551,32,"Wymaga many przy rzucaniu",o.byte(97)!=0);
 +        toggle(&mut f,9552,57,"Odnawianie",o.byte(98)!=0);
-+        number(&mut f,9553,82,"Czas odnowienia",o.word(100));
++        number(&mut f,9553,82,"Czas odnowienia (s)",o.word(100));
 +        toggle(&mut f,9554,107,"Ograniczone ładunki",o.byte(99)!=0);
 +        number(&mut f,9555,132,"Liczba ładunków",o.word(102));
++        f.add(9556,[10,154,144,15],"Przywróć ustawienia",Kind::Button);
 +    }else{
 +        if o.data.len()!=106{return Err("Nieznany format mikstury".into())}
 +        for (i,(label,at)) in [("Punkty życia",18),("Mana",36),("Atak",22),("Obrona",24),("Doświadczenie",28)].into_iter().enumerate(){
@@ -367,8 +433,21 @@ index 0000000..e3c955d
 +        }
 +        f.label([10,139,320,24],"Możesz łączyć efekty. Zero wyłącza dany efekt.");
 +    }
-+    f.buttons([222,175,50,14],[282,175,50,14]);
-+    let Some(v)=read(owner,f)? else{return Ok(None)};
++    if let Some(old)=&identity{
++        f.label([10,180,92,12],"Nazwa");
++        f.add(9570,[105,178,222,14],"",Kind::Text(old.name.clone()));
++    }
++    f.h=226;
++    f.buttons([222,203,50,14],[282,203,50,14]);
++    let Some(values)=read(owner,f)? else{return Ok(None)};
++    let (v,mut tail)=values.split_at_checked(if book{6}else{5}).ok_or("Niepełne właściwości")?;
++    let mut renamed=false;
++    if let Some(old)=&mut identity{
++        let name=take_text(&mut tail)?;
++        renamed=name!=old.name;
++        old.name=name;
++    }
++    if !tail.is_empty(){return Err("Błędny opis przedmiotu".into())}
 +    let mut edits=Vec::new();
 +    if book{
 +        if v.len()!=6{return Err("Niepełne dane księgi".into())}
@@ -387,16 +466,17 @@ index 0000000..e3c955d
 +            if v[i]!=u32::from(o.word(at)){edits.push((14+i,v[i]));}
 +        }
 +    }
-+    if edits.is_empty(){return Ok(None)}
++    if edits.is_empty()&&!renamed{return Ok(None)}
 +    let mut d=w.staged()?;
 +    for (field,val) in edits{d.state=d.propose_batch(&[id],field,val)?;}
++    if renamed && let Some(name)=identity{d.state=d.propose_identity(id,&name)?;}
 +    Ok(Some(d.state))
 +}
 +pub fn properties(owner:isize,w:&Workspace,ids:&[u16],lib:&ObjectLibrary)->Result<Option<State>>{
 +    if ids.len()>1{return group(owner,w,ids)}
 +    let id=*ids.first().ok_or("Zaznacz obiekt")?;
 +    let o=w.state.mission.objects.iter().find(|o|o.id==id).ok_or("Nie znaleziono obiektu")?;
-+    if class::is_unit(o.class){unit(owner,w,id,lib)}else{item(owner,w,id,o)}
++    if class::is_unit(o.class){unit(owner,w,id,lib)}else{item(owner,w,id,o,lib)}
 +}
 +
 +fn take_text(v:&mut &[u32])->Result<String>{
@@ -460,6 +540,18 @@ index 0000000..e3c955d
 +    }
 +    let mut v=text.as_slice();assert_eq!(take_text(&mut v).unwrap(),"Łowca");
 +    assert_eq!(take_text(&mut v).unwrap(),"Świętopełk");assert!(v.is_empty());
++}
++
++#[cfg(all(test,windows))]
++#[test]
++fn editor_test03_windows_tabs(){
++    let stats=NativeObjectStats{values:[100,100,10,5,7,0,0],defaults:0,level:2,resistance:None};
++    let names=vec![String::new()];
++    let f=unit_sheet(1,"Woj",1,stats,&Identity::default(),&names,&names,false,false);
++    let Dialog::Accepted(v)=show(-1,f) else{panic!("Nie udało się przełączyć zakładek")};
++    assert_eq!(native_stats_values(stats,&v[..13]),Some(stats));
++    assert_eq!(identity_values(&v[13..v.len()-2],&names,&names).unwrap().name,"Łowca");
++    assert_eq!(&v[v.len()-2..],&[1,0]);
 +}
 diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
 index c614d0d..a52d367 100644
