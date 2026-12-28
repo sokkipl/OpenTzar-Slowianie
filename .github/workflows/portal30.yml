@@ -9,7 +9,7 @@ permissions:
 jobs:
   launcher:
     runs-on: windows-2025
-    timeout-minutes: 14
+    timeout-minutes: 38
     env:
       PYTHONUTF8: '1'
     steps:
@@ -40,9 +40,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 52270706861 -n native30 -D binaries
+          $run=52270706861
+          for($i=0;$i -lt 90;$i++){
+            $state=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_sha,.status,.conclusion] | @tsv'
+            if($LASTEXITCODE){throw 'Unable to check Windows build'}
+            $commit,$status,$result=$state -split "\s+"
+            if($commit -ne '424f0447ab8146a92d187b2875f67d3426c50969'){throw 'Unexpected build'}
+            if($status -eq 'completed'){break}
+            Start-Sleep 20
+          }
+          if($result -ne 'success'){throw 'Native checks not completed successfully'}
+          gh run download $run -n native30 -D binaries
           if($LASTEXITCODE){throw 'Missing Windows build'}
           Copy-Item binaries/retzar.exe,binaries/verify13.exe package/
+          $app=Start-Process package/retzar.exe -ArgumentList '--help' -PassThru -Wait -RedirectStandardOutput game-help.txt
+          if($app.ExitCode -ne 0){throw 'Native startup check'}
+          if(!(Select-String -Path game-help.txt -Pattern '--source')){throw 'Invalid native CLI'}
+          $unexpected=Get-ChildItem package -Recurse -File | Where-Object { $_.Name -match 'cert.pem|key.pem|skrzynka-testowa|accounts11|settings.json' }
+          if($unexpected){throw 'Unexpected user data in archive'}
           Get-ChildItem package -Recurse -File | Get-FileHash | Format-Table
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

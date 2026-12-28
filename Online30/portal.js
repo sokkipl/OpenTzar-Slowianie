@@ -12,7 +12,7 @@ const row=(desc,buttons='')=>'<article><div class="grow">'+desc+'</div>'+buttons
 const list=(rows,f,empty='Brak wpisów')=>rows.length?rows.map(f).join(''):'<p class="center">'+esc(empty)+'</p>'
 const note=m=>{$('notice').textContent=m||''}
 let counter=0,waiting=new Map(),session,room=null,board=0,profile=0,kind=0,auth=0,origin=location.hash.slice(1)||'lobby'
-let data=[],players=[],history30=[],local=[],busy=false,game=false,editing=false,lag=0,filter='',tvPin='',category=-1
+let data=[],players=[],local=[],busy=false,game=false,editing=false,lag=0,filter='',tvPin='',category=-1
 state={page:origin,edit:null}
 const people=()=>room?room.Players.length+(room.Config?.Bots||[]).length:0
 window.chrome.webview.addEventListener('message',e=>{
@@ -56,6 +56,8 @@ function settings30(){
 function roomView(keep=false){
  const r=room,owner=r.Host.toLowerCase()===session.Nick.toLowerCase(),me=r.Players.find(p=>p.Nick.toLowerCase()===session.Nick.toLowerCase())
  let html='<div class="bar"><h1>'+esc(r.Host)+'　•　'+formatName(count(r))+'</h1><span>'+esc(mapName(r.Side))+'　'+(r.Private?'Prywatny':'Publiczny')+'</span>'+btn('map','Ustawienia mapy','',!owner)+btn('leave','Opuść pokój')+'</div>'
+ const config=r.Config
+ if(config)html+='<p class="center">'+[shapes[config.Shape],terrain[config.Terrain],gameTypes[config.Game],wins[config.Win],config.Win>1?config.Limit+(config.Win===2?' min':' pkt'):'',config.Fog?'Mgła':'Bez mgły','Populacja '+config.Pop].filter(Boolean).join(' • ')+'</p>'
  let roster=r.Players.map(p=>row('<b>'+esc(p.Nick)+'</b>　'+civs[p.Civ]+'　'+team[p.Team]+'　'+p.Ping+' ms','<span class="good">'+(p.Ready?'Gotowy':'…')+'</span>')).join('')
  roster+=bots(r).map((b,i)=>row('Komputer '+(i+1),btn('bciv:'+i,civs[b.Civ],'',!owner)+btn('bteam:'+i,team[b.Team],'',!owner)+btn('ai:'+i,scripts[b.AI],'',!owner)+btn('remove:'+i,'Usuń','',!owner))).join('')
  html+='<div class="grid">'+panel30('Gracze　'+people()+' / '+count(r),roster+'<div class="row">'+btn('change:0','Nacja')+btn('change:1','Drużyna')+btn('change:2','Kolor '+me.Color)+'</div>'+(owner?btn('add','+ Dodaj bota','',r.Players.length<2||people()>=count(r))+'<p>Boty są dostępne od dwóch graczy.</p>':''))+'<div>'+panel30('Czat pokoju',chatbox('chat',r.Chat))+panel30('Zaproś gracza','<div class="row"><input id="peer" class="grow" list="friends" placeholder="Nazwa gracza"><datalist id="friends">'+players.filter(v=>!v.Blocked).map(v=>'<option value="'+esc(v.Nick)+'">').join('')+'</datalist>'+btn('invite','Zaproś')+'</div>')+'</div></div>'
@@ -70,6 +72,7 @@ async function setRoom(r){
 }
 async function roomOp(action,args={}){
  const t=performance.now(),r=await rpc(action,{Match:room?.ID,Ping:lag,...args})
+ if(action==='chat'&&!r.Message&&$('line'))$('line').value=''
  lag=Math.round(performance.now()-t)
  if(action==='poll'&&r.Message){room=null;await render();note(r.Message);return}
  await setRoom(r)
@@ -99,7 +102,7 @@ async function render(keep=false){
  }
  if(page==='tv'){
   data=await rpc('tv21',{Kind:kind,Target:filter,Room:tvPin})
-  show('<div class="bar"><h1>TV Tzar</h1>'+selector('type',['Na żywo','Najlepsi','Popularne','Znajomi','Turnieje','Mecz dnia'],kind)+'<input id="filter" value="'+esc(filter)+'" placeholder="Gracz"><input type="password" id="tvPin" placeholder="Hasło prywatne">'+btn('filter','Szukaj')+'</div>'+panel30('Mecze i powtórki',list(data,(r,i)=>row('<b>'+esc(r.Players.join(' • '))+'</b><br>'+formatName(r.Players.length)+'　'+(r.Ranked?'Rankingowy':'Zwykły')+'　'+(r.Live?(r.Delay?r.Delay/60+' min opóźnienia':'Na żywo')+'　•　'+r.Viewers+' widzów':r.Views+' wyświetleń'),btn('view:'+i,r.Live?'Obserwuj':'Odtwórz','primary')),'Brak meczów dla wybranych filtrów.')),keep);return
+  show('<div class="bar"><h1>TV Tzar</h1>'+selector('type',['Na żywo','Najlepsi','Popularne','Znajomi','Turnieje','Mecz dnia'],kind)+'<input id="filter" value="'+esc(filter)+'" placeholder="Gracz"><input type="password" id="tvPin" placeholder="Hasło prywatne">'+btn('filter','Szukaj')+'</div>'+panel30('Mecze i powtórki','<p>F6 gracz　•　F7 mgła　•　F8 statystyki　•　F9 cofnij 30 s　•　F10 przyspiesz</p>'+list(data,(r,i)=>row('<b>'+esc(r.Players.join(' • '))+'</b><br>'+formatName(r.Players.length)+'　'+(r.Ranked?'Rankingowy':'Zwykły')+'　'+(r.Live?(r.Delay?r.Delay/60+' min opóźnienia':'Na żywo')+'　•　'+r.Viewers+' widzów':r.Views+' wyświetleń'),btn('view:'+i,r.Live?'Obserwuj':'Odtwórz','primary')),'Brak meczów dla wybranych filtrów.')),keep);return
  }
  if(page==='rank')await ranking()
  if(page==='profile')await profile30()
@@ -150,7 +153,7 @@ async function cmd(action){
  if(a==='close'||a==='logout'){
   if(room&&!room.Start)await rpc('leave',{Match:room.ID})
   room=null;editing=false;tvPin='';filter=''
-  if(a==='close'){await rpc('close');return}
+  if(a==='close'){rpc('close');return}
   await rpc('logout');session.Nick=null;auth=0;account();return
  }
  if(a==='auth'){auth=i;account();return}
@@ -250,18 +253,26 @@ setInterval(async()=>{
    if(out.Start){editing=false;await setRoom(out);return}
    room=out
    if(!editing&&!['INPUT','SELECT'].includes(document.activeElement.tagName))roomView(true)
+   else if(!editing)updateChat(room.Chat)
   }else if(state.page==='lobby')updateChat(await rpc('hall'))
  }catch(e){note(e.message)}finally{busy=false}
 },2400)
 async function init30(){
  session=await rpc('init');await render()
  if(session.Test){
+  busy=true
   const Nick='Probe'+Math.floor(Math.random()*1e8),Email=Nick.toLowerCase()+'@example.test',Password=crypto.randomUUID()
   await cmd('auth:1');$('nick').value=Nick;$('email').value=Email;$('password').value=Password
   await cmd('send');await new Promise(r=>setTimeout(r,500));await cmd('read');await cmd('authenticate')
   if(!session.Nick)throw Error('login')
+  await cmd('logout');await cmd('auth:2')
+  $('nick').value=Nick;$('email').value=Email;$('password').value=crypto.randomUUID()
+  await cmd('send');await new Promise(r=>setTimeout(r,500));await cmd('read');await cmd('authenticate')
+  if(!session.Nick)throw Error('reset')
   await cmd('create');await cmd('map');await cmd('minus:side');await cmd('apply')
   if(room.Side!==192||room.Config.Players!==8)throw Error('map')
+  $('line').value='Test wiadomości';await cmd('chat')
+  if(!room.Chat?.length)throw Error('chat')
   await cmd('leave')
   for(const a of ['go:tv','go:profile','go:rank','board:1','board:2','category:3','go:lobby'])await cmd(a)
   await new Promise(r=>setTimeout(r,500));await rpc('passed')
