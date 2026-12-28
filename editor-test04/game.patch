@@ -1,0 +1,59 @@
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 86238b3..dfd1fc9 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -2276,6 +2276,54 @@ mod group_transaction_tests{
+         assert_eq!(doc.state.bytes,before);
+     }
+     #[test]
++    fn editor_test04_nation_labels_rotation_stats_water_and_undo() {
++        let lib = ObjectLibrary {
++            icons: Default::default(), sounds: Default::default(), attributes: Default::default(),
++            images: Default::default(), locale: Default::default(), objects: Default::default(),
++            trunks: 0, shrubs: 0, masks: Default::default(), frames: Default::default(),
++            footprints: Default::default(),
++        };
++        for nation in 1..=4 {
++            let mut doc = fixture();
++            let original = doc.state.bytes.clone();
++            let next = doc.propose(Edit::Player { owner: 2, change: PlayerEdit::Nation(nation) }, &lib).unwrap();
++            doc.commit(next.state);
++            doc.commit(doc.propose_labels(Some(2), "Łąki", "Świętosław").unwrap());
++            let mut identity = doc.object_identity(1).unwrap();
++            identity.name = "Żelisław".into();
++            doc.commit(doc.propose_identity(1, &identity).unwrap());
++            let mut stats = doc.native_object_stats(1).unwrap();
++            stats.values = [150, 200, 24, 7, 9, 40, 140];
++            stats.defaults = 0;
++            doc.commit(doc.propose_native_object_stats(1, stats).unwrap());
++            doc.commit(doc.propose_rotations(&[(1, 3), (2, 6)]).unwrap());
++            let (water, skipped) = doc.propose_terrain_stroke(&[Edit::Paint { cell: [32,32], kind: 0, radius: 2 }], &lib).unwrap();
++            assert_eq!(skipped, 0);
++            doc.commit(water.unwrap());
++            let path = std::env::temp_dir().join(format!("test04-{}-{nation}.wmp", std::process::id()));
++            doc.save_as(&path).unwrap();
++            let check = Workspace::open(std::fs::read(&path).unwrap()).unwrap();
++            std::fs::remove_file(path).unwrap();
++            assert_eq!(check.state.grid.cells.iter().filter(|&&c| c == 15).count(), 25);
++            let mut m = check.mission();
++            let setup = crate::world::GameSetup { human: Some(0), custom_start: false, ..Default::default() };
++            crate::game::apply_scenario_setup(&mut m, &setup);
++            crate::game::start(&mut m, &check.state.grid, &lib, "grass",
++                &crate::menu::Selection::Scenario { campaign: None, mission: 0 }, Some(&setup), Default::default()).unwrap();
++            crate::game::initial_directions(&mut m, |_| Some(8));
++            let k = &m.kingdoms[1];
++            assert_eq!((k.civilization, k.name.as_str(), k.leader.as_str()), (nation, "Łąki", "Świętosław"));
++            assert_eq!(m.objects[0].name, "Żelisław");
++            assert_eq!((m.objects[0].health, m.objects[0].max_health), (150, 200));
++            let sim = m.simulation.as_ref().unwrap();
++            let st = &sim.objects[0];
++            assert_eq!((st.attack, st.defence, st.sight, st.mana, st.max_mana), (24, 7, 9, 40, 140));
++            assert_eq!((sim.gameplay.actors[0].direction, sim.gameplay.actors[1].direction), (3, 6));
++            while let Some(prev) = doc.undo_preview().unwrap() { doc.commit_undo(prev); }
++            assert_eq!(doc.state.bytes, original);
++        }
++    }
++    #[test]
+     fn editor_test01_disk_mixed_rotation_and_stats(){
+         let lib=ObjectLibrary{
+             icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
