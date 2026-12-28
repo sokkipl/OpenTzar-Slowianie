@@ -1,0 +1,23 @@
+name: TEST29 100 Mbps combined, 120 TLS clients and queue
+on:
+  push:
+    branches: ['test/online-29-readiness']
+    paths: ['Online29/traffic.py','.github/workflows/traffic29.yml']
+permissions:
+  contents: read
+jobs:
+  bandwidth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: |
+            Online03
+            Online29
+            Online26
+          persist-credentials: false
+      - name: Limit traffic in a private loopback namespace
+        run: |
+          (cd Online03 && go vet ./... && go build -trimpath -o ../server .)
+          sudo unshare --mount --net --propagation private bash Online29/traffic.sh "$(id -un)" "$PWD"
