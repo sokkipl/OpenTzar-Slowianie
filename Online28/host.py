@@ -25,6 +25,20 @@ with socket.create_server(('127.0.0.1',19000),backlog=32) as listener:
         conns[n]=s
         streams[n]=f
         print('Ready',n)
+# The preflight relay is only for discovery. Do not send battle traffic
+# through a shared test relay when direct connectivity has failed.
+def direct_ready():
+    info={}
+    for l in Path('bridge.log').read_text().splitlines():
+        if l.startswith('PATH28 '):
+            fields=dict(part.split('=') for part in l.split()[1:])
+            info[int(fields['worker'])]=fields['relay']
+    return len(info)==10 and set(info.values())=={'false'}
+for _ in range(25):
+    if direct_ready():break
+    time.sleep(1)
+else:raise RuntimeError('No direct paths to all ten workers')
+print('DIRECT28 all 10 paths direct before admission')
 cert=(tmp/'cert.pem').read_text()
 roster=defaultdict(list)
 flat=[]
