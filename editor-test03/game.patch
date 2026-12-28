@@ -1,0 +1,759 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index d283b9b..41d47c5 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -33,7 +33,7 @@ enum Page{Objects,Terrain,Players,New,Properties,Locator}
+ #[derive(Clone,Copy,PartialEq,Eq)]
+ enum Brush{Select,Place(u8,usize),Gateway(u8,usize,bool),Scenery(usize),SceneryGroup(usize),Neutral(usize),RandomItem(u8),ItemVariant(usize),Duplicate(u16),Paste,Surface(u8),Tree,TreeRange(u8,u8),Cliff,EraseCliff,Start}
+ #[derive(Clone,Copy)]
+-enum Action{FloatCatalog,ColorPick(u8),
++enum Action{Sheet,ClassicStats,KingdomGrid,FocusPane,FocusRow(i8),ChooseRow,ContextHelp,FloatCatalog,ColorPick(u8),
+     MissionOptions,Generate,Events,Actions,ScrollSettings,SoundSettings,MapMusic,MapGraphic,MediaLibrary,Structure,Batch,Translations,ExportTranslations,ImportTranslations,Open,Recent,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Paste,DuplicateSelection,Select,Page(Page),Owner(i8),Category,
+     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
+@@ -49,7 +49,7 @@ impl Rect{
+ struct Editor{
+     opening:Option<std::thread::JoinHandle<Result<Option<OpenedMap>>>>,
+     show_toolbar:bool,show_players:bool,show_brushes:bool,show_workspace:bool,show_status:bool,
+-    floating:Option<Vec2>,float_drag:Option<Vec2>,modifiers:(bool,bool),workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,density:u8,accumulate:bool,stroke:u32,
++    catalog_focus:Option<usize>,floating:Option<Vec2>,float_drag:Option<Vec2>,modifiers:(bool,bool),workspace_width:i32,workspace_right:bool,resize_workspace:bool,locator_offset:usize,density:u8,accumulate:bool,stroke:u32,
+     last_folder:PathBuf,maps_folder:PathBuf,campaign_folder:PathBuf,recent_path:PathBuf,recent:Vec<PathBuf>,
+     assets:Arc<GameAssets>,font:UiFont,original_art:original_art::OriginalArt,edit:Workspace,
+     opened:Option<scene::Scene>,pending:Option<scene::PreparedScene>,
+@@ -173,7 +173,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
+     let mut recent:Vec<PathBuf>=fs::read(&recent_path).ok().filter(|b|b.len()<128*1024).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();recent.retain(|p|p.is_file());recent.truncate(12);
+     let mut e=Editor{
+         show_toolbar:true,show_players:true,show_brushes:true,show_workspace:true,show_status:true,
+-        floating:None,float_drag:None,modifiers:(false,false),workspace_width:PANEL,workspace_right:false,resize_workspace:false,locator_offset:0,density:100,accumulate:false,stroke:0,
++        catalog_focus:None,floating:None,float_drag:None,modifiers:(false,false),workspace_width:PANEL,workspace_right:false,resize_workspace:false,locator_offset:0,density:100,accumulate:false,stroke:0,
+         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.source.join("Maps")),maps_folder:locations.source.join("Maps"),campaign_folder:locations.source.join("Campaign"),recent_path,recent,
+         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
+         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
+@@ -397,10 +397,10 @@ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as
+ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
+     match i{
+             0=>vec![("Generator map...",Action::Generate),("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Ostatnie mapy...",Action::Recent),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
+-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
++            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Właściwości zaznaczenia...\tAlt+Enter",Action::Properties),("Parametry natywne...",Action::ClassicStats),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
+             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Odłącz katalog",Action::FloatCatalog),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Znajdź obiekt...",Action::SearchObject),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+-            3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Nacja królestwa...",Action::KingdomNation),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+-            _=>vec![("Sterowanie",Action::Help)],
++            3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Nacja królestwa...",Action::KingdomNation),("Tabela królestw G1–G8...",Action::KingdomGrid),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
++            _=>vec![("Sterowanie\tF1",Action::Help),("Pomoc kontekstowa\tShift+F1",Action::ContextHelp)],
+     }
+ }
+ fn ai_catalogue(assets:&retzar::assets::GameAssets,catalog:&retzar::gameplay::Catalog)->Vec<(String,String)>{
+@@ -504,7 +504,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             let owner=file_dialog::owner(w);
+             let result=(||->Result<()>{
+                 if !maybe_save_before(e,owner){return Ok(())}
+-                if let Some((doc,stem))=native_dialog::workbench::generate(owner,&e.assets)?{
++                if let Some((doc,stem))=native_dialog::workbench::generate(owner,&e.assets,&e.recent_path.with_file_name("editor-generator.json"))?{
+                     replace_document(w,e,doc,stem.clone(),true)?;
+                     e.status=format!("Wygenerowano {stem}. Zapisz mapę jako nowy WMP.");
+                 }
+@@ -516,7 +516,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         Action::New=>{
+             let owner=file_dialog::owner(w);
+             if maybe_save_before(e,owner){
+-                match native_dialog::workbench::new_map(owner,&e.assets,&e.biomes,e.size_index,e.biome_index){
++                match native_dialog::workbench::new_map(owner,&e.assets,&e.recent_path.with_file_name("editor-generator.json"),&e.biomes,e.size_index,e.biome_index){
+                     Ok(Some((doc,stem)))=>{if let Err(err)=replace_document(w,e,doc,stem,true){file_dialog::error(owner,&err.to_string());}},
+                     Ok(None)=>{},Err(err)=>{file_dialog::error(owner,&err.to_string());}
+                 }
+@@ -884,12 +884,14 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             }
+             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+         }
+-        Action::MissionOptions|Action::Batch|Action::Events|Action::Actions|Action::ScrollSettings|Action::SoundSettings|Action::MapMusic|Action::MapGraphic|Action::MediaLibrary|Action::Structure|Action::Translations|Action::AuditMap|Action::Equalize|Action::ResourcePresets|Action::AdvancedRule|Action::RuleCondition|Action::MapLabels|Action::MapAuthor|Action::KingdomNation|Action::KingdomLabels=>{
++        Action::KingdomGrid|Action::Sheet|Action::MissionOptions|Action::Batch|Action::Events|Action::Actions|Action::ScrollSettings|Action::SoundSettings|Action::MapMusic|Action::MapGraphic|Action::MediaLibrary|Action::Structure|Action::Translations|Action::AuditMap|Action::Equalize|Action::ResourcePresets|Action::AdvancedRule|Action::RuleCondition|Action::MapLabels|Action::MapAuthor|Action::KingdomNation|Action::KingdomLabels=>{
+             use native_dialog::workbench;
+             let owner=file_dialog::owner(w);
+             let result=(||->Result<()>{
+                 let ids=if e.group.len()>1{e.group.clone()}else{e.selected.into_iter().collect::<Vec<_>>()};
+                 let next=match a{
++                    Action::Sheet=>native_dialog::properties03::properties(owner,&e.edit,&ids,&e.opened.as_ref().ok_or("Brak sceny")?.library)?,
++                    Action::KingdomGrid=>native_dialog::properties03::kingdoms(owner,&e.edit,&e.opened.as_ref().ok_or("Brak sceny")?.library)?,
+                     Action::MissionOptions=>workbench::options(owner,&e.edit,e.selected,e.picked_spawn_area)?,
+                     Action::Events=>workbench::full_events(owner,&e.edit,e.picked_spawn_area,&ids)?,
+                     Action::Actions=>workbench::full_actions(owner,&e.edit,e.picked_spawn_area,&ids)?,
+@@ -937,6 +939,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                 if let Some(next)=next{
+                     let rendered=prepare(&e.assets,&next,&e.stem)?;
+                     e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;
++                    if matches!(a,Action::KingdomGrid){refresh_palette(e);}
+                     e.status="Zmiana przyjęta. Ctrl+Z cofa zmianę.".into();
+                 }
+                 Ok(())
+@@ -1141,7 +1144,12 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             }
+             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+         }
+-        Action::Properties=>{
++        Action::Properties if e.group.len()>1 || e.selected.is_some_and(|id|{
++            e.edit.state.mission.objects.iter().find(|o|o.id==id).is_some_and(|o|
++                matches!(o.class,world::class::ITEM_HEALTH|world::class::ITEM_MAGIC) ||
++                (world::class::is_unit(o.class)&&e.edit.native_object_stats(id).is_ok()&&e.edit.object_identity(id).is_ok()))
++        })=>{act(w,e,Action::Sheet,size);return;}
++        Action::Properties|Action::ClassicStats=>{
+             if e.group.len()>1{e.status="Wybierz jeden obiekt, aby edytować jego właściwości".into();e.ui_dirty=true;return;}
+             let mut handled=false;
+             if let Some(id)=e.selected{
+@@ -1172,7 +1180,41 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             if !handled{e.page=Page::Properties;}
+             w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
+         }
+-        Action::Help=>{e.status="LPM: zaznacz; Alt+przeciągnij: przesuń; Ctrl+przeciągnij: kopia; Tab: obrót; Ctrl+C/V; Esc; M: kamera".into();}
++        Action::FocusPane=>{
++            if e.catalog_focus.is_some(){e.catalog_focus=None;e.status="Sterowanie mapą".into();}
++            else{
++                e.show_workspace=true;
++                e.catalog_focus=Some(e.scroll);
++                e.status="Katalog • strzałki wybierają, Enter zatwierdza, F6 wraca na mapę".into();
++            }
++        }
++        Action::FocusRow(step)=>{
++            if let Some(i)=e.catalog_focus{
++                e.catalog_focus=Some(i.saturating_add_signed(step as isize).min(tree_rows(e).len().saturating_sub(1)));
++            }
++        }
++        Action::ChooseRow=>{
++            if let Some(i)=e.catalog_focus && let Some(row)=tree_rows(e).get(i){
++                let action=row.action;
++                if matches!(action,Action::Brush(_)){e.catalog_focus=None;}
++                act(w,e,action,size);return;
++            }
++        }
++        Action::Help|Action::ContextHelp=>{
++            let help=if matches!(a,Action::Help){
++                "F6 lub Shift+F6 — przełącz mapę i katalog. Strzałki oraz Enter — wybór w katalogu. Alt+Enter — właściwości zaznaczenia. F2 — nazwa. Shift+F1 — pomoc kontekstowa.\n\nAlt + przeciąganie — ruch. Ctrl + przeciąganie — kopia. Ctrl+C / Ctrl+V — schowek. R lub Tab — obrót lub wariant. Ctrl+Z / Ctrl+Y — cofnij i ponów. M — kamera. Esc — zaznaczanie."
++            }else{match e.brush{
++                Brush::Select if e.group.len()>1=>"Alt+Enter otwiera wspólne właściwości. Zaznacz pola do zmiany. Pasek graczy zmienia właściciela grupy.",
++                Brush::Select=>"Kliknij jednostkę, księgę lub miksturę i naciśnij Alt+Enter. Przeciągnij ramkę, aby zaznaczyć grupę.",
++                Brush::Place(_,world::class::GATE_WOOD|world::class::GATE_STONE)=>"Ctrl zmienia orientację, Alt stronę otwierania, Ctrl+Alt wstawia otwartą bramę.",
++                Brush::Place(_,world::class::BRIDGE)=>"Przytrzymaj Alt, aby obrócić most przed wstawieniem.",
++                Brush::RandomItem(_)=>"Tab zmienia wariant w obrębie wybranej kategorii. Kliknięcie losuje następny.",
++                Brush::Surface(_)|Brush::Tree|Brush::TreeRange(..)|Brush::Cliff|Brush::EraseCliff=>"Wybierz rozmiar pędzla i przeciągnij po mapie. Puść lewy przycisk, aby zaakceptować.",
++                _=>"Kliknij pole mapy, aby umieścić obiekt. Esc wraca do zaznaczania.",
++            }};
++            file_dialog::info(file_dialog::owner(w),help);
++            w.resource_mut::<ButtonInput<MouseButton>>().reset(MouseButton::Left);
++        }
+         Action::Create=>{
+             let owner=file_dialog::owner(w); if maybe_save_before(e,owner){
+                 let biome=e.biomes[e.biome_index].clone();
+@@ -1632,6 +1674,20 @@ fn update(w:&mut World){
+         if !ctrl&&!shift&&keys.just_pressed(KeyCode::KeyW)&&matches!(w.resource::<Editor>().page,Page::Terrain|Page::Objects){
+             a.push(Action::Brush(Brush::Surface(0)));
+         }
++        let editor=w.resource::<Editor>();
++        let alt_key=keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight);
++        let catalog=editor.catalog_focus.is_some()&&editor.show_workspace;
++        if matches!(editor.page,Page::Objects|Page::Terrain)&&editor.popup.is_none(){
++            if keys.just_pressed(KeyCode::F1){a.push(if shift{Action::ContextHelp}else{Action::Help});}
++            if keys.just_pressed(KeyCode::F6){a.push(Action::FocusPane);}
++            if keys.just_pressed(KeyCode::Enter)||keys.just_pressed(KeyCode::NumpadEnter){
++                if alt_key{a.push(Action::Properties)}else if catalog{a.push(Action::ChooseRow)}
++            }
++            if catalog{
++                if keys.just_pressed(KeyCode::ArrowUp){a.push(Action::FocusRow(-1));}
++                if keys.just_pressed(KeyCode::ArrowDown){a.push(Action::FocusRow(1));}
++            }
++        }
+         if keys.just_pressed(KeyCode::F2){a.push(Action::RenameUnit);}
+         if keys.just_pressed(KeyCode::Home){a.push(Action::Fit);}
+         if keys.just_pressed(KeyCode::Escape){a.push(Action::Select);}
+@@ -1639,7 +1695,7 @@ fn update(w:&mut World){
+         if !ctrl&&keys.just_pressed(KeyCode::KeyM){a.push(Action::Pan);}
+         let x=keys.pressed(KeyCode::ArrowRight)as i32-keys.pressed(KeyCode::ArrowLeft)as i32;
+         let y=keys.pressed(KeyCode::ArrowUp)as i32-keys.pressed(KeyCode::ArrowDown)as i32;
+-        (mouse.just_pressed(MouseButton::Left),mouse.just_pressed(MouseButton::Right),mouse.pressed(MouseButton::Left),mouse.just_released(MouseButton::Left),mouse.just_pressed(MouseButton::Middle),mouse.pressed(MouseButton::Middle),keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight),ctrl,a,Vec2::new(x as f32,y as f32))
++        (mouse.just_pressed(MouseButton::Left),mouse.just_pressed(MouseButton::Right),mouse.pressed(MouseButton::Left),mouse.just_released(MouseButton::Left),mouse.just_pressed(MouseButton::Middle),mouse.pressed(MouseButton::Middle),keys.pressed(KeyCode::AltLeft)||keys.pressed(KeyCode::AltRight),ctrl,a,if catalog{Vec2::ZERO}else{Vec2::new(x as f32,y as f32)})
+     };
+     let scroll=w.resource::<AccumulatedMouseScroll>().delta.y;
+     let dt=w.resource::<Time>().delta_secs().min(0.1);
+@@ -1676,6 +1732,7 @@ fn update(w:&mut World){
+             return;
+         }
+         if e.modifiers!=(ctrl,alt){e.modifiers=(ctrl,alt);e.ui_dirty=true;}
++        if (left||right||scroll!=0.||!e.show_workspace||actions.iter().any(|a|matches!(a,Action::Select|Action::Tab(_)|Action::Page(_)))) && e.catalog_focus.take().is_some(){e.ui_dirty=true;}
+         for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}
+         let layout=e.layout();
+         let floating=e.floating_rect(size);
+@@ -2549,10 +2606,15 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+     c.fill(Rect{x:5,y:tree_top,w:panel-24,h:tree_end-tree_top},[255,255,255,255]);
+     let rows=tree_rows(e);
+     let capacity=((tree_end-tree_top)/TREE_ROW).max(1)as usize;
++    if let Some(i)=e.catalog_focus{
++        let i=i.min(rows.len().saturating_sub(1));e.catalog_focus=Some(i);
++        e.scroll=e.scroll.min(i).max((i+1).saturating_sub(capacity));
++    }
+     e.scroll=e.scroll.min(rows.len().saturating_sub(capacity));
+     for (i,row) in rows.iter().skip(e.scroll).take(capacity).enumerate(){
+         let y=tree_top+i as i32*TREE_ROW;let x=9+row.level*15;
+-        if row.active{c.round_fill(Rect{x:x+14,y:y+1,w:panel-x-37,h:TREE_ROW-2},[220,236,255,255]);}
++        if e.catalog_focus==Some(e.scroll+i){c.fill(Rect{x:5,y,w:panel-24,h:TREE_ROW},[255,226,155,255]);}
++        else if row.active{c.round_fill(Rect{x:x+14,y:y+1,w:panel-x-37,h:TREE_ROW-2},[220,236,255,255]);}
+         if let Some(open)=row.group{
+             let color=[78,104,130,255];
+             for i in 0..5{
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index a71795d..9d89925 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -2,6 +2,8 @@
+ //! Only our own controls/procedure are instantiated. No original DLL code runs.
+ #[path="workbench.rs"]
+ pub mod workbench;
++#[path="properties03.rs"]
++pub mod properties03;
+ #[derive(Clone,Debug)]
+ enum Kind{Label,ListBox,Preview(retzar::bitmap::Bitmap),Disabled,Button,Combo(Vec<String>,usize),Number(u32),Bounded(u32,u32),ReadOnly(String),Text(String),MultiText(String)}
+ #[derive(Clone,Debug)]
+@@ -1257,6 +1259,7 @@ fn template(form:&Form)->Vec<u32>{
+             Kind::ReadOnly(..)=>(0x50b11044,0x81), // read-only multiline edit with both scrollbars
+             Kind::Number(..)|Kind::Bounded(..)=>(0x50812080,0x81), // bordered numeric edit
+         };
++        let style=if (9300..9500).contains(&c.id){style & !0x10000000}else{style};
+         dword(&mut b,style);dword(&mut b,0);
+         for v in [c.x,c.y,c.w,c.h]{word(&mut b,v as u16);}
+         word(&mut b,c.id);word(&mut b,0xffff);word(&mut b,class);
+@@ -1275,6 +1278,8 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+     unsafe extern "system"{
+         fn DialogBoxIndirectParamW(instance:H,template:*const c_void,parent:H,proc:Proc,param:isize)->isize;
+         fn EndDialog(dialog:H,result:isize)->i32;
++        fn ShowWindow(window:H,cmd:i32)->i32;
++        fn EnableWindow(window:H,enable:i32)->i32;
+         fn SetWindowLongPtrW(hwnd:H,index:i32,value:isize)->isize;
+         fn GetWindowLongPtrW(hwnd:H,index:i32)->isize;
+         fn SendDlgItemMessageW(hwnd:H,id:i32,msg:u32,w:usize,l:isize)->isize;
+@@ -1319,11 +1324,26 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+                         _=>{}
+                     }
+                 }
++                if state.form.controls.iter().any(|c|c.id==9100){EnableWindow(GetDlgItem(hwnd,9100),0);}
+                 return 1;
+             }
+             if msg==0x10{EndDialog(hwnd,2);return 1;}
+             if msg!=0x111{return 0;}
+             let command=(w&0xffff)as u16;
++            if (9100..=9102).contains(&command) && w>>16==0 {
++                let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
++                if ptr.is_null(){return 0}
++                let ids=(*ptr).form.controls.iter().map(|c|c.id).collect::<Vec<_>>();
++                let page=command-9100;
++                for id in ids{
++                    if (9200..9500).contains(&id){
++                        ShowWindow(GetDlgItem(hwnd,id as i32),if (id-9200)/100==page{5}else{0});
++                    }
++                }
++                SetFocus(GetDlgItem(hwnd,9100+((page+1)%3)as i32));
++                for id in 9100..=9102{EnableWindow(GetDlgItem(hwnd,id),i32::from(id!=command as i32));}
++                return 1
++            }
+             if (2000..2032).contains(&command) && w>>16==0x100 {
+                 let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
+                 if !ptr.is_null(){(*ptr).focus=(command-2000)as usize;}
+diff --git a/src/frontend/editor/properties03.rs b/src/frontend/editor/properties03.rs
+new file mode 100644
+index 0000000..e3c955d
+--- /dev/null
++++ b/src/frontend/editor/properties03.rs
+@@ -0,0 +1,201 @@
++// Additional property sheets. Only return a proposal after every field validates.
++use super::{Form,Kind,Dialog,show,identity_form,identity_values,native_stats_form,native_stats_values,Identity,NativeObjectStats};
++use super::super::{Workspace,State,Edit,PlayerEdit,ObjectLibrary,race,world};
++use retzar::Result;
++use world::class;
++
++fn read(owner:isize,f:Form)->Result<Option<Vec<u32>>>{
++    match show(owner,f){
++        Dialog::Accepted(v)=>Ok(Some(v)),Dialog::Cancelled=>Ok(None),
++        Dialog::Unavailable=>Err("Nie udało się otworzyć właściwości".into())
++    }
++}
++fn toggle(f:&mut Form,id:u16,y:i16,label:&str,on:bool){
++    f.label([10,y+2,166,12],label);
++    f.add(id,[180,y,147,65],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],on as usize));
++}
++fn number(f:&mut Form,id:u16,y:i16,label:&str,v:u16){
++    f.label([10,y+2,166,12],label);
++    f.add(id,[180,y,147,14],"",Kind::Bounded(v as u32,65535));
++}
++fn unit_sheet(id:u16,label:&str,player:u8,stats:NativeObjectStats,identity:&Identity,small:&[String],large:&[String],carry:bool,story:bool)->Form{
++    let mut f=Form{title:format!("Jednostka #{id} — {label}"),w:380,h:286,controls:vec![]};
++    for (i,t) in ["Parametry","Nazwa i portrety","Scenariusz"].into_iter().enumerate(){
++        f.add(9100+i as u16,[8+121*i as i16,6,119,17],t,Kind::Button);
++    }
++    let mut flags=Form{title:String::new(),w:370,h:200,controls:vec![]};
++    toggle(&mut flags,1,10,"Przenieś do kolejnej misji",carry);
++    toggle(&mut flags,2,34,"Jednostka fabularna",story);
++    flags.label([10,62,342,36],"Bohater kampanii wymaga unikatowego imienia. Przedmioty dodasz przez Edycja → Ekwipunek startowy.");
++    for (page,form) in [native_stats_form(label,id,player,stats),identity_form(id,identity,small,large),flags].into_iter().enumerate(){
++        for (i,mut c) in form.controls.into_iter().filter(|c|!matches!(c.kind,Kind::Button)).enumerate(){
++            c.id=9200+100*page as u16+i as u16;c.y+=25;
++            f.controls.push(c);
++        }
++    }
++    f.buttons([264,262,50,14],[322,262,50,14]);f
++}
++fn unit(owner:isize,w:&Workspace,id:u16,lib:&ObjectLibrary)->Result<Option<State>>{
++    let stats=w.native_object_stats(id)?;
++    let identity=w.object_identity(id)?;
++    let carry=w.campaign_carry(id)?;
++    let o=w.state.mission.objects.iter().find(|o|o.id==id).ok_or("Brak jednostki")?;
++    let story=o.flags&world::FLAG_STORY!=0;
++    let mut small=w.portrait_choices(48)?;let mut large=w.portrait_choices(96)?;
++    for (list,prev) in [(&mut small,&identity.portrait),(&mut large,&identity.portrait_large)]{
++        list.retain(|n|!n.is_empty());list.insert(0,String::new());
++        if !list.contains(prev){list.push(prev.clone());}
++    }
++    let form=unit_sheet(id,&lib.class_label(o),o.owner,stats,&identity,&small,&large,carry,story);
++    let Some(v)=read(owner,form)? else{return Ok(None)};
++    if v.len()<19{return Err("Niepełne właściwości jednostki".into())}
++    let after=native_stats_values(stats,&v[..13]).ok_or("Błędne parametry")?;
++    let n=v.len()-2;
++    let name=identity_values(&v[13..n],&small,&large).ok_or("Błędny opis jednostki")?;
++    let (to_carry,to_story)=(v[n]!=0,v[n+1]!=0);
++    if (after,&name,to_carry,to_story)==(stats,&identity,carry,story){return Ok(None)}
++    let mut d=w.staged()?;
++    if carry&&!to_carry{d.state=d.propose_campaign_carry(id,false)?;}
++    if name!=identity{d.state=d.propose_identity(id,&name)?;}
++    if stats!=after{d.state=d.propose_native_object_stats(id,after)?;}
++    if story!=to_story{d.state=d.propose_batch(&[id],12,to_story as u32)?;}
++    if !carry&&to_carry{d.state=d.propose_campaign_carry(id,true)?;}
++    Ok(Some(d.state))
++}
++fn group(owner:isize,w:&Workspace,ids:&[u16])->Result<Option<State>>{
++    if !ids.iter().all(|id|w.state.mission.objects.iter().any(|o|o.id==*id&&class::is_unit(o.class))){
++        return super::workbench::batch(owner,w,ids)
++    }
++    let mut f=Form{title:format!("Wspólne właściwości • {} jednostek",ids.len()),w:360,h:256,controls:vec![]};
++    f.label([9,7,340,26],"Zmień tylko wybrane pola. Bieżąca i maksymalna mana mają wspólny tryb, więc ustaw je razem.");
++    for (i,label) in ["HP","Maks. HP","Atak","Obrona","Widzenie","Mana","Maks. mana","Poziom"].into_iter().enumerate(){
++        let y=37+i as i16*23;
++        f.label([10,y+2,92,12],label);
++        f.add(9500+i as u16,[106,y,130,55],"",Kind::Combo(vec!["Bez zmian".into(),"Ustaw wartość".into()],0));
++        f.add(9510+i as u16,[244,y,100,14],"",Kind::Bounded(0,if i==4{255}else{65535}));
++    }
++    f.buttons([235,231,50,14],[294,231,50,14]);
++    let Some(v)=read(owner,f)? else{return Ok(None)};
++    if v.len()!=16{return Err("Niepełne parametry grupy".into())}
++    let changes=std::array::from_fn(|i|(v[2*i]!=0).then_some(v[2*i+1]as u16));
++    if changes.iter().all(Option::is_none){return Ok(None)}
++    Ok(Some(w.propose_group_stats(ids,changes)?))
++}
++fn item(owner:isize,w:&Workspace,id:u16,o:&world::MapObject)->Result<Option<State>>{
++    let book=o.class==class::ITEM_MAGIC;
++    let mut f=Form{title:format!("{} #{id}",if book{"Księga zaklęć"}else{"Mikstura"}),w:340,h:200,controls:vec![]};
++    let mut spells=Vec::new();
++    if book{
++        if !matches!(o.data.len(),106|112){return Err("Nieznany format księgi".into())}
++        let mut names=Vec::new();
++        for n in 0..=255u8{
++            if let Some(key)=world::spell_key(n){spells.push(n);names.push(format!("{n} • {key}"));}
++        }
++        let pos=spells.iter().position(|&n|n==o.byte(96)).ok_or("Nieznane zaklęcie. Użyj parametrów obiektów.")?;
++        f.label([10,9,83,12],"Zaklęcie");f.add(9550,[96,7,231,160],"",Kind::Combo(names,pos));
++        toggle(&mut f,9551,32,"Wymaga many przy rzucaniu",o.byte(97)!=0);
++        toggle(&mut f,9552,57,"Odnawianie",o.byte(98)!=0);
++        number(&mut f,9553,82,"Czas odnowienia",o.word(100));
++        toggle(&mut f,9554,107,"Ograniczone ładunki",o.byte(99)!=0);
++        number(&mut f,9555,132,"Liczba ładunków",o.word(102));
++    }else{
++        if o.data.len()!=106{return Err("Nieznany format mikstury".into())}
++        for (i,(label,at)) in [("Punkty życia",18),("Mana",36),("Atak",22),("Obrona",24),("Doświadczenie",28)].into_iter().enumerate(){
++            number(&mut f,9560+i as u16,10+25*i as i16,label,o.word(at));
++        }
++        f.label([10,139,320,24],"Możesz łączyć efekty. Zero wyłącza dany efekt.");
++    }
++    f.buttons([222,175,50,14],[282,175,50,14]);
++    let Some(v)=read(owner,f)? else{return Ok(None)};
++    let mut edits=Vec::new();
++    if book{
++        if v.len()!=6{return Err("Niepełne dane księgi".into())}
++        let spell=*spells.get(v[0]as usize).ok_or("Nieznane zaklęcie")?;
++        if v[4]!=0&&v[5]==0{return Err("Wymagana dodatnia liczba ładunków".into())}
++        if v[2]!=0&&v[3]==0{return Err("Wymagany dodatni czas odnowienia".into())}
++        if spell!=o.byte(96){edits.push((19,spell as u32));}
++        if v[1]!=(o.byte(97)!=0)as u32{edits.push((24,v[1]));}
++        if v[3]!=u32::from(o.word(100)){edits.push((21,v[3]));}
++        if v[2]!=(o.byte(98)!=0)as u32||v[3]!=u32::from(o.word(100)){edits.push((25,v[2]));}
++        if v[5]!=u32::from(o.word(102)){edits.push((41,v[5]));}
++        if v[4]!=(o.byte(99)!=0)as u32{edits.push((20,v[4]));}
++    }else{
++        if v.len()!=5{return Err("Niepełne dane mikstury".into())}
++        for (i,at) in [18,36,22,24,28].into_iter().enumerate(){
++            if v[i]!=u32::from(o.word(at)){edits.push((14+i,v[i]));}
++        }
++    }
++    if edits.is_empty(){return Ok(None)}
++    let mut d=w.staged()?;
++    for (field,val) in edits{d.state=d.propose_batch(&[id],field,val)?;}
++    Ok(Some(d.state))
++}
++pub fn properties(owner:isize,w:&Workspace,ids:&[u16],lib:&ObjectLibrary)->Result<Option<State>>{
++    if ids.len()>1{return group(owner,w,ids)}
++    let id=*ids.first().ok_or("Zaznacz obiekt")?;
++    let o=w.state.mission.objects.iter().find(|o|o.id==id).ok_or("Nie znaleziono obiektu")?;
++    if class::is_unit(o.class){unit(owner,w,id,lib)}else{item(owner,w,id,o)}
++}
++
++fn take_text(v:&mut &[u32])->Result<String>{
++    let (&n,rest)=v.split_first().ok_or("Brak długości tekstu")?;
++    let (chars,next)=rest.split_at_checked(n as usize).ok_or("Niepełny tekst")?;
++    *v=next;
++    Ok(String::from_utf16(&chars.iter().map(|&u|u as u16).collect::<Vec<_>>())?)
++}
++pub fn kingdoms(owner:isize,w:&Workspace,lib:&ObjectLibrary)->Result<Option<State>>{
++    let kingdoms=&w.state.mission.kingdoms;
++    if kingdoms.len()!=8{return Err("Wymagana tabela ośmiu królestw".into())}
++    let mut f=Form{title:"Królestwa • ustawienia graczy".into(),w:542,h:248,controls:vec![]};
++    for (x,label) in [(7,"Gracz"),(44,"Królestwo"),(165,"Władca"),(286,"Nacja"),(386,"Aktywny"),(455,"Sterowanie")]{
++        f.label([x,8,79,11],label);
++    }
++    let mut choices=Vec::new();
++    for (i,k) in kingdoms.iter().enumerate(){
++        let y=25+22*i as i16;let id=9600+5*i as u16;
++        f.label([8,y+2,33,12],&format!("G{}",i+1));
++        f.add(id,[44,y,117,14],"",Kind::Text(k.name.clone()));
++        f.add(id+1,[165,y,117,14],"",Kind::Text(k.leader.clone()));
++        let mut ns=world::editor_catalog::selectable_nations();
++        ns.retain(|&n|n!=k.civilization);ns.insert(0,k.civilization);
++        f.add(id+2,[286,y,96,96],"",Kind::Combo(ns.iter().map(|&n|race(n).to_owned()).collect(),0));
++        choices.push(ns);
++        f.add(id+3,[386,y,65,56],"",Kind::Combo(vec!["Nie".into(),"Tak".into()],k.active as usize));
++        f.add(id+4,[455,y,79,56],"",Kind::Combo(vec!["Gracz".into(),"Komputer".into()],k.computer as usize));
++    }
++    f.label([8,206,390,34],"Nazwa i władca do 31 bajtów. Zmiana nacji nie zmienia pochodzenia jednostek. Surowce i technologie są dostępne w menu Mapa.");
++    f.buttons([420,221,50,14],[480,221,50,14]);
++    let Some(values)=read(owner,f)? else{return Ok(None)};
++    let mut v=values.as_slice();let mut d=w.staged()?;let mut changed=false;
++    for (i,k) in kingdoms.iter().enumerate(){
++        let name=take_text(&mut v)?;let leader=take_text(&mut v)?;
++        let (row,rest)=v.split_at_checked(3).ok_or("Niepełny wiersz")?;v=rest;
++        let nation=*choices[i].get(row[0]as usize).ok_or("Nieznana nacja")?;
++        let id=i as u8+1;
++        if name!=k.name||leader!=k.leader{
++            d.state=d.propose_labels(Some(id),&name,&leader)?;changed=true;
++        }
++        for (different,change) in [(nation!=k.civilization,PlayerEdit::Nation(nation)),((row[1]!=0)!=k.active,PlayerEdit::Active(row[1]!=0)),((row[2]!=0)!=k.computer,PlayerEdit::Computer(row[2]!=0))]{
++            if different{d.state=d.propose(Edit::Player{owner:id,change},lib)?.state;changed=true;}
++        }
++    }
++    if !v.is_empty(){return Err("Nadmiarowe dane tabeli".into())}
++    Ok(changed.then_some(d.state))
++}
++
++#[test]
++fn editor_test03_sheet_layout(){
++    let stats=NativeObjectStats{values:[0;7],defaults:0xbc0,level:0,resistance:None};
++    let names=vec![String::new()];
++    let f=unit_sheet(1,"Woj",1,stats,&Identity::default(),&names,&names,false,false);
++    let ids=f.controls.iter().map(|c|c.id).collect::<std::collections::BTreeSet<_>>();
++    assert_eq!(ids.len(),f.controls.len());
++    for page in [9200,9300,9400]{assert!(ids.contains(&page));}
++    assert!(!super::template(&f).is_empty());
++    let mut text=Vec::new();
++    for name in ["Łowca","Świętopełk"]{
++        text.push(name.encode_utf16().count()as u32);text.extend(name.encode_utf16().map(u32::from));
++    }
++    let mut v=text.as_slice();assert_eq!(take_text(&mut v).unwrap(),"Łowca");
++    assert_eq!(take_text(&mut v).unwrap(),"Świętopełk");assert!(v.is_empty());
++}
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+index c614d0d..a52d367 100644
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -368,9 +368,59 @@ pub fn batch(owner:isize,w:&Workspace,ids:&[u16])->Result<Option<State>>{
+     Ok(Some(w.propose_batch(&ids,field,value)?))
+ }
+ 
+-pub fn generate(owner:isize,assets:&retzar::assets::GameAssets)->Result<Option<(Workspace,String)>>{
++#[derive(serde::Serialize,serde::Deserialize)]
++struct GeneratorPreset{
++    side:usize,biome:String,seed:u64,options:retzar::random_map::Options,
++    editor:retzar::world::editor_catalog::newmap::EditorGeneration,
++    labels:Vec<(u8,String,String)>,
++}
++impl GeneratorPreset{
++    fn read(path:&std::path::Path)->Option<Self>{
++        if std::fs::metadata(path).ok()?.len()>32768{return None}
++        let p:Self=serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
++        let limit=match p.side{64=>4,96=>6,_=>8};
++        if !retzar::random_map::SIDES.contains(&p.side)||!["grass","summer","snow","desert"].contains(&p.biome.as_str())
++            || p.options.kind>5||p.options.map_resources>2||p.options.gate_mask>31
++            || !(2..=limit).contains(&p.editor.slots.len())||p.editor.nations.len()!=p.editor.slots.len()
++            || p.editor.slots.iter().any(|id|!(1..=8).contains(id))||p.editor.slots.iter().collect::<BTreeSet<_>>().len()!=p.editor.slots.len()
++            || p.labels.len()>8||p.labels.iter().any(|(id,_,_)|!p.editor.slots.contains(id)){return None}
++        Some(p)
++    }
++    fn save(&self,path:&std::path::Path)->Result<()>{
++        use std::io::Write;
++        let tmp=path.with_extension(format!("{}.tmp",std::process::id()));
++        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;
++        let result=(||->Result<()>{
++            file.write_all(&serde_json::to_vec_pretty(self)?)?;file.sync_all()?;drop(file);
++            std::fs::rename(&tmp,path)?;Ok(())
++        })();
++        if result.is_err(){let _=std::fs::remove_file(tmp);}
++        result
++    }
++    fn generate(&self,assets:&retzar::assets::GameAssets)->Result<Workspace>{
++        let raw=retzar::world::editor_catalog::newmap::generate(assets,self.side,&self.biome,self.seed,self.editor.slots.len(),self.options.clone(),self.editor.clone())?;
++        let mut w=Workspace::open(raw)?;
++        for (id,name,leader) in &self.labels{w.state=w.propose_labels(Some(*id),name,leader)?;}
++        Ok(w)
++    }
++}
++fn save_preset(owner:isize,path:&std::path::Path,p:&GeneratorPreset){
++    if let Err(e)=p.save(path){super::super::file_dialog::error(owner,&format!("Mapa gotowa. Nie zapisano ustawień generatora — {e}"))}
++}
++pub fn generate(owner:isize,assets:&retzar::assets::GameAssets,path:&std::path::Path)->Result<Option<(Workspace,String)>>{
+     use retzar::random_map::{Options,SIDES};
+     let t="Generator map";
++    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis()as u64;
++    if let Some(mut p)=GeneratorPreset::read(path){
++        let summary=format!("Ostatnia mapa {} × {}, graczy {}, ziarno {}",p.side,p.side,p.editor.slots.len(),p.seed);
++        let mode=ask!(choices(owner,t,&summary,&["Nowe ustawienia","Ostatnie ustawienia i nowe ziarno","Powtórz ostatnią mapę"]));
++        if mode!=0{
++            if mode==1{p.seed=ask!(campaign_text(owner,t,"Ziarno generatora",&now.to_string(),false)).trim().parse()?;}
++            let w=p.generate(assets)?;
++            save_preset(owner,path,&p);
++            return Ok(Some((w,format!("losowa_{}",p.seed))))
++        }
++    }
+     let side=SIDES[ask!(campaign_combo(owner,t,"Rozmiar mapy",SIDES.iter().map(|n|format!("{n} × {n}")).collect()))];
+     let biome=["grass","summer","snow","desert"][ask!(choices(owner,t,"Biom",&["Trawa","Lato","Śnieg","Pustynia"]))];
+     let kind=ask!(choices(owner,t,"Typ mapy",&["Losowy","Archipelag","Wyspy","Kontynent","Jeziora","Ląd"]));
+@@ -403,13 +453,13 @@ pub fn generate(owner:isize,assets:&retzar::assets::GameAssets)->Result<Option<(
+     let ground_objects=ask!(choices(owner,t,"Duże elementy otoczenia (skały i inne obiekty)",&["Nie","Tak"]))!=0;
+     let rivers=ask!(choices(owner,t,"Dodatkowa rzeka",&["Nie","Tak"]))!=0;
+     let editor=retzar::world::editor_catalog::newmap::EditorGeneration{nations,forest_percent,ground_patches,ground_objects,rivers,slots:slots.clone()};
+-    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis()as u64;
+     let seed=ask!(campaign_text(owner,t,"Ziarno generatora. Powtórz liczbę i ustawienia, aby odtworzyć układ.",&now.to_string(),false)).trim().parse::<u64>()?;
+-    let raw=retzar::world::editor_catalog::newmap::generate(assets,side,biome,seed,players,opts,editor)?;
+-    let mut w=Workspace::open(raw)?;
++    let mut preset=GeneratorPreset{side,biome:biome.into(),seed,options:opts,editor,labels:vec![]};
++    let mut w=preset.generate(assets)?;
+     if ask!(choices(owner,t,"Dane królestw",&["Zachowaj domyślne","Własne nazwy królestw i władców"]))==1{
+-        for id in slots{let k=&w.state.mission.kingdoms[id as usize-1];let name=ask!(campaign_text(owner,t,&format!("Nazwa G{id}"),&k.name,false));let leader=ask!(campaign_text(owner,t,"Imię władcy",&k.leader,false));let next=w.propose_labels(Some(id),&name,&leader)?;w.commit(next);}
++        for id in slots{let k=&w.state.mission.kingdoms[id as usize-1];let name=ask!(campaign_text(owner,t,&format!("Nazwa G{id}"),&k.name,false));let leader=ask!(campaign_text(owner,t,"Imię władcy",&k.leader,false));let next=w.propose_labels(Some(id),&name,&leader)?;w.commit(next);preset.labels.push((id,name,leader));}
+     }
++    save_preset(owner,path,&preset);
+     Ok(Some((w,format!("losowa_{seed}"))))
+ }
+ 
+@@ -525,9 +575,9 @@ pub fn resource_presets(owner:isize,w:&Workspace,assets:&retzar::assets::GameAss
+ }
+ 
+ 
+-pub fn new_map(owner:isize,assets:&retzar::assets::GameAssets,biomes:&[String],size:usize,biome:usize)->Result<Option<(Workspace,String)>>{
++pub fn new_map(owner:isize,assets:&retzar::assets::GameAssets,path:&std::path::Path,biomes:&[String],size:usize,biome:usize)->Result<Option<(Workspace,String)>>{
+     let t="Nowa mapa";let mode=ask!(choices(owner,t,"Typ nowej mapy",&["Pusta","Losowa","Z obrazka BMP (maska lądu i wody)"]));
+-    if mode==1{return generate(owner,assets)}
++    if mode==1{return generate(owner,assets,path)}
+     let (size,biome,image)=if mode==2{
+         let Some(path)=super::super::file_dialog::choose_story_asset(None,owner)?else{return Ok(None)};
+         if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("bmp"))||std::fs::metadata(&path)?.len()>16*1024*1024{return Err("Wybierz BMP do 16 MB".into())}
+@@ -554,3 +604,17 @@ pub fn new_map(owner:isize,assets:&retzar::assets::GameAssets,biomes:&[String],s
+     let raw=if let Some(image)=&image{retzar::world::editor_catalog::newmap::image_setup(assets,image,biome,kind,v[0]!=0,v[1]!=0,v[2]!=0,seed)?}else{retzar::world::editor_catalog::newmap::empty_setup(assets,side,biome,kind,v[0]!=0,v[1]!=0,v[2]!=0,seed)?};
+     Ok(Some((Workspace::open(raw)?,if mode==2{"mapa-z-obrazka".into()}else{"nowa-mapa".into()})))
+ }
++
++#[test]
++fn editor_test03_generator_settings(){
++    let path=std::env::temp_dir().join(format!("ot03-{}-settings.json",std::process::id()));
++    let mut p=GeneratorPreset{side:128,biome:"grass".into(),seed:42,options:Default::default(),
++        editor:retzar::world::editor_catalog::newmap::EditorGeneration{slots:vec![2,8],nations:vec![4,1],forest_percent:80,ground_objects:true,ground_patches:false,rivers:true},
++        labels:vec![(2,"Słowianie".into(),"Łowca".into())]};
++    p.save(&path).unwrap();
++    let check=GeneratorPreset::read(&path).unwrap();
++    assert_eq!(serde_json::to_vec(&check).unwrap(),serde_json::to_vec(&p).unwrap());
++    p.editor.slots=vec![2,2];p.save(&path).unwrap();assert!(GeneratorPreset::read(&path).is_none());
++    std::fs::write(&path,b"{").unwrap();assert!(GeneratorPreset::read(&path).is_none());
++    std::fs::remove_file(path).unwrap();
++}
+diff --git a/src/world/editor_catalog/newmap.rs b/src/world/editor_catalog/newmap.rs
+index e7e7703..6b55d82 100644
+--- a/src/world/editor_catalog/newmap.rs
++++ b/src/world/editor_catalog/newmap.rs
+@@ -76,6 +76,7 @@ mod tests{
+ }
+ 
+ /// Convert only newly generated worlds. Imported maps never take this path.
++#[derive(Clone,serde::Serialize,serde::Deserialize)]
+ pub struct EditorGeneration{pub nations:Vec<u8>,pub forest_percent:u8,pub ground_patches:bool,pub ground_objects:bool,pub rivers:bool,pub slots:Vec<u8>}
+ pub fn generate(assets:&crate::assets::GameAssets,side:usize,biome:&str,seed:u64,players:usize,options:crate::random_map::Options,editor:EditorGeneration)->crate::Result<Vec<u8>>{
+     use super::{records,templates};
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 0740503..86238b3 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -334,6 +334,8 @@ impl Workspace{
+         let state=decode(raw.clone())?;
+         Ok(Self{original:raw,state,undo:Vec::new(),redo:Vec::new()})
+     }
++    /// Staging copy for a multi-page dialog. The live document remains untouched until OK.
++    pub fn staged(&self)->crate::Result<Self>{Self::open(self.state.bytes.clone())}
+     pub fn mission(&self)->MissionWorld{self.state.mission.clone()}
+     pub fn can_undo(&self)->bool{!self.undo.is_empty()}
+     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
+@@ -2178,6 +2180,56 @@ mod group_transaction_tests{
+         assert_eq!(units[2].byte(56),1);
+     }
+     #[test]
++    fn editor_test03_group_transaction(){
++        let mut doc=fixture();
++        let original=doc.state.bytes.clone();
++        let mut changes=[None;8];
++        changes[0]=Some(240);
++        assert!(doc.propose_group_stats(&[1,2],changes).is_err());
++        changes[1]=Some(280);changes[5]=Some(40);
++        assert!(doc.propose_group_stats(&[1,2],changes).is_err());
++        changes[6]=Some(160);changes[7]=Some(6);
++        assert!(doc.propose_group_stats(&[1,1],changes).is_err());
++        assert!(doc.propose_group_stats(&[1,65000],changes).is_err());
++        assert_eq!(doc.state.bytes,original);
++        let next=doc.propose_group_stats(&[1,3],changes).unwrap();
++        doc.commit(next);
++        let check=doc.staged().unwrap();
++        for id in [1,3]{
++            let stats=check.native_object_stats(id).unwrap();
++            assert_eq!(stats.values,[240,280,0,0,0,40,160]);assert_eq!(stats.level,6);
++        }
++        assert_eq!(check.native_object_stats(2).unwrap().values[0],100);
++        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);
++        assert_eq!(doc.state.bytes,original);
++    }
++    #[test]
++    fn editor_test03_unit_and_kingdom_staging(){
++        let mut w=fixture();let original=w.state.bytes.clone();
++        let mut d=w.staged().unwrap();
++        let mut identity=d.object_identity(1).unwrap();
++        identity.name="Łowca".into();identity.subtitle="Żółw".into();
++        d.state=d.propose_identity(1,&identity).unwrap();
++        let mut stats=d.native_object_stats(1).unwrap();stats.values[2]=30;
++        d.state=d.propose_native_object_stats(1,stats).unwrap();
++        d.state=d.propose_batch(&[1],12,1).unwrap();
++        d.state=d.propose_campaign_carry(1,true).unwrap();
++        for i in 1..=8{
++            d.state=d.propose_labels(Some(i),&format!("Królestwo {i}"),&format!("Władca {i}")).unwrap();
++        }
++        assert_eq!(w.state.bytes,original);
++        w.commit(d.state);
++        let reopened=w.staged().unwrap();
++        assert_eq!(reopened.object_identity(1).unwrap(),identity);
++        assert!(reopened.campaign_carry(1).unwrap());
++        assert_eq!(reopened.native_object_stats(1).unwrap().values[2],30);
++        for (i,k) in reopened.state.mission.kingdoms.iter().enumerate(){
++            assert_eq!(k.name,format!("Królestwo {}",i+1));assert_eq!(k.leader,format!("Władca {}",i+1));
++        }
++        let prev=w.undo_preview().unwrap().unwrap();w.commit_undo(prev);
++        assert_eq!(w.state.bytes,original);
++    }
++    #[test]
+     fn editor_test02_group_owner(){
+         let mut w=fixture();
+         let before=w.state.bytes.clone();
+@@ -2820,18 +2872,28 @@ impl Workspace{
+         if mana>cap || (mana==0)!=(cap==0){return Err("Podaj obie wartości many, bieżącą nie większą od maksymalnej, lub dwa zera".into())}
+         self.batch_values(ids,7,mana.into(),Some(cap))
+     }
++    pub fn propose_group_stats(&self,ids:&[u16],changes:[Option<u16>;8])->crate::Result<State>{
++        if changes[5].is_some()!=changes[6].is_some(){return Err("Ustaw obie wartości many razem".into())}
++        self.edit_records(ids,|o,p|{
++            if !class::is_unit(o.class)||!native_stats_size(o,p.len())||!templates::supported_layout(o.class)||
++                o.flags&!(EDITABLE_FLAGS|world::FLAG_INACTIVE)!=0||o.data.as_slice()!=p.as_slice(){
++                return Err("Wybierz jednostki ze wspólnymi parametrami. Grupa pozostała bez zmian.".into());
++            }
++            let mut stats=NativeObjectStats::read(p,false);
++            for (i,v) in changes.into_iter().enumerate(){
++                if let Some(value)=v{
++                    if i==7{stats.level=value;continue;}
++                    stats.values[i]=value;
++                    if i!=4{stats.defaults&=!NativeObjectStats::FLAGS[i.min(4)];}
++                }
++            }
++            stats.patch(p,false)?;
++            Ok(())
++        })
++    }
+     fn batch_values(&self,ids:&[u16],field:usize,value:u32,cap:Option<u16>)->crate::Result<State>{
+-        if ids.is_empty(){return Err("Brak obiektów".into())}
+-        let s=&self.state;let a=hpfs::read(&s.bytes)?;
+-        let k=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+-        let mut recs=records::decode(data(&a,&k)?,h)?;
+-        let mut touched=std::collections::BTreeSet::new();
+-        for &id in ids{
+-            let i=object_pos(s,id)?;
+-            if !touched.insert(i){return Err("Powtórzone ID".into())}
+-            let o=&s.mission.objects[i];let r=recs.get_mut(i).ok_or("Obiekt poza plikiem")?;
+-            if r.id()?!=id||r.class()?!=o.class||o.flags&(world::FLAG_DYING|world::FLAG_DEAD|world::FLAG_HELD)!=0{return Err("Nieobsługiwany rekord".into())}
+-            let p=&mut r.payload;
++        let s=&self.state;
++        self.edit_records(ids,|o,p|{
+             match field{
+                 0 if value<=10&&(value!=9||class::is_unit(o.class))&&(class::is_unit(o.class)||o.building())=>{
+                     if (1..=8).contains(&value)&&!s.mission.kingdoms.get(value as usize-1).is_some_and(|k|k.active){return Err("Najpierw aktywuj królestwo".into())}
+@@ -2850,6 +2912,7 @@ impl Workspace{
+                     let at=match o.class{class::RES_GOLD|class::RES_STONE=>58,class::FISHPATCH=>56,_=>return Err("Wymagane złoże złota, kamienia lub łowisko".into())};
+                     p.get_mut(at..at+4).ok_or("Brak pola ilości")?.copy_from_slice(&value.to_le_bytes());
+                 }
++                41 if o.class==class::ITEM_MAGIC&&matches!(p.len(),0x6a|0x70)=>put_word(p,102,u16::try_from(value)?),
+                 10 if o.class==class::ITEM_MAGIC&&matches!(p.len(),0x6a|0x70)&&value>0=>{p[99]=1;put_word(p,102,u16::try_from(value)?);},
+                 11 if o.class==class::ITEM_HEALTH&&p.len()==106&&value>0=>{
+                     let fields=[18,36,28,22,24].into_iter().filter(|&j|p[j]!=0||p[j+1]!=0).collect::<Vec<_>>();
+@@ -2885,8 +2948,24 @@ impl Workspace{
+                 35..=39 if native_stats_size(o,p.len())&&templates::supported_layout(o.class)&&o.flags&!(EDITABLE_FLAGS|world::FLAG_INACTIVE)==0&&(class::is_unit(o.class)||o.building())&&value<=1=>{
+                     let mut a=NativeObjectStats::read(p,o.building());let bit=NativeObjectStats::FLAGS[field-35];if value==1{a.defaults|=bit}else{a.defaults&=!bit}a.patch(p,o.building())?;
+                 }
+-                _=>return Err(format!("Nieobsługiwane pole lub wartość dla #{id}. Grupa pozostała bez zmian.").into())
++                _=>return Err(format!("Nieobsługiwane pole lub wartość dla #{}. Grupa pozostała bez zmian.",o.id).into())
+             }
++            Ok(())
++        })
++    }
++    fn edit_records(&self,ids:&[u16],mut change:impl FnMut(&world::MapObject,&mut Vec<u8>)->crate::Result<()>)->crate::Result<State>{
++        if ids.is_empty(){return Err("Brak obiektów".into())}
++        let s=&self.state;let a=hpfs::read(&s.bytes)?;
++        let k=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
++        let mut recs=records::decode(data(&a,&k)?,h)?;
++        let mut touched=std::collections::BTreeSet::new();
++        for &id in ids{
++            let i=object_pos(s,id)?;
++            if !touched.insert(i){return Err("Powtórzone ID".into())}
++            let o=&s.mission.objects[i];let r=recs.get_mut(i).ok_or("Obiekt poza plikiem")?;
++            if r.id()?!=id||r.class()?!=o.class||o.flags&(world::FLAG_DYING|world::FLAG_DEAD|world::FLAG_HELD)!=0{return Err("Nieobsługiwany rekord".into())}
++            let p=&mut r.payload;
++            change(o,p)?;
+         }
+         let (raw,header)=records::encode(&recs,h)?;
+         if header!=h{return Err("Zmiana nagłówka".into())}
+@@ -3138,6 +3217,26 @@ mod editor20_more_tests {
+     fn synthetic_objects()->Workspace{
+         let base=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();let a=hpfs::read(&base.state.bytes).unwrap();let on=key(&base.state.grid,"objects");let hn=key(&base.state.grid,"header");let mut list=Vec::new();for (i,(c,size)) in [(class::PEON,56),(class::RES_GOLD,64),(class::ITEM_MAGIC,0x6a),(class::ITEM_HEALTH,0x6a),(class::ITEM_SCROLL,0x528)].into_iter().enumerate(){let mut p=vec![0;size];put_word(&mut p,0,size as u16);put_word(&mut p,2,class::stored_base(c)as u16);put_word(&mut p,14,(i+1)as u16);put_cell(&mut p,[10+i as u16,10]);if c==class::PEON{p[12]=1;p[13]=1;put_word(&mut p,18,100);put_word(&mut p,20,100)}if c==class::RES_GOLD{p[58..62].copy_from_slice(&1000u32.to_le_bytes());}if c==class::ITEM_MAGIC{p[96]=1;p[99]=1;put_word(&mut p,102,2)}list.push(records::Record{marker:0,code:templates::code(c).unwrap(),payload:p})}let (objects,h)=records::encode(&list,data(&a,&hn).unwrap()).unwrap();let next=base.rewrite(&a,BTreeMap::from([(on,objects),(hn,h)])).unwrap();Workspace::open(next.bytes).unwrap()
+     }
++    #[test]
++    fn editor_test03_spellbook_and_potion(){
++        let mut doc=synthetic_objects();let before=doc.state.bytes.clone();
++        let mut d=doc.staged().unwrap();
++        for (field,val) in [(19,17),(24,1),(21,60),(25,1),(41,4),(20,1)]{
++            d.state=d.propose_batch(&[3],field,val).unwrap();
++        }
++        for (field,val) in [(14,120),(15,40),(16,5),(17,7),(18,100)]{
++            d.state=d.propose_batch(&[4],field,val).unwrap();
++        }
++        assert!(d.propose_batch(&[4],19,1).is_err());
++        assert_eq!(doc.state.bytes,before);
++        doc.commit(d.state);
++        let check=doc.staged().unwrap();let o=&check.state.mission.objects;
++        assert_eq!(&o[2].data[96..104],&[17,1,1,1,60,0,4,0]);
++        assert_eq!([18,36,22,24,28].map(|i|o[3].word(i)),[120,40,5,7,100]);
++        assert_eq!(o[3].word(96)&31,31);
++        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);
++        assert_eq!(doc.state.bytes,before);
++    }
+     #[test]fn object_flags_book_and_scroll_native_fields(){let mut w=synthetic_objects();let next=w.propose_batch(&[1],12,1).unwrap();w.commit(next);assert_ne!(w.state.mission.objects[0].flags&world::FLAG_STORY,0);let next=w.propose_batch(&[2],13,1).unwrap();w.commit(next);assert_eq!(w.state.mission.objects[1].byte(0x3f),1);let next=w.propose_batch(&[3],10,5).unwrap();w.commit(next);assert_eq!(w.state.mission.objects[2].word(102),5);let next=w.propose_batch(&[3],19,2).unwrap();w.commit(next);assert_eq!(w.state.mission.objects[2].byte(96),2);let next=w.propose_batch(&[4],14,50).unwrap();w.commit(next);assert_eq!(w.state.mission.objects[3].word(0x12),50);let scroll=ScrollSettings{text:"Test".into(),image:"".into(),music:"".into(),sound:"".into(),time:Some(1000),close:true};let next=w.propose_scroll(5,&scroll).unwrap();w.commit(next);assert_eq!(w.scroll_settings(5).unwrap(),scroll);}
+     #[test]fn imported_asset_remove_persists_after_other_edits(){let mut w=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();let midi=b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x40\x60\x80\x3c\0\0\xff\x2f\0".to_vec();let next=w.propose_story_asset("mid",midi).unwrap();w.commit(next);let asset=w.story_assets().unwrap()[2][1].clone();let next=w.propose_map_music(&[asset.clone()]).unwrap();w.commit(next);assert_eq!(w.map_music().unwrap(),[asset.clone()]);assert!(w.propose_remove_story_asset(&asset).is_err());let next=w.propose_map_music(&[]).unwrap();w.commit(next);let next=w.propose_remove_story_asset(&asset).unwrap();w.commit(next);assert!(!w.story_assets().unwrap()[2].contains(&asset));let next=w.propose_map_author("autor").unwrap();w.commit(next);assert!(!w.story_assets().unwrap()[2].contains(&asset));}
+     #[test]fn real_scripted_wmp_new_event_rule_and_save(){let Ok(path)=std::env::var("OT_EDITOR_TEST_WMP")else{return};let raw=std::fs::read(&path).unwrap();let mut w=Workspace::open(raw.clone()).unwrap();let id=w.state.mission.objects.iter().find(|o|o.id!=0&&o.selectable()).unwrap().id;let event=crate::script::Event::Exists(crate::script::Selector{ids:vec![id],all:true,..Default::default()});let next=w.propose_full_event("ot_editor20_test_event",event).unwrap();w.commit(next);let next=w.propose_full_action("ot_editor20_test_action",crate::script::Action::Chat("Test".into())).unwrap();w.commit(next);let next=w.propose_advanced("ot_editor20_test_rule","ot_editor20_test_event && (1+1)==2",Some(&[super::super::triggers::advanced::Step::Existing("ot_editor20_test_action".into())])).unwrap();w.commit(next);let next=w.propose_script_rename(true,"ot_editor20_test_event","ot_editor20_renamed").unwrap();w.commit(next);assert!(w.state.mission.script.rules.iter().any(|r|r.name=="ot_editor20_test_rule"&&r.condition.contains("ot_editor20_renamed")));let path2=std::env::temp_dir().join(format!("ot-editor20-e1copy-{}.wmp",std::process::id()));let _=std::fs::remove_file(&path2);w.save_as(&path2).unwrap();let check=Workspace::open(std::fs::read(&path2).unwrap()).unwrap();assert_eq!(check.state.mission.script,w.state.mission.script);std::fs::remove_file(path2).unwrap();assert_eq!(std::fs::read(path).unwrap(),raw);}
