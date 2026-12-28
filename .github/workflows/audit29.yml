@@ -1,0 +1,26 @@
+name: TEST29 full duration metrics and counter regression
+on:
+  push:
+    branches: ['test/online-29-readiness']
+    paths: ['Online29/audit.py','.github/workflows/audit29.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: Online29
+          persist-credentials: false
+      - name: Fetch aggregate test measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52256161102 -n TEST29-latency -D metrics
+          gh run view 52256161102 --job 161598636923 --log >tc5.txt
+          gh run view 52256161102 --job 161598637132 --log >tc6.txt
+      - name: Recompute and check
+        run: python3 Online29/audit.py
