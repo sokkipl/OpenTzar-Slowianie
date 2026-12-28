@@ -1,0 +1,41 @@
+name: TEST32 independent launcher V6 WebView2 and TLS
+on:
+  push:
+    branches: ['test/online-32-diagnostics']
+    paths: ['Online30/**','.github/workflows/ui32.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launcher:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        seat: [1,2]
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e1c66d217850a29cd22df5a9b039015445e7166
+          sparse-checkout: diagnostics/editor-public
+          persist-credentials: false
+          path: stable
+      - name: Compile isolated StoneLauncher 0.18 integration
+        run: ./Online30/build.ps1
+      - name: Real WebView2 and local server smoke test
+        run: |
+          $p=Start-Process package/OpenTzar-TEST30.exe -ArgumentList '--smoke30' -WorkingDirectory $PWD -PassThru
+          if(!$p.WaitForExit(65000)){ $p.Kill() }
+          if(Test-Path FAIL30.txt){Get-Content FAIL30.txt; throw 'UI test failed'}
+          if(!(Test-Path PASS30.txt)){throw 'No UI confirmation'}
+          Get-Content PASS30.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TEST32-UI-${{ matrix.seat }}
+          path: TEST30.png
+          retention-days: 7
