@@ -1,4 +1,5 @@
 """Loopback-only checks with the unmodified Linux server, TLS and temporary accounts."""
+import threading
 import os, ssl, socket, time, subprocess, json, shutil, secrets, gzip
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -75,12 +76,21 @@ class Seat:
         if r[0]>=0:self.ack(r[0]+1)
         return r
 
+admission=threading.Lock()
+
 def match(first,n):
+    # Same-size public games use a common queue. Finish pairing each group
+    # before any second group starts to enqueue.
+    with admission:return admit(first,n)
+
+def admit(first,n):
     seats=[Seat(i,n) for i in range(first,first+2*n)]
     for p in seats:
         p.h=read(p.f)
         while p.h[0]==-20:p.h=read(p.f)
         assert len(p.h) in (6,8) and p.h[1]==2*n and len(p.h[4])==2*n
+        assert {entry[0] for entry in p.h[4]}=={'Readiness'+str(i) for i in range(first,first+2*n)}
+        assert p.h[4][p.h[2]-1][0]=='Readiness'+str(p.id)
         p.ack(0)
     for p in seats:assert p.step()[0]==0
     return seats
@@ -95,6 +105,7 @@ def abandoned(first,n):
     seats=match(first,n)
     absent=seats[0]
     winner=2 if absent.h[2]<=n else 1
+    print('SEATS29',first,[(p.id,p.h[2]) for p in seats],'expected winner',winner)
     t=time.monotonic()
     absent.close()
     with ThreadPoolExecutor(8) as pool:
