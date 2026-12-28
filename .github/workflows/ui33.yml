@@ -1,0 +1,54 @@
+name: TEST33 paired launchers V6 WebView2 and TLS
+on:
+  push:
+    branches: ['test/online-33-smooth']
+    paths: ['Online33/pair.py','.github/workflows/ui33.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launcher:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        seat: [1]
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e1c66d217850a29cd22df5a9b039015445e7166
+          sparse-checkout: diagnostics/editor-public
+          persist-credentials: false
+          path: stable
+      - name: Compile pair
+        run: |
+          python Online33/pair.py
+          if($LASTEXITCODE){throw 'pair patch'}
+          ./Online30/build.ps1
+      - name: Two WebView2 processes on the same local TLS service
+        run: |
+          New-Item -ItemType Directory A,B,S | Out-Null
+          $env:OT11_HOST="127.0.0.1:18762"
+          $env:OT11_CA="$PWD\S\cert.pem"
+          $env:OT33_PAIR='1'
+          $host33=Start-Process package/server.exe -ArgumentList '-local10' -WorkingDirectory "$PWD\S" -PassThru
+          try{
+            for($i=0;$i -lt 100 -and !(Test-Path $env:OT11_CA);$i++){Start-Sleep -Milliseconds 100}
+            if($host33.HasExited -or !(Test-Path $env:OT11_CA)){throw 'server startup'}
+            $env:OT33_SEAT='1'
+            $a=Start-Process package/OpenTzar-TEST33.exe -ArgumentList '--smoke30' -WorkingDirectory "$PWD\A" -PassThru
+            Start-Sleep 3
+            $env:OT33_SEAT='2'
+            $b=Start-Process package/OpenTzar-TEST33.exe -ArgumentList '--smoke30' -WorkingDirectory "$PWD\B" -PassThru
+            foreach($app in @($a,$b)){if(!$app.WaitForExit(90000)){$app.Kill()}}
+            foreach($dir in @('A','B')){
+              if(Test-Path "$dir/FAIL30.txt"){Get-Content "$dir/FAIL30.txt"}
+            }
+            if(!(Test-Path A/PASS30.txt) -or !(Test-Path B/PASS30.txt)){throw 'pair failed'}
+            Write-Host "PAIR33 PASS: 2 sessions, one room, Polish messages both ways"
+          }finally{if(!$host33.HasExited){$host33.Kill()}}
