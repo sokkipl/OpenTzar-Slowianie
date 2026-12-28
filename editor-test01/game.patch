@@ -1,0 +1,430 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 3ab0c39..b6fe00c 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -1402,6 +1402,9 @@ fn rotate_selection(w:&mut World,e:&mut Editor,right:bool){
+     let turn=|id:u16|->Option<(u16,u16)>{
+         let o=e.edit.state.mission.objects.iter().find(|o|o.id==id)?;
+         if !world::class::is_unit(o.class){return None;}
++        if o.civilization==world::SLAVS && (o.variant&0x8000!=0 || o.class==world::class::HEN){
++            return Some((id,0x8000 | ((o.variant.wrapping_add(if right{1}else{7}))&7)));
++        }
+         let lib=&e.opened.as_ref()?.library;
+         let section=lib.final_image(o)?;
+         let file=format!("IMAGES/{}",lib.images.get(&section,"image")?.replace('\\',"/"));
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 4fbe420..4ea30f4 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -101,9 +101,7 @@ fn native_stats_form(label:&str,id:u16,owner:u8,stats:NativeObjectStats)->Form{
+     let mut f=Form{title:"Właściwości obiektu — parametry natywne".into(),w:345,h:264,controls:vec![]};
+     f.label([8,8,329,10],label);
+     f.label([8,22,329,10],&format!("ID: {id}     Właściciel: {owner}"));
+-    f.label([8,36,329,25],if stats.resistance.is_some(){
+-        "Domyślna: użyj klasy. Własna: zapisz dokładną wartość. W oryginalnym Tzarze także własne zero oznacza wartość klasy."
+-    }else{"Wpisanie nowej liczby w polu domyślnym ustawia wartość własną. Zero HP, ataku lub obrony przywraca wartość klasy."});
++    f.label([8,36,329,25],"Wpisanie nowej liczby w polu domyślnym ustawia wartość własną. Zero HP, ataku lub obrony przywraca wartość klasy.");
+     for (i,key) in ["HP","Maks. HP","Atak","Obrona","Widzenie","Mana","Maks. mana"].into_iter().enumerate(){
+         let y=66+20*i as i16;f.label([8,y+2,94,12],key);
+         f.add(3150+i as u16,[104,y,68,14],"",Kind::Bounded(stats.values[i]as u32,if i==4{255}else{65535}));
+@@ -131,7 +129,7 @@ fn native_stats_values(mut stats:NativeObjectStats,v:&[u32])->Option<NativeObjec
+     if stats.values[4]>255{return None}
+     if stats.resistance.is_some(){stats.resistance=Some(u16::try_from(v[at]).ok()?);if v[at+1]==0{stats.defaults|=0x400}else if v[at+1]==1{stats.defaults&=!0x400}else{return None}}
+     else{stats.level=u16::try_from(v[at]).ok()?}
+-    if stats.resistance.is_some(){return Some(stats);}
++    if old.defaults&0x400!=0 && old.resistance!=stats.resistance {stats.defaults&=!0x400;}
+     for (i,flag) in NativeObjectStats::FLAGS.into_iter().enumerate(){
+         let changed=if i==4{stats.values[5..]!=old.values[5..]}else{stats.values[i]!=old.values[i]};
+         if old.defaults&flag!=0 && changed{stats.defaults&=!flag;}
+@@ -1650,3 +1648,13 @@ fn preview_audio(owner:isize,bytes:&[u8],midi:bool)->retzar::Result<()>{
+         info();unsafe{PlaySoundW(std::ptr::null(),null_mut(),0)};Ok(())
+     }
+ }
++
++#[test]
++fn editor_test01_building_overrides(){
++    let old=NativeObjectStats{values:[0;7],defaults:0xfc0,level:0,resistance:Some(0)};
++    let same=native_stats_values(old,&[0;14]).unwrap();
++    assert_eq!(same,old);
++    let next=native_stats_values(old,&[120,0,180,0,0,0,0,0,0,0,0,0,36,0]).unwrap();
++    assert_eq!(next.defaults,0xb00);
++    assert_eq!(next.resistance,Some(36));
++}
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+index c9421b1..713f0c2 100644
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -338,12 +338,18 @@ pub fn batch(owner:isize,w:&Workspace,ids:&[u16])->Result<Option<State>>{
+     let t="Parametry obiektów";
+     let list=ask!(campaign_text(owner,t,"ID po przecinku. Ukryty obiekt można przywrócić przez jego ID.",&ids_text(ids)?,false));
+     let ids=id_list(&list)?;
+-    let fields=["Właściciel","Widoczność początkowa","HP","Maks. HP","Atak","Obrona","Zasięg widzenia","Mana","Maks. mana","Ilość złota, kamienia lub ryb","Liczba ładunków księgi","Siła mikstury (jeden efekt)","Jednostka fabularna (bez automatycznych rozkazów SI)","Nieskończone złoże złota/kamienia","Mikstura: HP","Mikstura: mana","Mikstura: atak","Mikstura: obrona","Mikstura: doświadczenie","Księga: zaklęcie","Księga: ograniczona liczba ładunków","Księga: czas ograniczenia (sekundy)","Przedmiot: ilość surowca","Budynek: odporność na przejęcie (0 = domyślna)","Księga: wymaga many użytkownika","Księga: ograniczenie czasowe","Księga: przywróć ustawienia domyślne","Bohater kampanii: przenoś","Złoże: przywróć ilość domyślną","HP: dokładna wartość","Maks. HP: dokładna wartość","Atak: dokładna wartość","Obrona: dokładna wartość","Mana: dokładna wartość","Maks. mana: dokładna wartość","HP: tryb","Maks. HP: tryb","Atak: tryb","Obrona: tryb","Mana: tryb"];
++    let fields=["Właściciel","Widoczność początkowa","HP","Maks. HP","Atak","Obrona","Zasięg widzenia","Mana","Maks. mana","Ilość złota, kamienia lub ryb","Liczba ładunków księgi","Siła mikstury (jeden efekt)","Jednostka fabularna (bez automatycznych rozkazów SI)","Nieskończone złoże złota/kamienia","Mikstura: HP","Mikstura: mana","Mikstura: atak","Mikstura: obrona","Mikstura: doświadczenie","Księga: zaklęcie","Księga: ograniczona liczba ładunków","Księga: czas ograniczenia (sekundy)","Przedmiot: ilość surowca","Budynek: odporność na przejęcie (0 = domyślna)","Księga: wymaga many użytkownika","Księga: ograniczenie czasowe","Księga: przywróć ustawienia domyślne","Bohater kampanii: przenoś","Złoże: przywróć ilość domyślną","HP: dokładna wartość","Maks. HP: dokładna wartość","Atak: dokładna wartość","Obrona: dokładna wartość","Mana: dokładna wartość","Maks. mana: dokładna wartość","HP: tryb","Maks. HP: tryb","Atak: tryb","Obrona: tryb","Mana: tryb","Mana i maks. mana razem"];
+     let field=ask!(choices(owner,t,&format!("Liczba obiektów — {}",ids.len()),&fields));
+     let value=match field{
+         0=>ask!(choices(owner,t,"Zmiana zachowuje cywilizację obiektu",&["Bez właściciela (0)","G1","G2","G3","G4","G5","G6","G7","G8","Ratunek (9)","Natura (10)"])) as u32,
+         1=>ask!(choices(owner,t,"Stan na początku misji",&["Widoczny","Ukryty do akcji ujawnienia"])) as u32,
+         12|13|20|24|25|27=>ask!(choices(owner,t,fields[field],&["Wyłącz","Włącz"])) as u32,
++        40=>{
++            let current:u16=ask!(campaign_text(owner,t,"Bieżąca mana (0 i 0 przywracają domyślne)","",false)).trim().parse()?;
++            let limit:u16=ask!(campaign_text(owner,t,"Maksymalna mana",&current.to_string(),false)).trim().parse()?;
++            if !retzar::picker::confirm(&format!("Ustawić manę {current}/{limit} dla {} obiektów?",ids.len())){return Ok(None)}
++            return Ok(Some(w.propose_batch_mana(&ids,current,limit)?))
++        },
+         26|28=>0,
+         35..=39=>ask!(choices(owner,t,fields[field],&["Własna","Domyślna"])) as u32,
+         19=>{let options=(0..=u8::MAX).filter_map(|n|retzar::world::spell_key(n).map(|key|(n,format!("{n} • {key}")))).collect::<Vec<_>>();let i=ask!(campaign_combo(owner,t,"Zaklęcie księgi",options.iter().map(|(_,s)|s.clone()).collect()));options[i].0 as u32},
+diff --git a/src/frontend/gameplay.rs b/src/frontend/gameplay.rs
+index e7f660b..3c833d0 100644
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -796,8 +796,14 @@ pub fn update(world: &mut World) {
+             retzar::gameplay::ai::chat(&mut sim, &scene.mission, line);
+         }
+         world.resource_scope(|world, game: Mut<Game>| {
++            let mut learned_book=None;
+             let had_orders = !requests.is_empty();
+             for request in requests {
++                let lesson=if request.order=="item_learn_book"{
++                    request.selected.first().and_then(|&j|{
++                        Some((sim.objects.get(j)?.holder?,scene.mission.objects.get(j)?.spell_key()?))
++                    })
++                }else{None};
+                 let result = retzar::gameplay::issue(
+                     &mut sim,
+                     &mut scene.mission,
+@@ -852,6 +858,7 @@ pub fn update(world: &mut World) {
+                     let mut ui=world.resource_mut::<MissionUi>();
+                     let message=match result{
+                         Ok(msg)=>{
++                            learned_book=lesson;
+                             ui.hud.contents_owner=None;
+                             ui.hud.inspected_content=None;
+                             ui.hud.command_menu=None;
+@@ -1023,6 +1030,13 @@ pub fn update(world: &mut World) {
+             let sync_scene = had_orders || old != sim.ticks || !said.is_empty() || diplomacy.is_some()
+                 || world.resource::<Renderer>().generation != generation;
+             scene.mission.simulation = Some(sim);
++            if let Some((holder,key))=learned_book {
++                let mut ui=world.resource_mut::<MissionUi>();
++                if ui.hud.selected.as_slice()==[holder] && scene.mission.objects.get(holder).is_some_and(|o|o.selectable()){
++                    let list=retzar::hud::commands(&game.classic,&game.skin.locale,&ui.hud,&scene.mission,&scene.library);
++                    if let Some(page)=retzar::hud::learned_book_page(&list,key){ui.hud.page=page;}
++                }
++            }
+             let _sync_time=retzar::fps_diag::span(retzar::fps_diag::Stage::Sprites);
+             if sync_scene { scene.mission.refresh_walls(&scene.library, scene.side); }
+             world.resource_scope(|world, mut renderer: Mut<Renderer>| {
+diff --git a/src/gameplay/formation_drill_tests.rs b/src/gameplay/formation_drill_tests.rs
+index 862ed75..57029c6 100644
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -517,3 +517,57 @@ fn editor_fix22_mage_mana(){
+     sync_mana_limit(&mut sim,&m,&c,0);
+     assert_eq!(sim.objects[0].max_mana,100);
+ }
++
++#[test]
++fn editor_test01_campaign_polish_restore(){
++    let (_,lib,mut m,_,mut sim)=magic165_fixture(3,class::MAGE);
++    m.objects[0].flags|=world::FLAG_CARRIED;
++    m.objects[0].name="łowca".into();
++    let h=Hero{name:"Łowca".into(),subtitle:"Straż".into(),health:125,max_health:175,level:0,promoted:false};
++    restore_heroes(&mut sim,&mut m,&lib,&[h]);
++    assert_eq!(m.objects[0].subtitle,"Straż");
++    assert_eq!((m.objects[0].health,m.objects[0].max_health),(125,175));
++}
++
++#[test]
++fn editor_test01_ground_books(){
++    for (class_id,civ,mana,spell) in [(5,3,50u16,1u8),(class::MAGE,3,0,17),(class::MAGE,2,0,12),(5,2,0,1)]{
++        let (mut c,mut lib,mut m,mut g,_)=magic165_fixture(civ,class_id);
++        c.orders=Ini::parse(b"[pick_item]\naction=pick_item\n[spell_lightning]\naction=spell spell_lightning\n[spell_flamebolt]\naction=spell spell_flamebolt\n[spell_raisedead]\naction=spell spell_raisedead\n");
++        c.menus=Ini::parse(b"[footman]\npick_item=p\n[a_mage]\npick_item=p\nspell_flamebolt=f\n[r_mage]\npick_item=p\nraisedead=d\n");
++        c.trees.insert("asia".into(),Ini::parse(b"[orders]\nspell_lightning=te_lightning\nspell_flamebolt=te_flamebolt\nraisedead=te_necromancy\n"));
++        lib.objects.insert("maceman".into(),Ini::parse(b"[comm]\nmenu=footman\nmax_obj_in_holder=8\n"));
++        lib.objects.insert("mage".into(),Ini::parse(b"[asia]\nmenu=a_mage\nmax_manna=100\nmax_obj_in_holder=8\n[arab]\nmenu=r_mage\nmax_manna=100\nmax_obj_in_holder=8\n"));
++        lib.objects.insert("item_magic".into(),Ini::parse(b"[enter]\ninfantryunits=1\nmountedunits=1\n"));
++        m.kingdoms[0].civilization=1;
++        m.rules[0].initial_researches=vec!["te_heroism".into(),"te_bodybuilding".into(),"te_learning".into()];
++        m.objects[0].flags=world::FLAG_CARRIED;
++        m.objects[0].data=vec![0;56];
++        m.objects[0].data[36..38].copy_from_slice(&mana.to_le_bytes());
++        m.objects[2].owner=2;
++        let book=&mut m.objects[1];
++        book.x=10;book.y=10;book.class=class::ITEM_MAGIC;book.owner=0;book.civilization=0;
++        book.health=0;book.max_health=0;book.flags=0;book.data=vec![0;112];book.data[0]=96;
++        book.data[96..104].copy_from_slice(&[spell,0,0,1,30,0,1,0]);
++        let mut sim=Simulation::new(&m,&lib,32,"grass");
++        sync(&mut sim,&mut m,&lib);
++        let pickup=super::tests::request("pick_item",vec![0],[10,10],Some(1));
++        issue(&mut sim,&mut m,&g,&lib,&c,&pickup).unwrap();
++        let order=sim.gameplay.actors[0].intent.clone().unwrap();
++        work(&mut sim,&mut m,&mut g,&lib,&c,0,order);
++        assert_eq!(sim.objects[1].holder,Some(0));
++        let result=issue(&mut sim,&mut m,&g,&lib,&c,&Request::command("item_learn_book",vec![1]));
++        if class_id==5&&mana==0 {
++            assert!(result.is_err());
++            assert!(sim.objects[0].contents.contains(&1));
++            continue;
++        }
++        result.unwrap();
++        assert_eq!(sim.gameplay.actors[0].spells,vec![spell]);
++        assert!(sim.objects[0].contents.is_empty());
++        let key=world::spell_key(spell).unwrap();
++        assert!(c.available_for(key,&m.objects[0],&m,true).is_ok());
++        let cast=super::tests::request(key,vec![0],[13,10],Some(2));
++        issue(&mut sim,&mut m,&g,&lib,&c,&cast).unwrap();
++    }
++}
+diff --git a/src/gameplay/scripting.rs b/src/gameplay/scripting.rs
+index 7954285..964a19c 100644
+--- a/src/gameplay/scripting.rs
++++ b/src/gameplay/scripting.rs
+@@ -1794,7 +1794,8 @@ pub fn restore_heroes(
+         {
+             continue;
+         }
+-        let Some(hero) = heroes.iter().find(|h| h.name.eq_ignore_ascii_case(&o.name)) else {
++        let key=crate::world::campaign_hero_key(&o.name);
++        let Some(hero) = heroes.iter().find(|h| crate::world::campaign_hero_key(&h.name)==key) else {
+             continue;
+         };
+         let o = &mut m.objects[i];
+diff --git a/src/hud.rs b/src/hud.rs
+index 6520691..5a6d404 100644
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -5916,3 +5916,17 @@ fn editor_fix22_owner_labels(){
+     assert_eq!(owner_name(&m,"",2).as_deref(),Some("Wolin"));
+     assert_eq!(owner_name(&m,"Profil",1).as_deref(),Some("Profil"));
+ }
++
++/// Return the actual command page after all scenario and research filters.
++pub fn learned_book_page(commands:&[Command],key:&str)->Option<usize>{
++    commands.iter().position(|c|c.order.eq_ignore_ascii_case(key)).map(|i|i/COMMANDS_PER_PAGE)
++}
++#[test]
++fn editor_test01_learned_command_page(){
++    let mut list=vec![Command{order:"move".into(),icon:1,label:String::new(),hotkey:String::new(),
++        cost:None,unavailable:None,submenu:None};COMMANDS_PER_PAGE+1];
++    list[COMMANDS_PER_PAGE].order="spell_lightning".into();
++    assert_eq!(learned_book_page(&list,"spell_lightning"),Some(1));
++    assert_eq!(learned_book_page(&list,"move"),Some(0));
++    assert_eq!(learned_book_page(&list,"spell_heal"),None);
++}
+diff --git a/src/world.rs b/src/world.rs
+index fc0732f..a2c541b 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -4590,3 +4590,8 @@ pub fn mw_variant(sim:&crate::simulation::Simulation, o:&MapObject, i:usize, pos
+         _=>None
+     }
+ }
++
++/// Campaign identity is a WMP name. Preserve its spelling, compare including Polish capitals.
++pub(crate) fn campaign_hero_key(name:&str)->String {
++    name.trim().to_lowercase()
++}
+diff --git a/src/world/editor_catalog/campaign.rs b/src/world/editor_catalog/campaign.rs
+index 964555f..6476fb0 100644
+--- a/src/world/editor_catalog/campaign.rs
++++ b/src/world/editor_catalog/campaign.rs
+@@ -133,7 +133,7 @@ impl Draft{
+                 if o.flags&crate::world::FLAG_CARRIED==0{continue;}
+                 let label=format!("#{}: {}",o.id,o.name);
+                 if o.name.trim().is_empty(){let _=writeln!(report,"{}: brak nazwy ({label})",mission.name);continue;}
+-                names.entry(o.name.to_ascii_lowercase()).or_default().push(label);
++                names.entry(crate::world::campaign_hero_key(&o.name)).or_default().push(label);
+             }
+             let _=writeln!(report,"\n{}: {} nazw bohaterów",mission.name,names.len());
+             for group in names.values(){
+diff --git a/src/world/editor_catalog/templates.rs b/src/world/editor_catalog/templates.rs
+index 231f8bc..8c611ec 100644
+--- a/src/world/editor_catalog/templates.rs
++++ b/src/world/editor_catalog/templates.rs
+@@ -165,7 +165,11 @@ pub fn create_oriented_for_nation(lib:&ObjectLibrary,mission:&MissionWorld,owner
+     prepare_geometry(&mut o,orientation);
+     // For classic units the native WMP stores the selected idle-sheet column.
+     // The editor derives that column from the actual original sprite.
+-    if nation<=3&&class::is_unit(class_id){o.variant=orientation as u16;o.data[16..18].copy_from_slice(&o.variant.to_le_bytes());}
++    if class::is_unit(class_id) && (nation<=3 || nation==world::SLAVS){
++        // Slavic units may have PNG sheets without an RLE column count.
++        o.variant=if nation==world::SLAVS {slavic_direction(orientation)} else {orientation as u16};
++        o.data[16..18].copy_from_slice(&o.variant.to_le_bytes());
++    }
+     if !lib.attributes.lists(&o) || (!has_geometry(o.class) && lib.final_image(&o).is_none()){
+         return Err("missing class attributes or image definition");
+     }
+@@ -417,3 +421,9 @@ fn editor_ambient_birds_native_zero_health_records(){
+     assert!(!neutral_health_allowed(class::COW,0));
+     assert!(!neutral_health_allowed(26,0));
+ }
++
++fn slavic_direction(orientation:u8)->u16{0x8000 | u16::from(orientation&7)}
++#[test]
++fn editor_test01_slav_directions(){
++    for d in 0..8 {assert_eq!(slavic_direction(d),0x8000+u16::from(d));}
++}
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index e038f22..a140258 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -1325,7 +1325,7 @@ impl Workspace{
+             let i=object_pos(s,id)?;
+             let o=&mut expected.objects[i];
+             let r=recs.get_mut(i).ok_or("Brak rekordu")?;
+-            if !seen.insert(id)||!o.selectable()||!class::is_unit(o.class)||variant>255||
++            if !seen.insert(id)||!o.selectable()||!class::is_unit(o.class)||(variant>255 && !(o.civilization==world::SLAVS && (0x8000..=0x8007).contains(&variant)))||
+                 r.id()?!=id||r.class()?!=o.class||r.payload!=o.data||r.payload.len()<18{
+                 return Err("Nie można obrócić grupy".into());
+             }
+@@ -1459,8 +1459,28 @@ impl Workspace{
+         if value!=super::hero::Identity::from_object(o){return Err("Rozszerzenie różni się od odczytu silnika".into());}
+         Ok(value)
+     }
++    fn validate_carried_names(&self,ids:&[u16],rename:Option<&str>)->crate::Result<()>{
++        let selected=ids.iter().copied().collect::<std::collections::BTreeSet<_>>();
++        let mut names=std::collections::BTreeSet::new();
++        for o in &self.state.mission.objects {
++            if o.flags&world::FLAG_CARRIED!=0 && !selected.contains(&o.id){
++                names.insert(world::campaign_hero_key(&o.name));
++            }
++        }
++        for &id in ids{
++            let o=&self.state.mission.objects[object_pos(&self.state,id)?];
++            let key=world::campaign_hero_key(rename.unwrap_or(&o.name));
++            if key.is_empty() || !names.insert(key){
++                return Err("Bohater kampanii wymaga unikatowej, niepustej nazwy".into());
++            }
++        }
++        Ok(())
++    }
+     pub fn propose_identity(&self,id:u16,value:&super::hero::Identity)->crate::Result<State>{
+         let old=self.object_identity(id)?;
++        if old.name!=value.name && self.state.mission.objects[object_pos(&self.state,id)?].flags&world::FLAG_CARRIED!=0{
++            self.validate_carried_names(&[id],Some(&value.name))?;
++        }
+         for (before,after,size) in [(&old.portrait,&value.portrait,48),(&old.portrait_large,&value.portrait_large,96)]{
+             if before!=after&&!after.is_empty()&&!self.portrait_choices(size)?.iter().any(|n|n.eq_ignore_ascii_case(after)){
+                 return Err("Wybierz istniejący portret BMP w odpowiednim rozmiarze".into());
+@@ -1541,9 +1561,7 @@ impl Workspace{
+         self.campaign_carry(id)?;
+         let s=&self.state;let i=object_pos(s,id)?;
+         let o=&s.mission.objects[i];
+-        if enabled&&(o.name.trim().is_empty()||s.mission.objects.iter().enumerate().any(|(j,p)|j!=i&&p.flags&world::FLAG_CARRIED!=0&&p.name.eq_ignore_ascii_case(&o.name))){
+-            return Err("Bohater kampanii wymaga unikatowej, niepustej nazwy".into());
+-        }
++        if enabled{self.validate_carried_names(&[id],None)?;}
+         let a=hpfs::read(&s.bytes)?;let on=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+         let mut recs=records::decode(data(&a,&on)?,h)?;
+         let flags=if enabled{o.flags|world::FLAG_CARRIED}else{o.flags&!world::FLAG_CARRIED};
+@@ -2136,6 +2154,84 @@ mod group_transaction_tests{
+         assert_eq!(doc.copy_selection(&[],&[[14,15]]).unwrap().len(),1);
+     }
+     #[test]
++    fn editor_test01_campaign_names_and_mana(){
++        let mut doc=fixture();
++        assert!(doc.propose_batch(&[1,2],27,1).is_err());
++        for (i,name) in [(1,"Łowca"),(2,"łOWCA"),(3,"Żerca")]{
++            let mut identity=doc.object_identity(i).unwrap();
++            identity.name=name.into();
++            let next=doc.propose_identity(i,&identity).unwrap();
++            doc.commit(next);
++        }
++        assert!(doc.propose_batch(&[1,2],27,1).is_err());
++        let next=doc.propose_batch(&[1,3],27,1).unwrap();
++        doc.commit(next);
++        assert!(doc.propose_campaign_carry(2,true).is_err());
++        let mut id=doc.object_identity(3).unwrap();
++        for bad in ["","łowca"]{
++            id.name=bad.into();assert!(doc.propose_identity(3,&id).is_err());
++        }
++        let before=doc.state.bytes.clone();
++        assert!(doc.propose_batch_mana(&[1,3],101,100).is_err());
++        let next=doc.propose_batch_mana(&[1,3],40,180).unwrap();doc.commit(next);
++        let reopened=Workspace::open(doc.state.bytes.clone()).unwrap();
++        for i in [1,3]{
++            let s=reopened.native_object_stats(i).unwrap();
++            assert_eq!(&s.values[5..],&[40,180]);assert_eq!(s.defaults&0x800,0);
++            assert!(reopened.campaign_carry(i).unwrap());
++        }
++        assert_eq!(reopened.native_object_stats(2).unwrap().values[5],0);
++        let prev=doc.undo_preview().unwrap().unwrap();doc.commit_undo(prev);
++        assert_eq!(doc.state.bytes,before);
++    }
++    #[test]
++    fn editor_test01_disk_mixed_rotation_and_stats(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
++            locale:Default::default(),objects:Default::default(),trunks:0,shrubs:0,masks:Default::default(),
++            frames:Default::default(),footprints:Default::default(),
++        };
++        let base=fixture();
++        let a=hpfs::read(&base.state.bytes).unwrap();
++        let on=key(&base.state.grid,"objects");let hn=key(&base.state.grid,"header");
++        let mut recs=records::decode(data(&a,&on).unwrap(),data(&a,&hn).unwrap()).unwrap();
++        recs[0].payload[13]=world::SLAVS;
++        let (objects,h)=records::encode(&recs,data(&a,&hn).unwrap()).unwrap();
++        let state=base.rewrite(&a,BTreeMap::from([(on,objects),(hn,h)])).unwrap();
++        let mut doc=Workspace::open(state.bytes).unwrap();
++        assert!(doc.propose_rotations(&[(2,0x8003)]).is_err());
++        let mut stats=doc.native_object_stats(1).unwrap();
++        stats.values=[150,200,24,7,9,40,140];
++        stats.defaults=0;
++        let next=doc.propose_native_object_stats(1,stats).unwrap();
++        doc.commit(next);
++        let next=doc.propose_rotations(&[(1,0x8003),(2,6)]).unwrap();
++        doc.commit(next);
++        let mut id=doc.object_identity(1).unwrap();
++        id.name="Żelisław".into();
++        let named=doc.propose_identity(1,&id).unwrap();
++        doc.commit(named);
++        let hero=doc.propose_campaign_carry(1,true).unwrap();
++        doc.commit(hero);
++        let path=std::env::temp_dir().join(format!("editor-test01-{}.wmp",std::process::id()));
++        doc.save_as(&path).unwrap();
++        let bytes=std::fs::read(&path).unwrap();
++        std::fs::remove_file(path).unwrap();
++        let check=Workspace::open(bytes).unwrap();
++        assert!(check.campaign_carry(1).unwrap());
++        let mut m=check.mission();
++        let setup=crate::world::GameSetup{human:Some(0),custom_start:false,..Default::default()};
++        crate::game::apply_scenario_setup(&mut m,&setup);
++        crate::game::start(&mut m,&check.state.grid,&lib,"grass",&crate::menu::Selection::Scenario{campaign:None,mission:0},Some(&setup),Default::default()).unwrap();
++        crate::game::initial_directions(&mut m,|o|if o.id==1{None}else{Some(8)});
++        let sim=m.simulation.as_ref().unwrap();
++        assert_eq!(m.objects[0].name,"Żelisław");
++        assert_eq!((m.objects[0].health,m.objects[0].max_health),(150,200));
++        let st=&sim.objects[0];
++        assert_eq!((st.attack,st.defence,st.sight,st.mana,st.max_mana),(24,7,9,40,140));
++        assert_eq!((sim.gameplay.actors[0].direction,sim.gameplay.actors[1].direction),(3,6));
++    }
++    #[test]
+     fn editor_fix22_save_reopen_start(){
+         let lib=ObjectLibrary{
+             icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
+@@ -2678,6 +2774,14 @@ impl Workspace{
+         Ok(next)
+     }
+     pub fn propose_batch(&self,ids:&[u16],field:usize,value:u32)->crate::Result<State>{
++        if field==27 && value==1 {self.validate_carried_names(ids,None)?;}
++        self.batch_values(ids,field,value,None)
++    }
++    pub fn propose_batch_mana(&self,ids:&[u16],mana:u16,cap:u16)->crate::Result<State>{
++        if mana>cap || (mana==0)!=(cap==0){return Err("Podaj obie wartości many, bieżącą nie większą od maksymalnej, lub dwa zera".into())}
++        self.batch_values(ids,7,mana.into(),Some(cap))
++    }
++    fn batch_values(&self,ids:&[u16],field:usize,value:u32,cap:Option<u16>)->crate::Result<State>{
+         if ids.is_empty(){return Err("Brak obiektów".into())}
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;
+         let k=key(&s.grid,"objects");let h=data(&a,&key(&s.grid,"header"))?;
+@@ -2700,7 +2804,7 @@ impl Workspace{
+                 }
+                 2..=8 if native_stats_size(o,p.len())&&templates::supported_layout(o.class)&&o.flags&!(EDITABLE_FLAGS|world::FLAG_INACTIVE)==0&&(class::is_unit(o.class)||o.building())=>{
+                     let v=u16::try_from(value)?;let mut stats=ObjectStats::read(p);
+-                    match field{2=>stats.hp=v,3=>stats.max_hp=v,4=>stats.attack=v,5=>stats.defense=v,6=>stats.sight=u8::try_from(v)?,7=>stats.mana=v,_=>stats.max_mana=v}
++                    match field{2=>stats.hp=v,3=>stats.max_hp=v,4=>stats.attack=v,5=>stats.defense=v,6=>stats.sight=u8::try_from(v)?,7=>{stats.mana=v;if let Some(max)=cap{stats.max_mana=max;}},_=>stats.max_mana=v}
+                     stats.patch(p)?;
+                 }
+                 9 if value>0&&value<=i32::MAX as u32=>{
