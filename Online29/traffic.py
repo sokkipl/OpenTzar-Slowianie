@@ -19,8 +19,8 @@ def run(i,size,match=None):
         send(s,request(i,'spectate',Match=match,Size=size) if match else request(i,'join',Mode='normal',Size=size,Civ=i%4+1))
         while True:
             h=json.loads(f.readline())
-            if h[0]!=-20:break
-        assert h[1]==2*size
+            if h[0] not in (-20,-21):break
+        assert len(h) in (6,8) and h[1]==2*size,(i,len(h),h[0])
         tick=0
         while not end.is_set():
             if match is None:
