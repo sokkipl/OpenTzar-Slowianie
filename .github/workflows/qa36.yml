@@ -11,7 +11,6 @@ jobs:
     timeout-minutes: 42
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_PROFILE_DEV_OPT_LEVEL: '0'
       CARGO_PROFILE_TEST_OPT_LEVEL: '0'
@@ -35,7 +34,6 @@ jobs:
           python Online02/install.py build-editor/src
           python Online12/install.py build-editor/src
           python Online13/install.py build-editor/src
-          cd build-editor/src/src
           python Online36/install.py
           python Online13/setup.py
           rustup toolchain install 1.99.0 --profile minimal
@@ -99,5 +97,5 @@ jobs:
           PY
           cd build-editor/src
           grep -nE 'pub mod (hud|online)|arena' src/lib.rs
-          cargo +1.99.0 test --lib --no-default-features --features arena test36 -- --nocapture
+          cargo +1.99.0 test --lib test36 -- --nocapture
           cargo +1.99.0 check --bin retzar
