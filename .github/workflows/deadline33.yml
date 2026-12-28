@@ -1,0 +1,43 @@
+name: TEST33 reconnect deadline boundaries
+on:
+  push:
+    branches: ['test/online-33-smooth']
+    paths: ['.github/workflows/deadline33.yml']
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test exact timeout guard from client code
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path('Online02/online.rs').read_text()
+          guard,=[l.split(' if ',1)[1].split('=>')[0] for l in code.splitlines() if 'Ok(None) if idle<' in l]
+          Path('guard.rs').write_text("""
+          struct Session {tick:u64,replay:u64,voted:bool,reconnect:Option<()>}
+          fn waiting(s:&Session,idle:u64)->bool{GUARD}
+          fn main(){
+             let mut cases=0;
+             for (tick,replay,voted,retry,limit) in [
+                (0,0,false,None,120),(1,0,false,None,6),(119,0,false,None,6),
+                (120,0,false,None,3),(121,121,false,None,3),(120,125,false,None,6),
+                (2000,0,true,None,6),(2000,0,false,Some(()),6)
+             ]{
+                let s=Session{tick,replay,voted,reconnect:retry};
+                for idle in [limit-1,limit,limit+1]{
+                   assert_eq!(waiting(&s,idle),idle<limit);
+                   cases+=1;
+                }
+             }
+             println!("PASS33 timeout guard: {cases}");
+          }
+          """.replace('GUARD',guard))
+          PY
+          rustc --edition 2024 guard.rs -o guard
+          ./guard
