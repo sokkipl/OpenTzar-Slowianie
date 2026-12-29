@@ -1,0 +1,292 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 60f0260..e322412 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -547,7 +547,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                 let catalog=retzar::gameplay::Catalog::load(&e.assets)?;
+                 let scripts=ai_catalogue(&e.assets,&catalog);
+                 match native_dialog::ai_settings(owner,player,&old,&scripts){
+-                    native_dialog::Dialog::Accepted(value) if value!=old=>{
++                    native_dialog::Dialog::Accepted(value) =>{
+                         if value.computer{
+                             let rules=&e.edit.state.mission.game_rules;
+                             let name=if value.script.is_empty(){
+@@ -555,7 +555,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                             }else{value.script.as_str()};
+                             catalog.ai.compile(name).map_err(|err|format!("Nieprawidłowy skrypt AI: {err:?}"))?;
+                         }
+-                        let next=e.edit.propose_ai(player,&value)?;
++                        let next=e.edit.propose_ai(player,&value)?;if next.bytes==e.edit.state.bytes{return Ok(None)}
+                         let rendered=prepare(&e.assets,&next,&e.stem)?;
+                         Ok(Some((next,rendered)))
+                     }
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 816f424..00988d8 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1022,7 +1022,7 @@ pub fn edit_conversation(owner:isize,media:&[Vec<String>;3],talks:&[retzar::dial
+             Dialog::Accepted(i)=>PhraseEdit::Icon(media[0][i].clone()),_=>return Dialog::Cancelled
+         },
+         7=>match campaign_text(owner,"Nazwa frazy","Nazwa:",&p.name,false){Dialog::Accepted(v)=>PhraseEdit::Name(v),_=>return Dialog::Cancelled},
+-        8=>match campaign_combo(owner,"Fraza początkowa","Wybierz",vec!["Nie".into(),"Tak".into()]){Dialog::Accepted(i)=>PhraseEdit::Start(i==1),_=>return Dialog::Cancelled},
++        8=>match campaign_combo_at(owner,"Fraza początkowa","Wybierz",vec!["Nie".into(),"Tak".into()],p.start as usize){Dialog::Accepted(i)=>PhraseEdit::Start(i==1),_=>return Dialog::Cancelled},
+         0=>match campaign_text(owner,"Treść wypowiedzi","Tekst (do 1000 znaków):",&p.text,true){
+             Dialog::Accepted(v) if v.len()<=1000=>PhraseEdit::Text(v.trim().replace("\r\n","\n")),
+             Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+@@ -1033,6 +1033,13 @@ pub fn edit_conversation(owner:isize,media:&[Vec<String>;3],talks:&[retzar::dial
+             Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+         },
+         2=>{
++            if !p.next.is_empty(){
++                match campaign_combo(owner,"Dalsze frazy",&format!("Aktualne odpowiedzi: {:?}",p.next),vec!["Zachowaj odpowiedzi".into(),"Wybierz nową listę".into(),"Usuń wszystkie odpowiedzi".into()]){
++                    Dialog::Accepted(1)=>{},
++                    Dialog::Accepted(2)=>return Dialog::Accepted((talk.name.clone(),p.index,PhraseEdit::Links(Vec::new()))),
++                    _=>return Dialog::Cancelled,
++                }
++            }
+             let mut candidates=talk.phrases.iter().collect::<Vec<_>>();
+             candidates.sort_by_key(|n|n.index);
+             let mut links=Vec::new();
+@@ -1042,7 +1049,7 @@ pub fn edit_conversation(owner:isize,media:&[Vec<String>;3],talks:&[retzar::dial
+                 let choice=match campaign_combo(owner,"Rozgałęzienie",&format!("Wybrane: {:?}. Dodaj kolejną frazę (maks. 6) lub zatwierdź.",links),labels){
+                     Dialog::Accepted(i)=>i,Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+                 };
+-                if choice==0{break;}
++                if choice==0{if links.is_empty()&&!p.next.is_empty(){return Dialog::Cancelled}break;}
+                 if choice>candidates.len()||links.len()>=6{return Dialog::Unavailable;}
+                 links.push(candidates.remove(choice-1).index);
+                 if links.len()==6{break;}
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index e0f49da..5104883 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -336,8 +336,8 @@ pub fn scroll(owner:isize,w:&Workspace,id:Option<u16>)->Result<Option<State>>{
+ 
+ pub fn sound(owner:isize,w:&Workspace,rect:Option<[u16;4]>,selected:Option<u16>)->Result<Option<State>>{
+     let z=Wizard{flow:None,owner,title:"Edycja źródeł dźwięku",w,rect,selected:&[]};let mut list=Vec::new();for i in 0..w.state.mission.sounds.len(){let s=w.sound_settings(i)?;list.push(format!("{} • {},{}",s.name,s.cell[0],s.cell[1]));}let i=get!(z.pick("Istniejące źródło — nowe dodaj w menu Misja i multimedia",list));let old=w.sound_settings(i)?;if get!(z.choice("Operacja",&["Edytuj/przenieś źródło","Usuń źródło"]))==1{if !super::super::super::file_dialog::confirm(owner,"Usunąć źródło dźwięku (plik WAV zostanie w mapie)?"){return Ok(None)}return Ok(Some(w.propose_sound_edit(i,None)?))}
+-    let name=get!(z.asset("Dźwięk WAV",1,&old.name));let loc=get!(z.choice("Położenie",&["Pole mapy","Przypięte do obiektu"]));let (attached,cell)=if loc==0{let a=rect.map(|r|[(r[0]+r[2])/2,(r[1]+r[3])/2]).unwrap_or(old.cell);let x=get!(z.number("X",a[0]));let y=get!(z.number("Y",a[1]));(None,[x,y])}else{(Some(get!(z.number("ID obiektu",selected.or(old.attached).unwrap_or(0)))),old.cell)};
+-    let mode=get!(z.choice("Odtwarzanie",&["Raz lub cyklicznie","Pętla","Losowy odstęp"]))as u8;let delayed=get!(z.flag("Opóźnij pierwszy dźwięk",old.delayed));let times=match mode{0=>[get!(z.number("Okres w sekundach (0 = raz)",old.times[0])),0,0],1=>[0;3],_=>[0,get!(z.number("Min. sekund",old.times[1].max(1))),get!(z.number("Maks. sekund",old.times[2].max(2)))]};let v=retzar::world::editor_catalog::workspace::SoundSettings{name,attached,cell,mode,delayed,times};if v==old{return Ok(None)}Ok(Some(w.propose_sound_edit(i,Some(&v))?))
++    let name=get!(z.asset("Dźwięk WAV",1,&old.name));let loc=get!(z.choice_at("Położenie",&["Pole mapy","Przypięte do obiektu"],old.attached.is_some() as usize));let (attached,cell)=if loc==0{let a=if old.attached.is_none(){old.cell}else{rect.map(|r|[(r[0]+r[2])/2,(r[1]+r[3])/2]).unwrap_or(old.cell)};let x=get!(z.number("X",a[0]));let y=get!(z.number("Y",a[1]));(None,[x,y])}else{(Some(get!(z.number("ID obiektu",old.attached.or(selected).unwrap_or(0)))),old.cell)};
++    let mode=get!(z.choice_at("Odtwarzanie",&["Raz lub cyklicznie","Pętla","Losowy odstęp"],old.mode as usize))as u8;let delayed=get!(z.flag("Opóźnij pierwszy dźwięk",old.delayed));let times=match mode{0=>[get!(z.number("Okres w sekundach (0 = raz)",old.times[0])),0,0],1=>[0;3],_=>[0,get!(z.number("Min. sekund",old.times[1].max(1))),get!(z.number("Maks. sekund",old.times[2].max(2)))]};let mut times=times;if mode==old.mode{if mode!=0{times[0]=old.times[0]}if mode!=2{times[1..].copy_from_slice(&old.times[1..])}}let v=retzar::world::editor_catalog::workspace::SoundSettings{name,attached,cell,mode,delayed,times};if v==old{return Ok(None)}Ok(Some(w.propose_sound_edit(i,Some(&v))?))
+ }
+ 
+ pub fn music(owner:isize,w:&Workspace)->Result<Option<State>>{
+diff --git a/src/frontend/menu_ui.rs b/src/frontend/menu_ui.rs
+index 92dffeb..38895b9 100644
+--- a/src/frontend/menu_ui.rs
++++ b/src/frontend/menu_ui.rs
+@@ -992,17 +992,12 @@ pub(super) fn next_map(world: &mut World) -> Result<()> {
+     let Some(path) = sim.gameplay.script.next_map.clone() else {
+         return Ok(());
+     };
+-    let Selection::Scenario {
+-        campaign: Some(c), ..
+-    } = scene.selection
+-    else {
+-        return Err("La mappa successiva appartiene a una campagna".into());
+-    };
+-    let mission = retzar::scenario::find_mission(
+-        &world.resource::<MenuState>().catalog.campaigns[c].missions,
+-        &path,
+-    )
+-    .ok_or_else(|| retzar::lang::fill("Mappa successiva non trovata: {}", &[&path]))?;
++    let Selection::Scenario {campaign, ..}=scene.selection else {return Err("Brak scenariusza".into())};
++    let catalog=&world.resource::<MenuState>().catalog;
++    let mission=match campaign{
++        Some(c)=>retzar::scenario::find_mission(&catalog.campaigns[c].missions,&path),
++        None=>retzar::scenario::find_standalone(&catalog.missions,&path),
++    }.ok_or_else(||retzar::lang::fill("Mappa successiva non trovata: {}", &[&path]))?;
+     let carry = CarryOver {
+         heroes: retzar::gameplay::heroes(sim, &scene.mission),
+         kept: sim.gameplay.script.variables.kept.clone(),
+@@ -1011,7 +1006,7 @@ pub(super) fn next_map(world: &mut World) -> Result<()> {
+     start_load(
+         world,
+         Selection::Scenario {
+-            campaign: Some(c),
++            campaign,
+             mission,
+         },
+         None,
+diff --git a/src/game.rs b/src/game.rs
+index ab41536..378b20f 100644
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -44,7 +44,8 @@ pub fn open(
+             mission.correct_map_errors(&grid.name);
+             let (no_fog, explored) = (mission.game_rules.no_fog, mission.game_rules.explored);
+             if let Some(setup) = setup {
+-                apply_scenario_setup(&mut mission, setup);
++                let overrides=c.get(&format!("{}.otplayers",grid.name)).unwrap_or_default();
++                apply_saved_setup(&mut mission,setup,&overrides);
+             }
+             // A campaign map keeps the fog and the exploration of its own
+             // header (0x441b93; `LoadMap` puts both back on, 0x424ba4),
+@@ -109,6 +110,23 @@ pub(crate) fn apply_scenario_setup(mission: &mut MissionWorld, setup: &GameSetup
+     }
+ }
+ 
++pub(crate) fn apply_saved_setup(m:&mut MissionWorld,setup:&GameSetup,mask:&[u8]){
++    if setup.custom_start || setup.human.is_none() || mask.len()!=6 || !mask.starts_with(b"OTP1"){
++        return apply_scenario_setup(m,setup);
++    }
++    let mut launch=setup.clone();
++    for row in &mut launch.kingdoms{
++        if row.record<8 && mask[5]&(1<<row.record)!=0 && let Some(k)=m.kingdoms.get(row.record){
++            row.team=k.team;
++        }
++    }
++    let modes:Vec<_>=m.kingdoms.iter().map(|k|k.ai_mode).collect();
++    apply_scenario_setup(m,&launch);
++    for (i,k) in m.kingdoms.iter_mut().take(8).enumerate(){
++        if mask[4]&(1<<i)!=0 && Some(i)!=setup.human {k.ai_mode=modes[i];}
++    }
++}
++
+ /// Prepare the world of an opened map and start its simulation in
+ /// `mission.simulation`.
+ pub fn start(
+diff --git a/src/scenario.rs b/src/scenario.rs
+index d322e92..59c3f96 100644
+--- a/src/scenario.rs
++++ b/src/scenario.rs
+@@ -125,6 +125,18 @@ fn same_map_but_language(nested: &str, path: &str) -> bool {
+ }
+ /// The campaign mission a `LoadMap` path opens: the map of that name, else
+ /// the one that only adds a language suffix to it.
++pub fn standalone_name(path:&str)->Option<String>{
++    let key=map_key(path);
++    let name=key.strip_prefix("maps/").unwrap_or(&key);
++    (name.len()>4 && name.ends_with(".wmp") && !name.contains(['/',':','\0']) && !name.starts_with('.')).then(||name.to_owned())
++}
++pub fn find_standalone(missions:&[Scenario],path:&str)->Option<usize>{
++    let name=standalone_name(path)?;
++    let mut hits=missions.iter().enumerate().filter(|(_,m)|m.nested.is_none() &&
++        m.file.file_name().and_then(|v|v.to_str()).is_some_and(|f|f.eq_ignore_ascii_case(&name)));
++    let (index,_)=hits.next()?;
++    hits.next().is_none().then_some(index)
++}
+ pub fn find_mission(missions: &[Scenario], path: &str) -> Option<usize> {
+     let wanted = map_key(path);
+     let nested = |m: &Scenario| m.nested.as_deref().map(map_key);
+@@ -512,3 +524,9 @@ mod editor_campaign_catalog_tests {
+         std::fs::remove_dir_all(&root).unwrap();
+     }
+ }
++
++#[test]
++fn editor_test15_standalone_paths(){
++    for s in ["a.wmp",r"MAPS\A.WMP"]{assert_eq!(standalone_name(s).as_deref(),Some("a.wmp"))}
++    for s in ["","../a.wmp","a.wcm","maps/x/a.wmp","c:a.wmp","/a.wmp"]{assert!(standalone_name(s).is_none())}
++}
+diff --git a/src/world/editor_catalog/hpfs.rs b/src/world/editor_catalog/hpfs.rs
+index fdc19c9..3adb37b 100644
+--- a/src/world/editor_catalog/hpfs.rs
++++ b/src/world/editor_catalog/hpfs.rs
+@@ -256,7 +256,7 @@ pub fn add_script_members(raw:&[u8],header_key:&[u8],additions:&BTreeMap<Vec<u8>
+     let old=read(raw)?;
+     let stem=header_key.strip_suffix(b".header").ok_or("invalid mission header key")?;
+     if !old.files.contains_key(header_key){return Err("missing mission header");}
+-    let allowed=[b".events".as_slice(),b".actions",b".rules",b".forbidden.buildings",b".forbidden.units",b".forbidden.researches",b".forbidden.upgrades",b".initial.researches",b".objext",b".conv",b".otinventory",b".sounds"].map(|suffix|[stem,suffix].concat());
++    let allowed=[b".events".as_slice(),b".actions",b".rules",b".forbidden.buildings",b".forbidden.units",b".forbidden.researches",b".forbidden.upgrades",b".initial.researches",b".objext",b".conv",b".otinventory",b".sounds",b".otplayers"].map(|suffix|[stem,suffix].concat());
+     if additions.keys().any(|k|!allowed.contains(k)||old.names.contains(k)){
+         return Err("invalid or conflicting script member");
+     }
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index e642543..132d1b2 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -429,8 +429,8 @@ impl Workspace{
+         let original=hpfs::read(&self.original)?;
+         let mut replacements=BTreeMap::new();
+         let hn=key(&self.state.grid,"header");
+-        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds"].map(|s|key(&self.state.grid,s));
+-        let mut allowed=["objects","header","description","defeat.messages","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds"].map(|s|key(&self.state.grid,s)).to_vec();allowed.push(super::map_media::PLAYLIST.as_bytes().to_vec());allowed.extend([b"minimap.bmp".to_vec(),b"maptitle.bmp".to_vec(),b"maps/minimap.bmp".to_vec(),b"maps/maptitle.bmp".to_vec()]);
++        let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds","otplayers"].map(|s|key(&self.state.grid,s));
++        let mut allowed=["objects","header","description","defeat.messages","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds","otplayers"].map(|s|key(&self.state.grid,s)).to_vec();allowed.push(super::map_media::PLAYLIST.as_bytes().to_vec());allowed.extend([b"minimap.bmp".to_vec(),b"maptitle.bmp".to_vec(),b"maps/minimap.bmp".to_vec(),b"maps/maptitle.bmp".to_vec()]);
+         if original.files.keys().any(|k|!a.files.contains_key(k)&&!hpfs::editor_asset_member(k))||
+             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::editor_asset_member(k))||
+             changes.keys().any(|k|!allowed.contains(k)){
+@@ -651,6 +651,16 @@ impl Workspace{
+                     let mut h=header.to_vec();h[0x4c]=n;h[0x4d]=n;
+                     changes.insert(hn.clone(),h);
+                 }
++                if matches!(change,PlayerEdit::Team(_)|PlayerEdit::Computer(_)){
++                    let (key,mut mask)=self.player_overrides(&a,owner,matches!(change,PlayerEdit::Team(_)))?;
++                    if let PlayerEdit::Team(t @ 1..=4)=change{
++                        // Include an existing partner, never infer a whole alliance
++                        // from repeated legacy team bytes.
++                        let partners=self.state.mission.active_kingdoms().filter(|(id,k)|*id!=owner&&k.team==t).map(|(id,_)|id).collect::<Vec<_>>();
++                        if let [partner]=partners.as_slice(){mask[5]|=1<<(*partner-1);}
++                    }
++                    changes.insert(key,mask);
++                }
+                 king_expected=Some(bytes.clone());changes.insert(kn.clone(),bytes);
+             }
+             Edit::Blank=>{
+@@ -761,13 +771,23 @@ impl Workspace{
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         super::ai_settings::read(data(&archive,&key(&s.grid,"kingdominfo"))?,&s.mission,player)
+     }
++    // Mark only deliberately edited rows. Old maps use byte 67 as a colour
++    // or an unused value and must never acquire alliances merely by loading.
++    fn player_overrides(&self,a:&hpfs::Archive,id:u8,team:bool)->crate::Result<(Vec<u8>,Vec<u8>)>{
++        let k=key(&self.state.grid,"otplayers");
++        let mut v=a.files.get(&k).map(|p|p.data.clone()).unwrap_or_else(||b"OTP1\0\0".to_vec());
++        if v.len()!=6 || !v.starts_with(b"OTP1") {return Err("Nieznany format ustawień graczy".into())}
++        v[4+usize::from(team)] |= 1<<(id-1);
++        Ok((k,v))
++    }
+     pub fn propose_ai(&self,player:u8,value:&super::ai_settings::Settings)->crate::Result<State>{
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         let kn=key(&s.grid,"kingdominfo");
+         let before=data(&archive,&kn)?;
+         let bytes=super::ai_settings::patch(before,&s.mission,player,value)?;
+-        if bytes==before{return decode(s.bytes.clone());}
+-        let next=self.rewrite(&archive,BTreeMap::from([(kn.clone(),bytes.clone())]))?;
++        let (mask,value_bytes)=self.player_overrides(&archive,player,false)?;
++        if bytes==before && archive.files.get(&mask).is_some_and(|x|x.data==value_bytes){return decode(s.bytes.clone());}
++        let next=self.rewrite(&archive,BTreeMap::from([(kn.clone(),bytes.clone()),(mask.clone(),value_bytes)]))?;
+         let checked=hpfs::read(&next.bytes)?;
+         if data(&checked,&kn)?!=bytes.as_slice()||
+             super::ai_settings::read(&bytes,&next.mission,player)?!=*value||
+@@ -776,7 +796,7 @@ impl Workspace{
+             next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+             next.mission.objects.len()!=s.mission.objects.len()||
+             next.mission.objects.iter().zip(&s.mission.objects).any(|(a,b)|!same_object(a,b))||
+-            archive.files.iter().any(|(k,m)|k!=&kn&&checked.files.get(k).map(|v|&v.data)!=Some(&m.data)){
++            archive.files.iter().any(|(k,m)|k!=&kn&&k!=&mask&&checked.files.get(k).map(|v|&v.data)!=Some(&m.data)){
+             return Err("Zmiana AI naruszyła dane mapy".into());
+         }
+         Ok(next)
+@@ -3798,6 +3818,30 @@ mod colour_tests {
+         data(&hpfs::read(&w.state.bytes).unwrap(), &key(&w.state.grid,"kingdominfo")).unwrap().to_vec()
+     }
+     #[test]
++    fn editor_test15_setup_and_history(){
++        let mut w=map();
++        let initial=w.state.bytes.clone();
++        edit(&mut w,1,PlayerEdit::Team(3));
++        edit(&mut w,2,PlayerEdit::Team(3));
++        let mut ai=w.ai_settings(2).unwrap();ai.computer=true;ai.mode=1;
++        w.commit(w.propose_ai(2,&ai).unwrap());
++        let c=Container::from_bytes(w.state.bytes.clone()).unwrap();
++        let mask=c.get(&format!("{}.otplayers",w.state.grid.name)).unwrap();
++        assert_eq!(mask[4],2);assert_eq!(mask[5]&3,3);
++        let mut setup=world::GameSetup{human:Some(0),kingdoms:(0..2).map(|record|world::KingdomChoice{record,..Default::default()}).collect(),..Default::default()};
++        for custom in [false,true]{
++            setup.custom_start=custom;
++            let mut m=MissionWorld::read(&c,&w.state.grid).unwrap();
++            crate::game::apply_saved_setup(&mut m,&setup,&mask);
++            if custom{assert_eq!(m.kingdoms[1].team,0)}else{
++                assert_eq!(m.kingdoms[1].ai_mode,1);
++                assert_eq!((m.diplomacy[1],m.diplomacy[8]),(0x41,0x41));
++            }
++        }
++        for _ in 0..3{w.commit_undo(w.undo_preview().unwrap().unwrap());}
++        assert_eq!(w.state.bytes,initial);
++    }
++    #[test]
+     fn editor_test13_swap_and_history() {
+         let mut w = map();
+         let initial = w.state.bytes.clone();

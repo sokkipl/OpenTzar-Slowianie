@@ -1,0 +1,194 @@
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 37a1840..ecf1777 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1406,7 +1406,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+             let command=(w&0xffff)as u16;
+             if (9750..9755).contains(&command)&&w>>16==0{
+                 let ptr=GetWindowLongPtrW(hwnd,-21)as *mut State;
+-                if !ptr.is_null()&&(*ptr).form.controls.iter().any(|c|c.id==command){
++                if !ptr.is_null()&&(&(*ptr).form.controls).iter().any(|c|c.id==command){
+                     (*ptr).result=Some(vec![(command-9750)as u32]);EndDialog(hwnd,1);return 1
+                 }
+             }
+@@ -1538,6 +1538,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+         unsafe{
+             let result=procedure(hwnd,msg,w,l);
+             if msg!=0x110{return result}
++            if !GetDlgItem(hwnd,9750).is_null(){return procedure(hwnd,0x111,9754,0)}
+             if !GetDlgItem(hwnd,6302).is_null(){return procedure(hwnd,CAMPAIGN_KEY,2,0)}
+             if !GetDlgItem(hwnd,6100).is_null() || !GetDlgItem(hwnd,6200).is_null(){return procedure(hwnd,0x111,1,0)}
+             // Run inside WM_INITDIALOG, before the modal loop, without a desktop click.
+@@ -1893,3 +1894,10 @@ fn media_choice(owner:isize,w:&retzar::world::editor_catalog::workspace::Workspa
+         }
+     }
+ }
++
++#[cfg(all(test,windows))]
++#[test]
++fn editor_test18_windows_kingdom_panel(){
++    let w=retzar::world::editor_catalog::workspace::Workspace::open(retzar::world::editor_catalog::newmap::create(64,"grass").unwrap()).unwrap();
++    assert_eq!(kingdom_panel(-1,&w),Some(4));
++}
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index 5b86730..3f0cfb7 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -393,6 +393,17 @@ mod test12 {
+         Workspace::open(retzar::world::editor_catalog::newmap::create(64, "grass").unwrap()).unwrap()
+     }
+     #[test]
++    fn editor_test18_windows_preserve_defaults(){
++        let w=workspace();
++        let z=Wizard{owner:-1,w:&w,title:"TEST18",flow:None,rect:None,selected:&[]};
++        for i in 0..=4{
++            assert!(matches!(super::super::choices_at(-1,"TEST18","Tryb",&["0","1","2","3","4"],i),Dialog::Accepted(n) if n==i));
++        }
++        let old=Area{rect:[4,7,9,13],..Default::default()};
++        assert_eq!(z.area(Some(&old)).unwrap(),Some(old));
++        assert_eq!(z.media("TEST18",vec!["".into(),"icon.bmp".into()],1).unwrap().as_deref(),Some("icon.bmp"));
++    }
++    #[test]
+     fn editor_test12_windows_defaults() {
+         let w = workspace();
+         let z = Wizard { owner: -1, w: &w, title: "TEST12", flow: None, rect: None, selected: &[] };
+@@ -438,3 +449,17 @@ mod test12 {
+         assert_eq!(w.state.mission.script, initial);
+     }
+ }
++
++#[test]
++fn editor_test18_preview_existing(){
++    let w=Workspace::open(retzar::world::editor_catalog::newmap::create(64,"grass").unwrap()).unwrap();
++    let flow=RefCell::new(Answers{values:vec![Reply::Choice(4)],..Default::default()});
++    let z=Wizard{owner:0,w:&w,title:"TEST18",flow:Some(&flow),rect:None,selected:&[]};
++    let old=Area{rect:[2,4,8,12],..Default::default()};
++    assert!(z.area(Some(&old)).unwrap().is_none());
++    assert_eq!(flow.borrow().preview,Some([2,4,8,12]));
++    *flow.borrow_mut()=Answers{values:vec![Reply::Choice(6)],..Default::default()};
++    let selector=Selector{all:true,ids:vec![3,8],..Default::default()};
++    assert!(z.selector(Some(&selector)).unwrap().is_none());
++    assert_eq!(flow.borrow().existing,vec![3,8]);
++}
+diff --git a/src/frontend/menu_ui.rs b/src/frontend/menu_ui.rs
+index 38895b9..8274200 100644
+--- a/src/frontend/menu_ui.rs
++++ b/src/frontend/menu_ui.rs
+@@ -1002,13 +1002,14 @@ pub(super) fn next_map(world: &mut World) -> Result<()> {
+         heroes: retzar::gameplay::heroes(sim, &scene.mission),
+         kept: sim.gameplay.script.variables.kept.clone(),
+     };
++    // A standalone successor owns its colours, kingdom rows and game rules.
++    if world.contains_resource::<LoadJob>(){return Ok(())}
++    let previous=if campaign.is_none(){world.resource_mut::<MenuState>().setup.take()}else{None};
+     world.insert_resource(carry);
+-    start_load(
+-        world,
+-        Selection::Scenario {
+-            campaign,
+-            mission,
+-        },
+-        None,
+-    )
++    let load=start_load(world,Selection::Scenario{campaign,mission},None);
++    if load.is_err(){
++        world.remove_resource::<CarryOver>();
++        if campaign.is_none(){world.resource_mut::<MenuState>().setup=previous;}
++    }
++    load
+ }
+diff --git a/src/game.rs b/src/game.rs
+index 378b20f..9db49d3 100644
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -43,9 +43,11 @@ pub fn open(
+             let mut mission = MissionWorld::read(&c, &grid)?;
+             mission.correct_map_errors(&grid.name);
+             let (no_fog, explored) = (mission.game_rules.no_fog, mission.game_rules.explored);
++            let overrides=c.get(&format!("{}.otplayers",grid.name)).unwrap_or_default();
+             if let Some(setup) = setup {
+-                let overrides=c.get(&format!("{}.otplayers",grid.name)).unwrap_or_default();
+                 apply_saved_setup(&mut mission,setup,&overrides);
++            }else{
++                apply_direct_teams(&mut mission,&overrides);
+             }
+             // A campaign map keeps the fog and the exploration of its own
+             // header (0x441b93; `LoadMap` puts both back on, 0x424ba4),
+@@ -110,6 +112,18 @@ pub(crate) fn apply_scenario_setup(mission: &mut MissionWorld, setup: &GameSetup
+     }
+ }
+ 
++// Without a setup screen the engine keeps the original diplomatic matrix.
++// Only change pairs explicitly grouped by the map author.
++pub(crate) fn apply_direct_teams(m:&mut MissionWorld,mask:&[u8]){
++    if mask.len()!=6||!mask.starts_with(b"OTP1")||m.diplomacy.len()!=64{return}
++    for (i,a) in m.kingdoms.iter().take(8).enumerate(){
++        if !a.active||mask[5]&(1<<i)==0||!(1..=4).contains(&a.team){continue}
++        for (j,b) in m.kingdoms.iter().take(8).enumerate(){
++            if i!=j&&b.active&&mask[5]&(1<<j)!=0&&b.team==a.team{m.diplomacy[i*8+j]=0x41;}
++        }
++    }
++}
++
+ pub(crate) fn apply_saved_setup(m:&mut MissionWorld,setup:&GameSetup,mask:&[u8]){
+     if setup.custom_start || setup.human.is_none() || mask.len()!=6 || !mask.starts_with(b"OTP1"){
+         return apply_scenario_setup(m,setup);
+diff --git a/src/scenario.rs b/src/scenario.rs
+index 59c3f96..21d6850 100644
+--- a/src/scenario.rs
++++ b/src/scenario.rs
+@@ -394,6 +394,14 @@ impl ScenarioCatalog {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn editor_test18_next_map_exact(){
++        let mut a=mission("x");a.file="maps/A.WMP".into();
++        assert_eq!(find_standalone(&[a.clone()],"a.wmp"),None);
++        a.nested=None;
++        assert_eq!(find_standalone(&[a.clone()],"MAPS/a.wmp"),Some(0));
++        assert_eq!(find_standalone(&[a.clone(),a],"a.wmp"),None);
++    }
+     fn mission(nested: &str) -> Scenario {
+         Scenario {
+             id: String::new(),
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index bffdcd9..9624717 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -3829,6 +3829,12 @@ mod colour_tests {
+         let c=Container::from_bytes(w.state.bytes.clone()).unwrap();
+         let mask=c.get(&format!("{}.otplayers",w.state.grid.name)).unwrap();
+         assert_eq!(mask[4],2);assert_eq!(mask[5]&3,3);
++        let mut direct=MissionWorld::read(&c,&w.state.grid).unwrap();
++        let original=direct.diplomacy.clone();
++        crate::game::apply_direct_teams(&mut direct,b"");
++        assert_eq!(direct.diplomacy,original);
++        crate::game::apply_direct_teams(&mut direct,&mask);
++        assert_eq!((direct.diplomacy[1],direct.diplomacy[8]),(0x41,0x41));
+         let mut setup=world::GameSetup{human:Some(0),kingdoms:(0..2).map(|record|world::KingdomChoice{record,..Default::default()}).collect(),..Default::default()};
+         for custom in [false,true]{
+             setup.custom_start=custom;
+@@ -3851,6 +3857,22 @@ mod colour_tests {
+         assert_eq!((p.speaker,p.text.as_str(),p.start),(0,"Żółw",true));
+     }
+     #[test]
++    fn editor_test18_caster_records(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),
++            images:Default::default(),locale:Default::default(),objects:Default::default(),
++            trunks:0,shrubs:0,masks:Default::default(),frames:Default::default(),footprints:Default::default(),
++        };
++        for class in [class::MW_PLANETNIK,class::MW_ZARPTAK,class::MW_AISZA,class::MW_ZAUBA]{
++            let mut o=MapObject{class,data:vec![0;112],..Default::default()};
++            for (flags,start,cap,expected) in [(0,0,0,(50,100)),(0,115,180,(115,180)),(0,90,35,(35,35)),(0x800,7,9,(50,100))]{
++                o.flags=flags;put_word(&mut o.data,36,start);put_word(&mut o.data,38,cap);
++                let live=crate::simulation::ObjectState::read(&o,&lib);
++                assert_eq!((live.mana,live.max_mana),expected);
++            }
++        }
++    }
++    #[test]
+     fn editor_test13_swap_and_history() {
+         let mut w = map();
+         let initial = w.state.bytes.clone();

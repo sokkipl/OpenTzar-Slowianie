@@ -1,0 +1,190 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index e322412..b3144f4 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -365,9 +365,9 @@ fn save_map(e:&mut Editor,dialog:bool,owner:isize)->Result<Option<PathBuf>>{
+     e.document=Some((path.clone(),hash,true));e.stem=name(&path);e.dirty=false;
+     if let Some(parent)=path.parent(){e.last_folder=parent.to_owned();}
+     remember_recent(e,&path);
+-    match e.edit.audit_editor(None){
++    match e.edit.audit_editor(native_dialog::workbench::standalone_targets(path.parent()).as_ref()){
+         Ok(issues) if !issues.is_empty()=>{
+-            if let Err(err)=native_dialog::workbench::check(owner,&e.edit){file_dialog::info(owner,&format!("Mapa zapisana. Ostrzeżenia: {}. Nie otwarto raportu: {err}",issues.len()));}
++            if let Err(err)=native_dialog::workbench::check(owner,&e.edit,e.document.as_ref().and_then(|d|d.0.parent())){file_dialog::info(owner,&format!("Mapa zapisana. Ostrzeżenia: {}. Nie otwarto raportu: {err}",issues.len()));}
+         }
+         Err(err)=>file_dialog::info(owner,&format!("Mapa zapisana, lecz nie przeprowadzono pełnej diagnostyki: {err}")),
+         _=>{}
+@@ -555,7 +555,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                             }else{value.script.as_str()};
+                             catalog.ai.compile(name).map_err(|err|format!("Nieprawidłowy skrypt AI: {err:?}"))?;
+                         }
+-                        let next=e.edit.propose_ai(player,&value)?;if next.bytes==e.edit.state.bytes{return Ok(None)}
++                        let next=e.edit.propose_ai(player,&value)?;if e.edit.unchanged(&next){return Ok(None)}
+                         let rendered=prepare(&e.assets,&next,&e.stem)?;
+                         Ok(Some((next,rendered)))
+                     }
+@@ -915,7 +915,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     Action::Batch=>workbench::batch(owner,&e.edit,&ids)?,
+                     Action::Structure=>workbench::structure(owner,&e.edit)?,
+                     Action::Translations=>workbench::translations(owner,&e.edit)?,
+-                    Action::AuditMap=>return workbench::check(owner,&e.edit),
++                    Action::AuditMap=>return workbench::check(owner,&e.edit,e.document.as_ref().and_then(|d|d.0.parent())),
+                     Action::Equalize=>workbench::resources(owner,&e.edit)?,
+                     Action::ResourcePresets=>workbench::resource_presets(owner,&e.edit,&e.assets)?,
+                     Action::MapLabels=>workbench::labels(owner,&e.edit,None)?,
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 00988d8..99a364d 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1018,8 +1018,13 @@ pub fn edit_conversation(owner:isize,media:&[Vec<String>;3],talks:&[retzar::dial
+                 _=>return Dialog::Cancelled
+             }
+         }
+-        6=>match campaign_combo(owner,"Ikona frazy","Wybierz BMP lub brak",media[0].iter().map(|v|if v.is_empty(){"Domyślna ikona".to_string()}else{v.clone()}).collect()){
+-            Dialog::Accepted(i)=>PhraseEdit::Icon(media[0][i].clone()),_=>return Dialog::Cancelled
++        6=>{
++            let mut icons=media[0].clone();
++            if !icons.contains(&p.icon){icons.push(p.icon.clone())}
++            let current=icons.iter().position(|v|v==&p.icon).unwrap();
++            match campaign_combo_at(owner,"Ikona frazy","Wybierz BMP lub brak",icons.iter().map(|v|if v.is_empty(){"Domyślna ikona".to_string()}else{v.clone()}).collect(),current){
++                Dialog::Accepted(i)=>PhraseEdit::Icon(icons[i].clone()),_=>return Dialog::Cancelled
++            }
+         },
+         7=>match campaign_text(owner,"Nazwa frazy","Nazwa:",&p.name,false){Dialog::Accepted(v)=>PhraseEdit::Name(v),_=>return Dialog::Cancelled},
+         8=>match campaign_combo_at(owner,"Fraza początkowa","Wybierz",vec!["Nie".into(),"Tak".into()],p.start as usize){Dialog::Accepted(i)=>PhraseEdit::Start(i==1),_=>return Dialog::Cancelled},
+@@ -1027,10 +1032,16 @@ pub fn edit_conversation(owner:isize,media:&[Vec<String>;3],talks:&[retzar::dial
+             Dialog::Accepted(v) if v.len()<=1000=>PhraseEdit::Text(v.trim().replace("\r\n","\n")),
+             Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
+         },
+-        1=>match campaign_combo(owner,"Rozmówca","Wybierz jednostkę:",std::iter::once("Brak rozmówcy (narrator)".into()).chain(speakers.iter().map(|(_,label)|label.clone())).collect()){
++        1=>{
++            let mut available=speakers.to_vec();
++            if p.speaker!=0&&!available.iter().any(|v|v.0==p.speaker){available.push((p.speaker,format!("Obecny rozmówca #{}",p.speaker)))}
++            let speakers=&available;
++            let current=speakers.iter().position(|v|v.0==p.speaker).map_or(0,|i|i+1);
++            match campaign_combo_at(owner,"Rozmówca","Wybierz jednostkę:",std::iter::once("Brak rozmówcy (narrator)".into()).chain(speakers.iter().map(|(_,label)|label.clone())).collect(),current){
+             Dialog::Accepted(0)=>PhraseEdit::Speaker(0),
+             Dialog::Accepted(i)=>match speakers.get(i-1){Some((id,_))=>PhraseEdit::Speaker(*id),None=>return Dialog::Unavailable},
+             Dialog::Cancelled=>return Dialog::Cancelled,_=>return Dialog::Unavailable
++            }
+         },
+         2=>{
+             if !p.next.is_empty(){
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+index a9db480..a7645f7 100644
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -1,4 +1,4 @@
+-use super::{campaign_combo,campaign_text,show,Dialog,Draft,Form,Kind};
++use super::{campaign_combo,campaign_combo_at,campaign_text,show,Dialog,Draft,Form,Kind};
+ use retzar::{Result,world::editor_catalog::{workspace::{Workspace,State},triggers::advanced::{self,Step}}};
+ use std::collections::BTreeSet;
+ use std::fmt::Write as _;
+@@ -41,7 +41,7 @@ fn report_one(w:&Workspace,targets:Option<&BTreeSet<String>>)->String{
+             if issues.len()>200{text.push_str("Wyświetlono pierwsze 200 uwag.\n")}
+         }
+     }
+-    if targets.is_none(){text.push_str("Cele przejść między misjami są sprawdzane w edytorze kampanii.\n")}
++    if targets.is_none(){text.push_str("Nie sprawdzono przejść WMP — brak dostępnego katalogu map.\n")}
+     text
+ }
+ pub(super) fn campaign(d:&Draft)->String{
+@@ -74,7 +74,17 @@ pub(super) fn display(owner:isize,title:&str,report:&str)->Result<()>{
+ }
+ fn value<T>(d:Dialog<T>)->Result<Option<T>>{match d{Dialog::Accepted(x)=>Ok(Some(x)),Dialog::Cancelled=>Ok(None),_=>Err("Brak dostępnych opcji lub nie można otworzyć formularza".into())}}
+ macro_rules! ask {($d:expr)=>{match value($d)?{Some(v)=>v,None=>return Ok(None)}}}
+-pub fn check(owner:isize,w:&Workspace)->Result<()>{display(owner,"Sprawdź mapę WMP",&report_one(w,None))}
++pub fn standalone_targets(folder:Option<&std::path::Path>)->Option<BTreeSet<String>>{
++    let mut names=BTreeSet::new();let mut repeated=BTreeSet::new();
++    for entry in std::fs::read_dir(folder?).ok()?{
++        let entry=entry.ok()?;
++        if !entry.path().is_file(){continue}
++        let Some(name)=entry.file_name().to_str().and_then(retzar::scenario::standalone_name)else{continue};
++        if !names.insert(name.clone()){repeated.insert(name);}
++    }
++    Some(names.difference(&repeated).flat_map(|name|[name.clone(),format!("maps/{name}")]).collect())
++}
++pub fn check(owner:isize,w:&Workspace,folder:Option<&std::path::Path>)->Result<()>{display(owner,"Sprawdź mapę WMP — cele w katalogu mapy",&report_one(w,standalone_targets(folder).as_ref()))}
+ pub fn labels(owner:isize,w:&Workspace,player:Option<u8>)->Result<Option<State>>{
+     let (a,b)=if let Some(id)=player{
+         let k=w.state.mission.kingdoms.get(id as usize-1).ok_or("Brak królestwa")?;
+@@ -295,6 +305,10 @@ fn editor_bulk_resources(){
+     assert_eq!(changed[7],[7,4,3,4]);assert_eq!(equalize(rows,2,0),[rows[2];8]);
+ }
+ 
++fn choices_at(owner:isize,title:&str,label:&str,items:&[&str],i:usize)->Dialog<usize>{
++    if i>=items.len(){return Dialog::Unavailable}
++    campaign_combo_at(owner,title,label,items.iter().map(|s|s.to_string()).collect(),i)
++}
+ fn choices(owner:isize,title:&str,label:&str,items:&[&str])->Dialog<usize>{
+     campaign_combo(owner,title,label,items.iter().map(|s|s.to_string()).collect())
+ }
+@@ -467,7 +481,7 @@ pub fn generate(owner:isize,assets:&retzar::assets::GameAssets,path:&std::path::
+         f.buttons([180,138,50,14],[238,138,50,14]);let x=ask!(show(owner,f));if x.len()!=5{return Err("Brak ustawień Wrót".into())}x.iter().enumerate().fold(0u8,|a,(i,&b)|a|(u8::from(b!=0)<<i))
+     }else{0};
+     let opts=Options{kind,map_resources,guarded:v[0]!=0,animals:v[1]!=0,items:v[2]!=0,cliffs:v[3]!=0,gateways:gate_mask!=0,gate_mask};
+-    let ns=retzar::world::editor_catalog::selectable_nations();let mut nations=Vec::new();for i in 0..players{let mut labels=vec!["Losowa".into()];labels.extend(ns.iter().map(|&n|match n{1=>"Europa".into(),2=>"Arabowie".into(),3=>"Azja".into(),4=>"Słowianie".into(),_=>format!("Nacja {n}")}));let x=ask!(campaign_combo(owner,t,&format!("Nacja królestwa {}",i+1),labels));nations.push(if x==0{0}else{ns[x-1]});}
++    let ns=retzar::world::editor_catalog::selectable_nations();let mut nations=Vec::new();for i in 0..players{let mut labels=vec!["Losowa".into()];labels.extend(ns.iter().map(|&n|match n{1=>"Europa".into(),2=>"Arabowie".into(),3=>"Azja".into(),4=>"Słowianie".into(),_=>format!("Nacja {n}")}));let x=ask!(campaign_combo(owner,t,&format!("Nacja królestwa G{}",slots[i]),labels));nations.push(if x==0{0}else{ns[x-1]});}
+     let forest_percent=10*ask!(campaign_combo(owner,t,"Zachowaj drzewa z generatora",(0..=10).map(|i|format!("{}%",10*i)).collect()))as u8;
+     let ground_patches=ask!(choices(owner,t,"Małe dekoracje podłoża",&["Nie","Tak"]))!=0;
+     let ground_objects=ask!(choices(owner,t,"Duże elementy otoczenia (skały i inne obiekty)",&["Nie","Tak"]))!=0;
+@@ -509,13 +523,18 @@ pub fn options(owner:isize,w:&Workspace,selected:Option<u16>,rect:Option<[u16;4]
+     let field=ask!(choices(owner,t,"Ustawienia WMP. Kampania może narzucić własne reguły.",&["Trudność","Typ gry","Warunek zwycięstwa","Zmień nazwę reguły","Zasoby i źródła dźwięku — raport","Dodaj źródło dźwięku WAV"]));
+     let mut limit=0;
+     let v=match field{
+-        0=>ask!(choices(owner,t,&format!("Bieżąca trudność — {}",native[0]),&["0 — łatwa","1 — normalna","2 — trudna","3 — nieokreślona (wybór przy starcie)"])),
+-        1=>ask!(choices(owner,t,&format!("Bieżący typ gry — {}",native[1]),&["0 — standardowa","1 — król wzgórza","2 — przejęcie flagi (wymaga flagi)","3 — nieokreślony (wybór przy starcie)"])),
++        0=>ask!(choices_at(owner,t,&format!("Bieżąca trudność — {}",native[0]),&["0 — łatwa","1 — normalna","2 — trudna","3 — nieokreślona (wybór przy starcie)"],native[0] as usize)),
++        1=>ask!(choices_at(owner,t,&format!("Bieżący typ gry — {}",native[1]),&["0 — standardowa","1 — król wzgórza","2 — przejęcie flagi (wymaga flagi)","3 — nieokreślony (wybór przy starcie)"],native[1] as usize)),
+         2=>{
+-            let mode=ask!(choices(owner,t,&format!("Obecny wariant — {}. Wartość limitu — {}",native[2],r.victory_limit),&["0 — standardowy","1 — utrata zamku oznacza klęskę","2 — najwyższy wynik po czasie","3 — limit punktów","4 — nieokreślony (wybór przy starcie)"]));
++            let mode=ask!(choices_at(owner,t,&format!("Obecny wariant — {}. Wartość limitu — {}",native[2],r.victory_limit),&["0 — standardowy","1 — utrata zamku oznacza klęskę","2 — najwyższy wynik po czasie","3 — limit punktów","4 — nieokreślony (wybór przy starcie)"],native[2] as usize));
+             if mode==2||mode==3{
+                 let (step,count,label)=if mode==2{(30,6,"Minuty")}else{(200,10,"Punkty")};
+-                limit=(1+ask!(campaign_combo(owner,t,label,(1..=count).map(|i|(i*step).to_string()).collect()))as u32)*step;
++                let mut values=(1..=count).map(|i|i*step).collect::<Vec<u32>>();
++                let same=mode==native[2] as usize;
++                if same&&!values.contains(&r.victory_limit){values.push(r.victory_limit)}
++                let current=if same{values.iter().position(|v|*v==r.victory_limit).unwrap()}else{0};
++                limit=values[ask!(campaign_combo_at(owner,t,label,values.iter().map(u32::to_string).collect(),current))];
++                if same&&limit==r.victory_limit{return Ok(None)}
+             }
+             mode
+         }
+diff --git a/src/simulation.rs b/src/simulation.rs
+index acd6068..5e06e0f 100644
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -344,7 +344,7 @@ impl ObjectState {
+             } else {
+                 (mana, max_mana)
+             };
+-        let (mana,max_mana)=if crate::gameplay::myth::caster(o.class){(50,100)}else{(mana,max_mana)};
++        let (mana,max_mana)=if crate::gameplay::myth::caster(o.class){myth_mana(original(36,50,0x800),original(38,100,0x800))}else{(mana,max_mana)};
+         let (mana, max_mana) = if matches!(o.class, class::LESZY | class::MAGE) {
+             let cap=authored_mana_cap(o);
+             (if max_mana == 0 { cap } else { mana.min(cap) }, cap)
+@@ -1293,3 +1293,11 @@ include!("turbo_reference.rs");
+ pub(crate) fn authored_mana_cap(o:&MapObject)->u16{
+     if o.flags&0x800==0 && o.word(38)>0{o.word(38)}else{100}
+ }
++
++fn myth_mana(start:u16,cap:u16)->(u16,u16){(start.min(cap),cap)}
++#[test]
++fn editor_test16_myth_limits(){
++    assert_eq!(myth_mana(50,100),(50,100));
++    assert_eq!(myth_mana(120,250),(120,250));
++    assert_eq!(myth_mana(90,60),(60,60));
++}
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 132d1b2..c087aa6 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -391,6 +391,7 @@ impl Workspace{
+         Ok(true)
+     }
+     /// Staging copy for a multi-page dialog. The live document remains untouched until OK.
++    pub fn unchanged(&self,next:&State)->bool{self.state.bytes==next.bytes}
+     pub fn staged(&self)->crate::Result<Self>{Self::open(self.state.bytes.clone())}
+     pub fn mission(&self)->MissionWorld{self.state.mission.clone()}
+     pub fn can_undo(&self)->bool{!self.undo.is_empty()}
