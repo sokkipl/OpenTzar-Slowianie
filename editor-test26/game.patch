@@ -1,0 +1,129 @@
+diff --git a/src/gameplay/production_tests.rs b/src/gameplay/production_tests.rs
+index 0b36bca..506d509 100644
+--- a/src/gameplay/production_tests.rs
++++ b/src/gameplay/production_tests.rs
+@@ -737,10 +737,12 @@ fn taverns_offer_mercenaries_and_heroes_like_the_original() {
+             .parse::<usize>()
+             .unwrap()
+     );
+-    assert!(first.label.starts_with("Contratta "), "{}", first.label);
++    let template = locale.label("misc", "hire3");
++    assert!(template.contains("%s"));
+     let mut probe = m.objects[tavern].clone();
+     probe.class = merc.class;
+     probe.civilization = merc.civilization;
++    assert_eq!(first.label, template.replace("%s", &lib.class_label(&probe)));
+     let price = hire_price(
+         c.stats(&probe, CLASSES[merc.class], researches(&m, 1)).cost,
+         merc.count,
+@@ -875,7 +877,16 @@ fn asian_markets_sell_and_buy_items_like_the_original() {
+     };
+     let buy = crate::hud::commands(&skin, &locale, &menu("market_items"), &m, &lib);
+     assert_eq!(buy.len(), 7);
+-    assert!(buy[0].label.starts_with("Compra "), "{}", buy[0].label);
++    let template = locale.label("misc", "buy3");
++    let (prefix, rest) = template.split_once("%s").expect("buy3 item");
++    let (middle, suffix) = rest.split_once("%s").expect("buy3 property");
++    for (button, offer) in buy.iter().zip(offers(&sim)) {
++        let item = jewel_object(&m.objects[market], &offer);
++        let start = format!("{prefix}{}{middle}", lib.class_label(&item));
++        let property = button.label.strip_prefix(&start).and_then(|s| s.strip_suffix(suffix)).unwrap();
++        assert!(!property.trim().is_empty() && !property.contains("%s"));
++        assert_eq!(button.order, format!("buy:{}", offer.id));
++    }
+     let first = jewel_object(&m.objects[market], &offers(&sim)[0]);
+     assert!(
+         buy[0]
+@@ -946,7 +957,13 @@ fn monks_pay_for_the_priesthood_and_hypnotised_units_stay() {
+         issue(&mut sim, &mut m, &g, &lib, &c, &order),
+         Err(c.notres[first].clone())
+     );
+-    assert!(c.notres[first].starts_with("Non c'è sufficiente "));
++    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
++    let assets = crate::assets::GameAssets::open(root).unwrap();
++    let locale = crate::assets::Ini::locale(&assets).unwrap();
++    let resource = locale.label("viewmsg", ["gold","stone","food","wood"][first]);
++    let template = locale.label("viewmsg", "notres");
++    assert!(!resource.is_empty() && template.contains("%s"));
++    assert_eq!(c.notres[first], template.replace("%s", &resource).trim());
+     assert_eq!(m.objects[monk].class, 12);
+     // Paid: the monk becomes a priest (0x4eb4b3).
+     m.kingdoms[k].resources = [1000; 4];
+@@ -2579,7 +2596,9 @@ fn rc172_tower_and_stock(){
+         }else if name=="lumber"{assert!(!list.iter().any(|c|c.order=="te_longbow"));}
+         else {
+             let widgets=crate::hud::widgets(&skin,&l,&state,crate::hud::Layout{width:1280,height:720,left:true},&m,&lib);
+-            assert!(widgets.iter().any(|w|w.label.contains("Wielki Stołp")),"{:?}",widgets.iter().map(|x|&x.label).collect::<Vec<_>>());
++            let description = crate::chram::research_hint("te_cannontower").unwrap();
++            assert!(list.iter().any(|c| c.order=="te_cannontower"));
++            assert!(widgets.iter().any(|w|w.label.contains(description)),"{:?}",widgets.iter().map(|x|&x.label).collect::<Vec<_>>());
+         }
+     }
+ }
+@@ -2647,11 +2666,17 @@ fn rc172_readable_hints(){
+             let view=crate::hud::HudView{width,height:600,left,title:"",description:"",state:&state,mission:&m,library:&lib,
+                 portraits:&Default::default(),camera:[0.,0.,1.],side:64,pixels:[800.,600.],messages:&[],
+                 status:"Wielki Stołp • Wspólnota rodowa • Poławianie bursztynu",player_name:"User",selection:[255;3],map_text:0};
++            // The default style draws a dark offset shadow under light glyphs.
+             let canvas=crate::bitmap::Bitmap{width:width as u32,height:600,rgba:vec![0;width as usize*600*4]};
+             let image=crate::hud::render(&menu,&skin,canvas,view);
+             let line=&image.rgba[width as usize*4*570..];
+             assert!(line.chunks_exact(4).filter(|p|p[3]>=190 && p[0]>160).count()>70);
+-            assert!(line.chunks_exact(4).filter(|p|p[3]==192 && p[0]<10).count()>400);
++            let pixels = line.chunks_exact(4).collect::<Vec<_>>();
++            let offset = width as usize + 1;
++            let shadow = pixels.iter().zip(&pixels[offset..]).filter(|(ink, shade)| {
++                ink[3] >= 190 && ink[0] > 160 && shade[3] >= 150 && shade[0] < 10
++            }).count();
++            assert!(shadow > 70, "missing text shadow: {shadow} at {width}, left={left}");
+         }
+     }
+ }
+@@ -2664,7 +2689,10 @@ fn patch172_eggs_after_busy(){
+     let start=m.kingdoms[0].resources[2];
+     let mut ids=Vec::new();
+     for x in 12..17 {
+-        ids.push(spawn_resources(&mut sim,&mut m,&g,&lib,[x,8],2,25,"slavic_egg").unwrap());
++        let egg = spawn_resources(&mut sim,&mut m,&g,&lib,[x,8],2,25,"slavic_egg").unwrap();
++        // cow_meat marks eggs with the hen's owner before dispatching workers.
++        sim.gameplay.actors[egg].egg_owner = Some(m.objects[hen].owner);
++        ids.push(egg);
+     }
+     for i in 1..4{sim.gameplay.actors[i].cargo[3]=5;}
+     cow_meat(&mut sim,&mut m,&g,&lib);
+diff --git a/src/gameplay/technology_tests.rs b/src/gameplay/technology_tests.rs
+index f694d35..e5d0966 100644
+--- a/src/gameplay/technology_tests.rs
++++ b/src/gameplay/technology_tests.rs
+@@ -66,14 +66,17 @@ fn holders_keep_the_room_they_were_made_with() {
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_landingtactics");
+     // 0x4d389f grows the ships already made; the castle keeps its room.
+     assert_eq!(room(&sim, &m, galleon), ship * 150 / 100);
+-    // Completed a second time: the ships grow again, to × (100 + 100) / 100.
++    // A duplicated queue entry in an old save is consumed without stacking.
+     let again = new_unit(&mut sim, &mut m, &lib, 23, 1, 1, [44, 40]).unwrap();
++    let once = ship * 150 / 100;
++    assert_eq!(room(&sim, &m, again), once);
+     research(&mut sim, &mut m, &mut g, &lib, &c, "te_landingtactics");
+-    assert_eq!(room(&sim, &m, galleon), ship * 150 / 100 * 200 / 100);
+-    assert_eq!(room(&sim, &m, again), ship * 150 / 100 * 200 / 100);
++    assert!(sim.gameplay.actors[0].jobs.is_empty());
++    assert_eq!(crate::simulation::completions(researches(&m, 1), "te_landingtactics"), 1);
++    assert_eq!(room(&sim, &m, galleon), once);
++    assert_eq!(room(&sim, &m, again), once);
+     assert_eq!(room(&sim, &m, 0), castle);
+-    // 0x4fffc4: everything made afterwards, any class, half again for each
+-    // completion (K+0x106 is now 100).
++    // New holders also receive the bonus only once.
+     let footman = new_unit(&mut sim, &mut m, &lib, class::FOOTMAN, 1, 1, [42, 42]).unwrap();
+     let base: usize = lib
+         .property(&m.objects[footman], "max_obj_in_holder")
+@@ -81,7 +84,7 @@ fn holders_keep_the_room_they_were_made_with() {
+         .trim()
+         .parse()
+         .unwrap();
+-    assert_eq!(room(&sim, &m, footman), base * 200 / 100);
++    assert_eq!(room(&sim, &m, footman), base * 150 / 100);
+ }
+ 
+ #[test]
