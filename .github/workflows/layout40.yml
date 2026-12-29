@@ -1,0 +1,46 @@
+name: TEST40 ready button in 56 viewport and room combinations
+on:
+  push:
+    paths: ['.github/workflows/layout40.yml']
+    branches: ['test/online-40']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -q playwright
+          mkdir -p OpenTzar_TEST40/ui OpenTzar_TEST40/src
+          cp Online30/{style.css,v6.js,index.html,portal.js} OpenTzar_TEST40/ui
+          cp Online34/Pair35.cs OpenTzar_TEST40/src/Pair.cs
+          touch OpenTzar_TEST40/src/{Portal,Stone}.cs OpenTzar_TEST40/START_TEST35.cmd
+          python Online40/ui.py OpenTzar_TEST40
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          with sync_playwright() as pw:
+           b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
+           p=b.new_page()
+           p.on('pageerror',lambda e: print(e))
+           p.add_init_script('window.chrome.webview={addEventListener(){},postMessage(){}};window.setInterval=()=>{}')
+           p.goto((Path.cwd()/'OpenTzar_TEST40/ui/index.html').as_uri())
+           for width,height in [(1920,990),(1380,940),(1366,700),(1024,720),(780,560),(640,480),(512,380)]:
+            p.set_viewport_size(dict(width=width,height=height))
+            for n in [2,8]:
+             for k in [0,1]:
+              p.evaluate("""([n,k])=>{session={Nick:'Gracz'+k,Local:true};room={Host:'Gracz0',Size:n/2,Side:256,Players:Array.from({length:n},(_,i)=>({Nick:'Gracz'+i,Civ:1,Team:0,Color:i+1,Ready:!!k,Ping:3})),Config:{Players:n,Pop:200,Shape:0,Terrain:0,Game:0,Win:0,Fog:true},Chat:['Łódź'],TV:0};head();note('Gracz 1 • Kliknij Gotowy w obu oknach, aby rozpocząć 1v1.');roomView()}""",[n,k])
+              for y in [0,9999]:
+               ok=p.evaluate("""y=>{let page=$('page');page.scrollTop=y;let btn=document.querySelector('[data-cmd=ready]'),r=btn.getBoundingClientRect();return [r.top,r.bottom,document.elementFromPoint(r.x+5,r.y+4)===btn && document.elementFromPoint(r.right-5,r.bottom-4)===btn && page.scrollWidth<=page.clientWidth+1]}""",y)
+               assert ok[2],(width,height,n,k,y,ok)
+            print(width,height,ok)
+           b.close()
+          
+          PY
