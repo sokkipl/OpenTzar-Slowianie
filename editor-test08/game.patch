@@ -333,13 +333,33 @@ index a52d367..7128545 100644
          if v[1]!=0&&v[1]!=kind||v.last()==Some(&1)&&o.name.trim().is_empty(){continue}
          let class=lib.class_label(o);
 diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
-index 9944040..ba9e6f7 100644
+index 9944040..edcc177 100644
 --- a/src/world/editor_catalog/workspace.rs
 +++ b/src/world/editor_catalog/workspace.rs
-@@ -1989,6 +1989,31 @@ mod group_transaction_tests{
+@@ -1989,6 +1989,51 @@ mod group_transaction_tests{
          Workspace::open(next.bytes).unwrap()
      }
      #[test]
++    fn editor_test08_txt_campaign_names(){
++        let mut w=fixture();
++        let mut hero=w.object_identity(1).unwrap();
++        hero.name="Paladyn".into();
++        w.commit(w.propose_identity(1,&hero).unwrap());
++        w.commit(w.propose_campaign_carry(1,true).unwrap());
++        let before=w.state.bytes.clone();
++        let txt=w.export_tzar_text().unwrap();
++        let key="@OBJECT_NAME(1),POS(11,12)\r\n";
++        assert!(crate::assets::map_text(&txt).contains(&format!("{key}Paladyn")));
++        assert_eq!(w.import_tzar_text(&txt).unwrap().bytes,before);
++        let sample=format!("@MAP_NAME\r\nTest\r\n{key}Paladyn");
++        let new=w.import_tzar_text(sample.as_bytes()).unwrap();
++        assert_eq!(new.mission.objects[0].name,"Paladyn");
++        assert_eq!(Workspace::open(new.bytes).unwrap().map_labels().unwrap().0,"Test");
++        assert!(w.import_tzar_text(sample.replace("Paladyn","Paladyn 2").as_bytes()).is_err());
++        assert_eq!(w.state.bytes,before);
++        assert!(w.translation_pack().unwrap().entries.iter().all(|e|e.key!=TextKey::ObjectName{object:1}));
++    }
++    #[test]
 +    fn editor_test08_cut(){
 +        let lib=ObjectLibrary{
 +            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
@@ -368,7 +388,7 @@ index 9944040..ba9e6f7 100644
      fn editor_test06_mana_and_undo(){
          let mut doc=fixture();
          let original=doc.state.bytes.clone();
-@@ -3520,3 +3545,121 @@ impl Workspace{
+@@ -3520,3 +3565,136 @@ impl Workspace{
      for (field,v)in [(0,3u8),(1,3),(2,4)]{let n=w.propose_game_option(field,v,0).unwrap();w.commit(n)}
      assert_eq!(w.native_game_options().unwrap(),[3,3,4]);assert_eq!(w.state.mission.game_rules.game_type,0);assert_eq!(w.state.mission.game_rules.victory,0);
  }
@@ -377,6 +397,19 @@ index 9944040..ba9e6f7 100644
 +// Resolve every header against the current map before applying any changes.
 +fn txt_lines(s:&str)->String{s.replace("\r\n","\n").replace('\r',"\n")}
 +impl Workspace {
++    // TzarEdit also serializes persistent hero names. Keep them read-only
++    // and outside the JSON translation API, where they are campaign keys.
++    fn txt_pack(&self)->crate::Result<(TranslationPack,usize)>{
++        let mut pack=self.translation_pack()?;
++        let editable=pack.entries.len();
++        for o in &self.state.mission.objects{
++            if o.id!=0 && o.flags&world::FLAG_CARRIED!=0 && !o.name.is_empty(){
++                let name=self.object_identity(o.id)?.name;
++                pack.entries.push(TextEntry{key:TextKey::ObjectName{object:o.id},source:name.clone(),translation:name});
++            }
++        }
++        Ok((pack,editable))
++    }
 +    fn txt_headers(&self,p:&TranslationPack)->crate::Result<Vec<(String,usize)>>{
 +        use TextKey::*;
 +        let m=&self.state.mission;
@@ -415,7 +448,7 @@ index 9944040..ba9e6f7 100644
 +        Ok(result)
 +    }
 +    pub fn export_tzar_text(&self)->crate::Result<Vec<u8>>{
-+        let p=self.translation_pack()?;
++        let (p,_)=self.txt_pack()?;
 +        let mut out=String::new();
 +        for (h,i) in self.txt_headers(&p)?{
 +            let text=txt_lines(&p.entries[i].source);
@@ -435,7 +468,7 @@ index 9944040..ba9e6f7 100644
 +        if bytes.len()>8*1024*1024||bytes.contains(&0){return Err("Niepoprawny plik TXT".into())}
 +        let text=if let Some(b)=bytes.strip_prefix(&[239,187,191]){std::str::from_utf8(b)?.to_owned()}
 +            else{crate::assets::map_text(bytes)};
-+        let mut p=self.translation_pack()?;
++        let (mut p,editable)=self.txt_pack()?;
 +        let mut headers=self.txt_headers(&p)?.into_iter().collect::<BTreeMap<_,_>>();
 +        let text=txt_lines(&text);
 +        let mut sections:Vec<(usize,Vec<&str>)>=Vec::new();
@@ -454,9 +487,11 @@ index 9944040..ba9e6f7 100644
 +            let original=txt_lines(&e.source);
 +            if n==last&&s.ends_with('\n')&&!original.ends_with('\n'){s.pop();}
 +            if original==s{continue}
++            if i>=editable{return Err(format!("Nie można zmienić imienia bohatera kampanii „{}” w TXT. Przywróć je i ponów import.",e.source).into())}
 +            if s.trim().is_empty(){return Err("Pusta treść sekcji TXT".into())}
 +            e.translation=if e.source.contains("\r\n"){s.replace('\n',"\r\n")}else{s};
 +        }
++        p.entries.truncate(editable);
 +        self.propose_translation_pack(&p)
 +    }
 +    pub fn propose_cut(&self,ids:&[u16],trees:&[[u16;2]],lib:&ObjectLibrary)->crate::Result<State>{
