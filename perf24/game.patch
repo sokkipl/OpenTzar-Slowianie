@@ -1,0 +1,562 @@
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -3910,6 +3910,75 @@
+     }
+     out
+ }
++/// Reuse terrain-only sorting while actors move. Unlike approximate depth
++/// bins, this gives exactly the same rank, ties and f32 depth as painter_depths.
++/// The cache never touches simulation, visibility, or saved game state.
++#[derive(Default)]
++pub struct PainterDepthCache {
++    // Static order uses the ordinal among static visuals, not their absolute
++    // index, which changes when a unit's picture is replaced.
++    scenery: Vec<(f32, u8)>,
++    sorted: Vec<usize>,
++    side: usize,
++}
++impl PainterDepthCache {
++    pub fn depths(&mut self, visuals: &[ObjectVisual], mission: &MissionWorld, side: usize) -> Vec<f32> {
++        type Key = (u16, f32, u8, usize);
++        fn cmp(a: &Key, b: &Key) -> std::cmp::Ordering {
++            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
++        }
++        let mut static_indices = Vec::with_capacity(self.scenery.len());
++        let mut dynamic = Vec::new();
++        let mut valid = self.side == side;
++        for (i, v) in visuals.iter().enumerate() {
++            let layer = if v.tree { 0 } else { match v.layer {
++                Layer::Shadow => 1, Layer::Body | Layer::Air => 2, Layer::Overlay => 3,
++            }};
++            let d = depth(v.footprint, side);
++            if v.object == usize::MAX {
++                let k = static_indices.len();
++                valid &= self.scenery.get(k).is_some_and(|&(old, l)| old.to_bits() == d.to_bits() && l == layer);
++                static_indices.push(i);
++            } else {
++                let priority = mission.objects.get(v.object).map_or(100, presentation_priority);
++                dynamic.push((priority, d, layer, i));
++            }
++        }
++        valid &= static_indices.len() == self.scenery.len();
++        if !valid {
++            self.scenery = static_indices.iter().map(|&i| {
++                let v = &visuals[i];
++                (depth(v.footprint, side), if v.tree { 0 } else { match v.layer {
++                    Layer::Shadow => 1, Layer::Body | Layer::Air => 2, Layer::Overlay => 3,
++                }})
++            }).collect();
++            self.sorted = (0..self.scenery.len()).collect();
++            self.sorted.sort_unstable_by(|&a, &b| {
++                let (ad, al) = self.scenery[a]; let (bd, bl) = self.scenery[b];
++                ad.total_cmp(&bd).then(al.cmp(&bl)).then(a.cmp(&b))
++            });
++            self.side = side;
++        }
++        dynamic.sort_unstable_by(cmp);
++        let statics = self.sorted.iter().map(|&k| {
++            let (d, l) = self.scenery[k]; (100u16, d, l, static_indices[k])
++        });
++        let mut statics = statics.peekable();
++        let mut dynamic = dynamic.into_iter().peekable();
++        let mut out = vec![0.; visuals.len()];
++        let count = visuals.len().max(1) as f32;
++        for rank in 0..visuals.len() {
++            let key = match (statics.peek(), dynamic.peek()) {
++                (Some(a), Some(b)) if cmp(a, b).is_le() => statics.next().unwrap(),
++                (_, Some(_)) => dynamic.next().unwrap(),
++                (Some(_), None) => statics.next().unwrap(),
++                (None, None) => unreachable!(),
++            };
++            out[key.3] = 10. + rank as f32 * 380. / count;
++        }
++        out
++    }
++}
+ /// A horizontal bridge's front railing, its second painter node.
+ const BRIDGE_RAILING: &str = "bridge_horz1";
+ /// The painter's place of a footprint `[x, bottom, width, height]` (world
+@@ -4633,3 +4702,7 @@
+         _=>None
+     }
+ }
++
++#[cfg(test)]
++#[path = "perf_large_map_tests.rs"]
++mod perf_large_map_tests;
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -1087,31 +1087,38 @@
+             *seen |= *view;
+         }
+         let side = self.side;
+-        let corners = |c: usize| {
+-            let (x, y) = (c % side, c / side);
+-            [
+-                y * n + x,
+-                y * n + x + 1,
+-                (y + 1) * n + x,
+-                (y + 1) * n + x + 1,
+-            ]
+-        };
+-        // A cell explored from outside (a whole explored map, a restored
+-        // save) explores its corners. Only one with none explored: a cell
+-        // explored through one corner would explore the others, and the
+-        // ground would spread a cell at every refresh.
+-        let outside: Vec<usize> = (0..side * side)
+-            .filter(|&c| self.explored[c] && !corners(c).iter().any(|&v| self.explored_vertices[v]))
+-            .collect();
+-        for c in outside {
+-            for v in corners(c) {
+-                self.explored_vertices[v] = true;
+-            }
+-        }
+-        for c in 0..side * side {
+-            let k = corners(c);
+-            self.explored[c] = k.iter().any(|&v| self.explored_vertices[v]);
+-            self.visible[c] = k.iter().any(|&v| self.visible_vertices[v]);
++        // Scan adjacent vertex rows contiguously. The previous cell-index
++        // loop divided/modulo'd by the map side, repeatedly built four
++        // indices and indexed the entire grid twice every fog refresh.
++        // Preserve the two-phase repair: legacy/outside cells must be
++        // detected before any of their corners are modified.
++        let mut outside = Vec::new();
++        for (y, row) in self.explored.chunks_exact(side.max(1)).enumerate() {
++            let top = &self.explored_vertices[y * n..(y + 1) * n];
++            let bottom = &self.explored_vertices[(y + 1) * n..(y + 2) * n];
++            for (x, &seen) in row.iter().enumerate() {
++                if seen && !(top[x] || top[x + 1] || bottom[x] || bottom[x + 1]) {
++                    outside.push(y * n + x);
++                }
++            }
++        }
++        for v in outside {
++            for k in [v, v + 1, v + n, v + n + 1] {
++                self.explored_vertices[k] = true;
++            }
++        }
++        for (y, (seen, view)) in self.explored.chunks_exact_mut(side.max(1))
++            .zip(self.visible.chunks_exact_mut(side.max(1))).enumerate() {
++            let a = y * n;
++            let b = a + n;
++            let seen_top = &self.explored_vertices[a..b];
++            let seen_bottom = &self.explored_vertices[b..b + n];
++            let view_top = &self.visible_vertices[a..b];
++            let view_bottom = &self.visible_vertices[b..b + n];
++            for (x, (seen, view)) in seen.iter_mut().zip(view).enumerate() {
++                *seen = seen_top[x] || seen_top[x + 1] || seen_bottom[x] || seen_bottom[x + 1];
++                *view = view_top[x] || view_top[x + 1] || view_bottom[x] || view_bottom[x + 1];
++            }
+         }
+         self.revision += 1;
+     }
+--- a/src/terrain.rs
++++ b/src/terrain.rs
+@@ -47,6 +47,26 @@
+     mini: [Option<[u8; 3]>; 8],
+     mini_tree: [u8; 3],
+     mini_cliff: [u8; 3],
++}
++/// Cheap, exact minimap rebuild when all cells use documented INI colours.
++/// Keep only these colours, not the terrain's large animated texture atlases.
++#[derive(Clone, Copy)]
++pub struct MinimapPalette {
++    pairs: [[Option<[u8; 3]>; 8]; 8],
++    tree: [u8; 3],
++    cliff: [u8; 3],
++}
++impl MinimapPalette {
++    pub fn render(self, grid: &MapGrid) -> Option<Bitmap> {
++        let mut rgba = Vec::with_capacity(grid.cells.len() * 4);
++        for &cell in &grid.cells {
++            let c = if (cell >> 11) & 31 != 0 { self.tree }
++                else if cell & 0x400 != 0 { self.cliff }
++                else { self.pairs[((cell >> 7) & 7) as usize][((cell >> 4) & 7) as usize]? };
++            rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
++        }
++        Some(Bitmap {width:grid.side as u32, height:grid.side as u32, rgba})
++    }
+ }
+ /// The biome named in a mission header (`grass`, `snow`, `desert`, …).
+ pub fn biome_of(header: &[u8]) -> Result<String> {
+@@ -467,6 +487,15 @@
+     /// One pixel per cell, coloured like the original minimap (0x476b60):
+     /// trees and cliffs in their own colours, other cells the average of the
+     /// `[minidatargb]` colours of their two terrain types.
++    pub fn minimap_palette(&self) -> MinimapPalette {
++        MinimapPalette {
++            pairs: std::array::from_fn(|a| std::array::from_fn(|b| {
++                let a = self.mini[a]?; let b = self.mini[b]?;
++                Some([0,1,2].map(|k| ((a[k] as u16 + b[k] as u16) / 2) as u8))
++            })),
++            tree: self.mini_tree, cliff: self.mini_cliff,
++        }
++    }
+     pub fn minimap(&self, grid: &MapGrid) -> Result<Bitmap> {
+         let mut rgba = Vec::with_capacity(grid.cells.len() * 4);
+         for (i, &cell) in grid.cells.iter().enumerate() {
+@@ -588,3 +617,22 @@
+         assert!(t.tile((2<<7)|(4<<4),0,0).is_err());
+     }
+ }
++
++#[cfg(test)]
++mod minimap_palette_tests {
++    use super::*;
++    fn terrain() -> Terrain {
++        Terrain{biome:"test".into(),clouds:false,rain:false,snow:false,selection:[0;3],sheets:vec![],pairs:BTreeMap::new(),period:[1,1],prepared:BTreeMap::new(),animated:BTreeMap::new(),mini:std::array::from_fn(|i|Some([i as u8*31,255-i as u8*31,i as u8*13])),mini_tree:[10,90,8],mini_cliff:[120,84,38]}
++    }
++    #[test]
++    fn palette_preserves_minimap_pixels_and_declines_unknown_custom_colours() {
++        let mut t=terrain();
++        let cells=(0..64).map(|k| (((k/8) as u16)<<7)|(((k%8) as u16)<<4)|match k%4 {0=>0x800,1=>0x400,_=>0}).collect();
++        let mut g=MapGrid{name:"test".into(),side:8,cells};
++        assert_eq!(t.minimap(&g).unwrap().rgba,t.minimap_palette().render(&g).unwrap().rgba);
++        g.cells.iter_mut().for_each(|c|*c&=0x7ff);
++        assert_eq!(t.minimap(&g).unwrap().rgba,t.minimap_palette().render(&g).unwrap().rgba);
++        t.mini[7]=None;
++        assert!(t.minimap_palette().render(&g).is_none());
++    }
++}
+--- a/src/frontend/mod.rs
++++ b/src/frontend/mod.rs
+@@ -763,7 +763,6 @@
+ 
+ fn animate(
+     time: Res<Time>,
+-    legacy_coast: Option<Res<LegacyGlCoast>>,
+     view: Res<MapView>,
+     window: Single<&Window, With<PrimaryWindow>>,
+     background: Option<Res<RunInBackground>>,
+@@ -779,13 +778,11 @@
+         return;
+     }
+     if let Some(scene) = loaded.scene.as_mut() {
+-        let coast_view = legacy_coast.is_some().then(|| {
+-            let surface = Surface::of(&window);
+-            coast_window::Bounds::viewport(
+-                view.snapped(surface).to_array(),
+-                (surface.physical * (0.5 * view.scale / surface.dpi)).to_array(),
+-            )
+-        });
++        let surface = Surface::of(&window);
++        let center = view.snapped(surface);
++        let half = surface.physical * (0.5 * view.scale / surface.dpi);
++        let coast_view = (center.is_finite() && half.is_finite()).then(||
++            coast_window::Bounds::viewport(center.to_array(), half.to_array()));
+         scene::animate(&time, scene, &mut materials, &mut meshes, &mut sprites, coast_view);
+     }
+ }
+@@ -793,15 +790,11 @@
+ /// Chunk parents gate only inherited visibility. Each tree keeps its
+ /// individual hidden state when it is felled or depleted.
+ fn update_legacy_scenery(
+-    legacy: Option<Res<LegacyGlCoast>>,
+     window: Single<&Window, With<PrimaryWindow>>,
+     view: Res<MapView>,
+     mut loaded: ResMut<Loaded>,
+     mut visibility: Query<&mut Visibility>,
+ ) {
+-    if legacy.is_none() {
+-        return;
+-    }
+     let Some(scene) = loaded.scene.as_mut() else { return };
+     let surface = Surface::of(&window);
+     let half = surface.physical * (0.5 * view.scale / surface.dpi);
+--- a/src/frontend/scene.rs
++++ b/src/frontend/scene.rs
+@@ -45,6 +45,7 @@
+     pub batches: Vec<scene::Batch>,
+     /// Terrain colour of every cell, one pixel per cell.
+     pub cells: Bitmap,
++    pub minimap_palette: retzar::terrain::MinimapPalette,
+     pub mission: MissionWorld,
+     pub library: ObjectLibrary,
+     pub objects: VisualScene,
+@@ -70,6 +71,7 @@
+     terrain.prepare(&s.grid)?;
+     let batches = scene::batches(&s.grid, &terrain)?;
+     let cells = terrain.minimap(&s.grid)?;
++    let minimap_palette = terrain.minimap_palette();
+     let library = ObjectLibrary::load(assets, &terrain.biome)?;
+     let mut mission = s.mission;
+     mission.simulation = Some(s.simulation);
+@@ -105,6 +107,7 @@
+         sheets: terrain.sheets,
+         batches,
+         cells,
++        minimap_palette,
+         mission,
+         library,
+         objects,
+@@ -164,6 +167,7 @@
+     terrain.prepare(&grid)?;
+     let batches = scene::batches(&grid, &terrain)?;
+     let cells = terrain.minimap(&grid)?;
++    let minimap_palette = terrain.minimap_palette();
+     let library = ObjectLibrary::load(assets, &terrain.biome)?;
+     let climate = retzar::terrain::Climate {
+         clouds: terrain.clouds,
+@@ -206,6 +210,7 @@
+         sheets: terrain.sheets,
+         batches,
+         cells,
++        minimap_palette,
+         mission,
+         library,
+         objects,
+@@ -308,6 +313,7 @@
+ /// A mission on screen and every GPU resource it owns.
+ pub struct Scene {
+     pub(super) clear_minimap: Bitmap,
++    pub(super) minimap_palette: retzar::terrain::MinimapPalette,
+     pub(super) legacy_scenery: Vec<SceneryBlock>,
+     pub grid: MapGrid,
+     pub source_entries: std::collections::BTreeMap<String, std::sync::Arc<Vec<u8>>>,
+@@ -465,7 +471,9 @@
+             world.resource_mut::<Assets<Image>>().add(image)
+         })
+         .collect();
+-    let legacy_scenery = world.contains_resource::<super::LegacyGlCoast>();
++    // The editor uses a separately positioned map camera; retain its existing
++    // path. In live/saved games use the same chunk visibility for Vulkan and GL.
++    let chunk_scenery = p.mission.simulation.is_some() || world.contains_resource::<super::LegacyGlCoast>();
+     let mut scenery_blocks = std::collections::BTreeMap::new();
+     let mut sprite_animations = Vec::new();
+     let mut entities_by_visual = Vec::with_capacity(p.objects.visuals.len());
+@@ -511,7 +519,7 @@
+         entities_by_visual.push(entity);
+         // Only the static sprites from add_trees/add_cliffs have no mission
+         // object and no animation. Actors, water and fog retain their paths.
+-        if legacy_scenery && v.object == usize::MAX && v.animation.is_none() {
++        if chunk_scenery && v.object == usize::MAX && v.animation.is_none() {
+             use super::chunk_bounds;
+             let rect = chunk_bounds::sprite_rect(v.top_left, size.to_array());
+             let block = scenery_blocks.entry(chunk_bounds::chunk(v.footprint))
+@@ -648,6 +656,7 @@
+         library: p.library,
+         visuals: p.objects.visuals,
+         clear_minimap: p.cells.resample(128, 128),
++        minimap_palette: p.minimap_palette,
+         cells: p.cells,
+         entities,
+         images: textures,
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -41,6 +41,7 @@
+     planted: BTreeSet<usize>,
+     trunks: BTreeMap<usize, Trunk>,
+     offsets: BTreeMap<usize, Vec2>,
++    painter: world::PainterDepthCache,
+     /// Trees currently drawn see-through.
+     transparent: bool,
+ }
+@@ -552,8 +553,13 @@
+         s.gameplay.depleted_trees.len() + s.gameplay.stumps.len()
+     });
+     if growth || depleted != renderer.depleted {
+-        let terrain = retzar::terrain::Terrain::load(assets, &s.biome)?;
+-        s.cells = terrain.minimap(&s.grid)?;
++        // An ordinary chopped tree must not reload/decode every terrain atlas.
++        // If a custom biome lacks any used colour, retain the exact fallback.
++        s.cells = if let Some(bitmap) = s.minimap_palette.render(&s.grid) {
++            bitmap
++        } else {
++            retzar::terrain::Terrain::load(assets, &s.biome)?.minimap(&s.grid)?
++        };
+         s.clear_minimap = s.cells.resample(128, 128);
+         renderer.depleted = depleted;
+     }
+@@ -619,7 +625,7 @@
+     }
+     // After committing every footprint, rank the whole frame together, including static trees.
+     if changed {
+-        let depths=world::painter_depths(&s.visuals,&s.mission,s.side);
++        let depths=renderer.painter.depths(&s.visuals,&s.mission,s.side);
+         for (k,v) in s.visuals.iter().enumerate(){
+             let z=if v.layer==Layer::Air {world::AIR_DEPTH}
+                 else if v.layer==Layer::Shadow && s.mission.objects.get(v.object).is_some_and(|o|matches!(o.class,world::class::BIRD|world::class::EAGLE)){world::SHADOW_DEPTH}
+--- a/src/frontend/environment.rs
++++ b/src/frontend/environment.rs
+@@ -232,7 +232,6 @@
+ 
+ #[allow(clippy::too_many_arguments)]
+ pub fn update(
+-    legacy: Option<Res<super::LegacyGlCoast>>,
+     _time: Res<Time>,
+     window: Single<&Window, With<PrimaryWindow>>,
+     mut loaded: ResMut<Loaded>,
+@@ -378,10 +377,10 @@
+                         if sprite.image != *image {
+                             sprite.image = image.clone();
+                         }
+-                        if legacy.is_none() || place.translation != at {
++                        if place.translation != at {
+                             place.translation = at;
+                         }
+-                        if legacy.is_none() || *visible != Visibility::Inherited {
++                        if *visible != Visibility::Inherited {
+                             *visible = Visibility::Inherited;
+                         }
+                     }
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -108,6 +108,7 @@
+     terrain.prepare(grid)?;
+     let batches=retzar::scene::batches(grid,&terrain)?;
+     let cells=terrain.minimap(grid)?;
++    let minimap_palette=terrain.minimap_palette();
+     let library=ObjectLibrary::load(assets,&terrain.biome)?;
+     let mission=state.mission.clone();
+     let mut objects=library.build(assets,&mission,grid.side)?;
+@@ -119,7 +120,7 @@
+         environment:super::environment::Art::load(assets)?,
+         selection:Selection::Random{side:grid.side,seed:0},scenario_id:None,
+         title:stem.to_owned(),description:String::new(),biome:terrain.biome,selection_color:terrain.selection,
+-        sheets:terrain.sheets,batches,cells,mission,library,objects,portraits:Default::default(),
++        sheets:terrain.sheets,batches,cells,minimap_palette,mission,library,objects,portraits:Default::default(),
+     })
+ }
+ fn read_map(path:&Path)->Result<Workspace>{
+--- /dev/null
++++ b/src/perf_large_map_tests.rs
+@@ -0,0 +1,139 @@
++use super::*;
++use crate::simulation::Fog;
++use std::{hint::black_box, time::Instant};
++
++fn visual(object: usize, x: usize, y: usize, layer: Layer, tree: bool) -> ObjectVisual {
++    let p = [x as f32 * 32., -((y + 1) as f32) * 32., 32., 32.];
++    ObjectVisual { animation_bounds: None, building_hit: None, object, image: 0,
++        top_left: [p[0],p[1]+32.], bounds:p, footprint:p, ground: false,
++        animation: None,phase_ms:0,start_row:0,layer,tree }
++}
++fn painter_case(side: usize) -> (MissionWorld, Vec<ObjectVisual>) {
++    let mut m = MissionWorld::default();
++    let mut v = Vec::new();
++    for i in 0..96 {
++        m.objects.push(MapObject {class: [class::PEON,class::CASTLE,class::ITEM,class::BIRD,class::BRIDGE][i%5],
++            flags: if i%7==0 { FLAG_DEAD } else {0}, ..Default::default()});
++        for layer in [Layer::Shadow, Layer::Body, Layer::Overlay] {
++            v.push(visual(i, i%side, i%side, layer,false));
++        }
++    }
++    // Trees and shadows in original row ordering, ~22% wooded cells.
++    for y in 0..side { for x in 0..side {
++        if (x*17+y*23)%9 < 2 {
++            for layer in [Layer::Shadow,Layer::Body] {v.push(visual(usize::MAX,x,y,layer,true));}
++        } else if (x+3*y)%43==0 {v.push(visual(usize::MAX,x,y,Layer::Body,false));}
++    }}
++    (m,v)
++}
++#[test]
++fn painter_cache_matches_full_painter_before_after_movement_and_churn() {
++    for side in [64,256,384,512] {
++        let (mut m, mut v)=painter_case(side);
++        let mut cache=PainterDepthCache::default();
++        let check=|m:&MissionWorld, v:&[ObjectVisual], c:&mut PainterDepthCache| {
++            assert_eq!(painter_depths(v,m,side), c.depths(v,m,side));
++        };
++        check(&m,&v,&mut cache);
++        for step in 0..5 {
++            for p in v.iter_mut().filter(|v|v.object!=usize::MAX) {p.footprint[0]=((p.object+step)%side) as f32*32.;}
++            m.objects[step].flags^=FLAG_DEAD;
++            check(&m,&v,&mut cache);
++        }
++        v.remove(0); // indices shift before static visuals
++        v.push(visual(0,0,0,Layer::Body,false));
++        check(&m,&v,&mut cache);
++        let i=v.iter().position(|v|v.object==usize::MAX).unwrap();
++        v[i].footprint[0]+=32.; // same count, changed static key
++        check(&m,&v,&mut cache);
++        v.push(visual(usize::MAX,0,0,Layer::Body,true));
++        check(&m,&v,&mut cache);
++        v.remove(i);
++        check(&m,&v,&mut cache);
++        v.clear(); check(&m,&v,&mut cache);
++    }
++}
++// Oracle copied from the exact published remember implementation, with all
++// grids already initialized (the caller still runs ensure_vertices).
++fn old_remember(f:&mut Fog) {
++    let side=f.side; let n=side+1;
++    for (seen,view) in f.explored_vertices.iter_mut().zip(&f.visible_vertices) {*seen|=*view;}
++    let corners=|c:usize| {let(x,y)=(c%side,c/side);[y*n+x,y*n+x+1,(y+1)*n+x,(y+1)*n+x+1]};
++    let outside:Vec<usize>=(0..side*side).filter(|&c| f.explored[c]&&!corners(c).iter().any(|&v|f.explored_vertices[v])).collect();
++    for c in outside {for v in corners(c) {f.explored_vertices[v]=true;}}
++    for c in 0..side*side {let k=corners(c); f.explored[c]=k.iter().any(|&v|f.explored_vertices[v]); f.visible[c]=k.iter().any(|&v|f.visible_vertices[v]);}
++    f.revision+=1;
++}
++fn fog_case(side:usize)->Fog {
++    let mut f=Fog::new(side);
++    for k in 0..side {if k%9==0 {f.reveal((k*3%side) as i32,k as i32,5);}}
++    // Legacy maps/external exploration with cells not represented by vertices.
++    for k in 0..side*side {f.explored[k]=k%137==0;}
++    f
++}
++#[test]
++fn rowwise_fog_matches_public_vertex_cell_repair_and_reveal() {
++    for side in [0,1,7,64,256,384,512] {
++        let mut a=fog_case(side);let mut b=a.clone();
++        for t in 0..8 {
++            if t>0 {a.clear_visible();b.clear_visible();a.reveal(t*3,t*2,5);b.reveal(t*3,t*2,5);}
++            a.remember();old_remember(&mut b);
++            assert_eq!(a.explored,b.explored);assert_eq!(a.visible,b.visible);
++            assert_eq!(a.explored_vertices,b.explored_vertices);assert_eq!(a.visible_vertices,b.visible_vertices);
++            assert_eq!(a.revision,b.revision);
++            assert_eq!(a.sources,b.sources);assert_eq!(a.changed,b.changed);
++        }
++    }
++}
++#[test]
++#[ignore="Run manually in release for timing; no hardware-dependent threshold"]
++fn perf_large_map_benchmark() {
++    for side in [256,384,512] {
++        let(m, mut v)=painter_case(side);let mut cache=PainterDepthCache::default();
++        assert_eq!(painter_depths(&v,&m,side),cache.depths(&v,&m,side));
++        let count=v.len();let n=30;
++        let tick=|v:&mut [ObjectVisual],i:usize|{v[i%96*3].footprint[0]+=32.;};
++        let start=Instant::now();for i in 0..n {tick(&mut v,i);black_box(painter_depths(&v,&m,side));}let old=start.elapsed();
++        let start=Instant::now();for i in 0..n {tick(&mut v,i);black_box(cache.depths(&v,&m,side));}let new=start.elapsed();
++        let mut a=fog_case(side);let mut b=a.clone(); let n=120;
++        let start=Instant::now();for _ in 0..n {old_remember(black_box(&mut a));}let fold=start.elapsed();
++        let start=Instant::now();for _ in 0..n {black_box(&mut b).remember();}let fnew=start.elapsed();
++        assert_eq!(a.explored,b.explored);assert_eq!(a.visible,b.visible);
++        eprintln!("side={side} visuals={count} painter_old_ms={:.3} painter_new_ms={:.3} fog_old_ms={:.3} fog_new_ms={:.3}",old.as_secs_f64()*1000./30.,new.as_secs_f64()*1000./30.,fold.as_secs_f64()*1000./120.,fnew.as_secs_f64()*1000./120.);
++    }
++}
++
++#[test]
++#[ignore="Requires original installed WDT archives; 4-player maps with real terrain"]
++fn perf_original_four_player_maps() {
++    use crate::{assets::GameAssets, random_map, terrain::{Terrain,Climate}, menu::Selection};
++    let assets=GameAssets::open(std::path::Path::new("..")).unwrap();
++    let setup=GameSetup{players:Some(4),random_biome:Some("grass".into()), ..Default::default()};
++    for side in [256,384,512] {
++        let seed=741;
++        let mut g=random_map::generate(&assets,side,seed,Some(&setup)).unwrap();
++        let lib=ObjectLibrary::load(&assets,&g.biome).unwrap();
++        let terrain=Terrain::load(&assets,&g.biome).unwrap();
++        let climate=Climate{clouds:terrain.clouds,rain:terrain.rain,snow:terrain.snow};
++        crate::game::start_with_assets(&assets,&mut g.mission,&g.grid,&lib,&g.biome,&Selection::Random{side,seed},Some(&setup),climate).unwrap();
++        let mut v=lib.build(&assets,&g.mission,side).unwrap();
++        assert!(v.missing.is_empty(),"{:?}",v.missing);
++        let trees=add_trees(&assets,&g.grid,&g.biome,&mut v).unwrap();
++        let cliffs=add_cliffs(&assets,&g.grid,&g.biome,&mut v).unwrap();
++        let mut cache=PainterDepthCache::default();
++        let old=painter_depths(&v.visuals,&g.mission,side); assert_eq!(old,cache.depths(&v.visuals,&g.mission,side));
++        for p in v.visuals.iter_mut().filter(|v|v.object!=usize::MAX).take(4) {p.footprint[0]+=32.;}
++        assert_eq!(painter_depths(&v.visuals,&g.mission,side),cache.depths(&v.visuals,&g.mission,side));
++        let old=Instant::now(); for _ in 0..15 {black_box(painter_depths(&v.visuals,&g.mission,side));} let old=old.elapsed();
++        let new=Instant::now(); for _ in 0..15 {black_box(cache.depths(&v.visuals,&g.mission,side));} let new=new.elapsed();
++        // Clear some actual trees and compare raw colours before and after.
++        let palette=terrain.minimap_palette();
++        for cell in g.grid.cells.iter_mut().filter(|c| (**c>>11)&31!=0).take(128) {*cell&=0x7ff;}
++        let raw=terrain.minimap(&g.grid).unwrap();
++        let fast=palette.render(&g.grid).expect("ordinary generated map should use documented minimap colours");
++        assert_eq!(raw.rgba,fast.rgba);
++        let t=Instant::now(); for _ in 0..5 {black_box(Terrain::load(&assets,&g.biome).unwrap().minimap(&g.grid).unwrap());} let miniold=t.elapsed();
++        let t=Instant::now(); for _ in 0..5 {black_box(palette.render(&g.grid).unwrap());} let mininew=t.elapsed();
++        eprintln!("REAL side={side} players=4 seed={seed} objects={} trees={trees} cliffs={cliffs} visuals={} painter_old_ms={:.3} painter_new_ms={:.3} minimap_old_ms={:.3} minimap_new_ms={:.3}",g.mission.objects.len(),v.visuals.len(),old.as_secs_f64()*1000./15.,new.as_secs_f64()*1000./15.,miniold.as_secs_f64()*1000./5.,mininew.as_secs_f64()*1000./5.);
++    }
++}

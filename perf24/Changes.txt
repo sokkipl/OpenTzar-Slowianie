@@ -1,0 +1,5 @@
+WMP-1.7.24 • Optymalizacja płynności na dużych mapach
+• Usunięto ponowne ładowanie tekstur terenu przy odświeżaniu minimapy po zmianach drzew.
+• Przyspieszono sortowanie sprite’ów i przeliczanie mgły wojny.
+• Vulkan ogranicza aktualizacje wybrzeży i dekoracji do widocznego obszaru.
+• Mechaniki, grafiki, zapis gry i dotychczasowe mody pozostają bez zmian. Prosimy o sprawdzenie płynności na największych mapach i zgłaszanie ewentualnych przycięć.

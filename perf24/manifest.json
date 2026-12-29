@@ -1,0 +1,42 @@
+{
+  "base_tag": "wmp-public-1-7-23",
+  "base_commit": "9d887785768713e5461f4d77ef00d2abe9d7c3a7",
+  "files": {
+    "src/world.rs": {
+      "before": "863eda492648d1b3393ac3f01c89e342be0154bbfd19c660e7290a3f58c878bc",
+      "after": "5df0ed3c95193c01d02fe9e26db4ba2aa1f50a34ce02726c4657eb72bf32c180"
+    },
+    "src/simulation.rs": {
+      "before": "f7dc49da62a63a230b2804491db71daf2ab79071ce7354828dbe3e0090a098cb",
+      "after": "e0732fdd210431201b4af921bd33a7a7ca4f9e010edb87d1344961c8343e2424"
+    },
+    "src/terrain.rs": {
+      "before": "a9364d207a8c61fab20c2445a60adbe14a2757e63c02c4a5ee16f08453ae2e3b",
+      "after": "dd1bf8e96ffdfaaf3d0f674e4309332acfe4b392f45e2634b80f595928d83f58"
+    },
+    "src/frontend/mod.rs": {
+      "before": "431b38615b8c080acc168a0256891c75810be3db14f3b656cd122227b9d93d2c",
+      "after": "fa53d86b8f0cc425b79275817424205d6a707dfc80bbd1f67b0ada2ebcc14cc0"
+    },
+    "src/frontend/scene.rs": {
+      "before": "b70c449a2da97fd7a232e22f4023cbff7bff38d51d2ba2bab1b960ecf1e44b66",
+      "after": "7d0994ab4f0487e0f0a1b07dace8c5b9947b8d9f3faef5b983889eae2d28a657"
+    },
+    "src/frontend/gameplay.rs": {
+      "before": "de84a16461cda0ba5dac529db45c4dc1cb15a5f2553bc578e52c29992c3918f6",
+      "after": "7046599d058aa94f9af8fb675d0bc5f419f5234f77818198b400661ff8a107c7"
+    },
+    "src/frontend/environment.rs": {
+      "before": "567967592779d95c4679a44b215af79e2499fb4f0759ef73dfb079a5c0c08f83",
+      "after": "f2098986e418e3ecc7f782ec504d357b3454896c76de06e9df42e4d610ed6c06"
+    },
+    "src/frontend/editor.rs": {
+      "before": "b3c87cb3f9d372a9147c2a90f132411b96ab751fd1d1698e8b50e397bdcaa944",
+      "after": "8c3b2d19f0980d264be8de1d738ba1fbae2b8f66120371b9f560237ea5882ec7"
+    },
+    "src/perf_large_map_tests.rs": {
+      "before": null,
+      "after": "267ff01b88f2eb066eb12444472221c42b6d5e36db58be87248a8f15d8a7f3cd"
+    }
+  }
+}
