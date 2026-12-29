@@ -32,6 +32,7 @@ jobs:
           python Online37/client.py
           python Online37/server.py
           (cd Online03 && go build -o ../server .)
+          python -m py_compile Online39/bench.py
           python Online39/setup.py
           python Online04/setup.py
           python Online13/setup.py
