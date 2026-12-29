@@ -90,7 +90,20 @@ def run(name,exe39,stride,groups=(4,),watch=0,lag=False,tls=False,limit=200):
    if c.poll() is None:c.kill();c.wait()
   if not tls:stop()
   time.sleep(.7)
-print('HOST39 cpu',len(os.sched_getaffinity(0)),Path('/sys/fs/cgroup/cpu.max').read_text().strip())
+print('HOST39 cpu',len(os.sched_getaffinity(0)))
+trial=run
+failures=[]
+def run(*a,**kw):
+ try:trial(*a,**kw)
+ except Exception:
+  import traceback
+  traceback.print_exc()
+  failures.append(a[0])
+  for f in (root/a[0]).glob("*/out"):
+   if 'test result: ok.' not in f.read_text(): print(f,f.read_text()[-450:])
+  if kw.get("tls"):
+   stop();boot(True)
+   tokens[:]=[request(i,'login')['Session'] for i in range(16)]
 run('baseline','debug39',1)
 run('stress','debug39',1,(2,3,4))
 run('sampled','debug39',20,(2,3,4))
@@ -99,8 +112,9 @@ run('combined','fast39',20,(2,3,4))
 try:
  boot(True);create()
  tokens=[request(i,'login')['Session'] for i in range(16)]
- for label,w,lag in [('solo',0,False),('tv4',4,False),('weak',4,True),('repeat',0,False)]:
+ for label,w,lag in [('solo',0,False),('tv4',4,False),('weak',4,True),('repeat',0,False),('tvRepeat',4,False)]:
   run(label,'fast39',20,watch=w,lag=lag,tls=True,limit=300)
 finally:
  if proc is not None:stop()
+assert not failures,failures
 print('PASS39')
