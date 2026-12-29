@@ -333,9 +333,18 @@ index a52d367..7128545 100644
          if v[1]!=0&&v[1]!=kind||v.last()==Some(&1)&&o.name.trim().is_empty(){continue}
          let class=lib.class_label(o);
 diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
-index 9944040..edcc177 100644
+index 9944040..17e82db 100644
 --- a/src/world/editor_catalog/workspace.rs
 +++ b/src/world/editor_catalog/workspace.rs
+@@ -389,7 +389,7 @@ impl Workspace{
+         let mut replacements=BTreeMap::new();
+         let hn=key(&self.state.grid,"header");
+         let scripts=["events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds"].map(|s|key(&self.state.grid,s));
+-        let mut allowed=["objects","header","description","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds"].map(|s|key(&self.state.grid,s)).to_vec();allowed.push(super::map_media::PLAYLIST.as_bytes().to_vec());allowed.extend([b"minimap.bmp".to_vec(),b"maptitle.bmp".to_vec(),b"maps/minimap.bmp".to_vec(),b"maps/maptitle.bmp".to_vec()]);
++        let mut allowed=["objects","header","description","defeat.messages","tiles","kingdominfo","diplomacy","events","actions","rules","forbidden.buildings","forbidden.units","forbidden.researches","forbidden.upgrades","initial.researches","objext","conv","otinventory","sounds"].map(|s|key(&self.state.grid,s)).to_vec();allowed.push(super::map_media::PLAYLIST.as_bytes().to_vec());allowed.extend([b"minimap.bmp".to_vec(),b"maptitle.bmp".to_vec(),b"maps/minimap.bmp".to_vec(),b"maps/maptitle.bmp".to_vec()]);
+         if original.files.keys().any(|k|!a.files.contains_key(k)&&!hpfs::editor_asset_member(k))||
+             a.files.keys().any(|k|!original.files.contains_key(k)&&!scripts.contains(k)&&!hpfs::editor_asset_member(k))||
+             changes.keys().any(|k|!allowed.contains(k)){
 @@ -1989,6 +1989,51 @@ mod group_transaction_tests{
          Workspace::open(next.bytes).unwrap()
      }
@@ -388,7 +397,7 @@ index 9944040..edcc177 100644
      fn editor_test06_mana_and_undo(){
          let mut doc=fixture();
          let original=doc.state.bytes.clone();
-@@ -3520,3 +3565,136 @@ impl Workspace{
+@@ -3520,3 +3565,155 @@ impl Workspace{
      for (field,v)in [(0,3u8),(1,3),(2,4)]{let n=w.propose_game_option(field,v,0).unwrap();w.commit(n)}
      assert_eq!(w.native_game_options().unwrap(),[3,3,4]);assert_eq!(w.state.mission.game_rules.game_type,0);assert_eq!(w.state.mission.game_rules.victory,0);
  }
@@ -524,4 +533,23 @@ index 9944040..edcc177 100644
 +        assert!(w.import_tzar_text(bad.as_bytes()).is_err());
 +    }
 +    assert_eq!(w.export_tzar_text().unwrap(),raw);
++}
++
++#[test]
++fn editor_test08_txt_defeat(){
++    let mut w=Workspace::open(super::newmap::create(64,"grass").unwrap()).unwrap();
++    w.commit(w.propose_defeat_message(3,"Trzy").unwrap());
++    w.commit(w.propose_defeat_message(8,"Osiem").unwrap());
++    let before=w.state.bytes.clone();
++    let raw=w.export_tzar_text().unwrap();
++    let txt=crate::assets::map_text(&raw).replace("Trzy","Zmiana 3");
++    assert!(txt.contains("@DEFEAT_MESSAGE3\r\nZmiana 3"));
++    w.commit(w.import_tzar_text(&crate::assets::map_bytes(&txt)).unwrap());
++    let next=w.propose_map_author("TEST08").unwrap();
++    let updated=Workspace::open(next.bytes).unwrap();
++    for (i,s) in updated.state.mission.script.defeat.iter().enumerate(){
++        assert_eq!(s.as_deref(),match i{2=>Some("Zmiana 3"),7=>Some("Osiem"),_=>None});
++    }
++    let prev=w.undo_preview().unwrap().unwrap();w.commit_undo(prev);
++    assert_eq!(w.state.bytes,before);
 +}
