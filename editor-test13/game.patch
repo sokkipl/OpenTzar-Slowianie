@@ -1,0 +1,177 @@
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 17e82db..e642543 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -217,6 +217,47 @@ fn same_object(a:&MapObject,b:&MapObject)->bool{
+         ==(b.id,b.class,b.owner,b.civilization,b.x,b.y,b.health,b.max_health,b.variant,b.flags)
+         && a.data==b.data && super::hero::same_identity(a,b)
+ }
++// Use the game's effective colour (invalid legacy bytes fall back to the owner).
++// Only an explicit colour change may displace another active kingdom.
++fn assign_player_colour(m: &MissionWorld, records: &mut [u8], owner: u8, requested: Option<u8>) -> crate::Result<()> {
++    let index = |id: u8| (id as usize - 1) * 152 + 66;
++    let colour = |id| m.color_slot(id).map(|i| i as u8 + 1).unwrap_or(id);
++    let old = colour(owner);
++    let mut target = requested.unwrap_or(old);
++    if !(1..=8).contains(&target) {
++        return Err("Nieprawidłowy kolor".into());
++    }
++    if requested.is_some() && (!m.kingdoms[owner as usize - 1].active || old == target) {
++        records[index(owner)] = target;
++        return Ok(());
++    }
++
++    let mut used = [false; 9];
++    let mut displaced = Vec::new();
++    for (id, _) in m.active_kingdoms().filter(|(id, _)| *id <= 8 && *id != owner) {
++        let c = colour(id);
++        if requested.is_some() && c == target {
++            displaced.push(id);
++        } else {
++            used[c as usize] = true;
++        }
++    }
++    let free = |used: &[bool; 9]| (1u8..=8).find(|&c| !used[c as usize]).ok_or("Brak wolnego koloru");
++    if requested.is_none() && used[target as usize] {
++        target = free(&used)?;
++    }
++    records[index(owner)] = target;
++    used[target as usize] = true;
++    // On a legacy map the old colour may still be in use, or several
++    // kingdoms may share the target. Leave unrelated conflicts untouched.
++    for id in displaced {
++        let c = if !used[old as usize] { old } else { free(&used)? };
++        records[index(id)] = c;
++        used[c as usize] = true;
++    }
++    Ok(())
++}
++
+ #[derive(Clone,Copy,Debug)]
+ pub enum PlayerEdit{Nation(u8),Active(bool),Color(u8),Team(u8),Computer(bool),Resources([u32;4]),Start([u16;2])}
+ #[derive(Clone,Copy,Debug)]
+@@ -589,9 +630,13 @@ impl Workspace{
+                     }
+                     PlayerEdit::Active(v)=>{
+                         if owns&&!v{return Err("Gracz ma obiekty".into());}
++                        let activating = v && p[64] == 0;
+                         p[64]=u8::from(v);
++                        if activating {
++                            assign_player_colour(&s.mission, &mut bytes, owner, None)?;
++                        }
+                     }
+-                    PlayerEdit::Color(v)=>{if !(1..=8).contains(&v){return Err("Nieprawidłowy kolor".into());}p[66]=v;}
++                    PlayerEdit::Color(v)=>assign_player_colour(&s.mission, &mut bytes, owner, Some(v))?,
+                     PlayerEdit::Team(v)=>{if v>4{return Err("Nieprawidłowa drużyna".into());}p[67]=v;}
+                     PlayerEdit::Computer(v)=>{p[122]=u8::from(v);p[121]=if v{3}else{0};}
+                     PlayerEdit::Resources(v)=>{for (i,n) in v.iter().enumerate(){p[68+4*i..72+4*i].copy_from_slice(&n.to_le_bytes());}}
+@@ -2797,6 +2842,16 @@ impl Workspace {
+         let mut ids=std::collections::BTreeSet::new();
+         let mut out=vec![];
+         if !m.kingdoms.iter().any(|k|k.active){out.push("Brak aktywnych królestw".into())}
++        let mut first = [None; 8];
++        for (id, _) in m.active_kingdoms() {
++            if let Some(slot) = m.color_slot(id) {
++                if let Some(other) = first[slot] {
++                    out.push(format!("G{other} i G{id} mają ten sam kolor ({}). Zmień kolor jednego z graczy.", slot + 1));
++                } else {
++                    first[slot] = Some(id);
++                }
++            }
++        }
+         // Native editor resource 10188/10189: warn about the minimum
+         // kingdoms and forces. Advisory only: never prevent saving a draft.
+         if m.kingdoms.iter().filter(|k|k.active).count()<2{out.push("Przynajmniej dwa królestwa muszą być aktywne.".into())}
+@@ -3717,3 +3772,92 @@ fn editor_test08_txt_defeat(){
+     let prev=w.undo_preview().unwrap().unwrap();w.commit_undo(prev);
+     assert_eq!(w.state.bytes,before);
+ }
++
++#[cfg(test)]
++mod colour_tests {
++    use super::*;
++    fn map() -> Workspace {
++        Workspace::open(crate::world::editor_catalog::newmap::create(64, "grass").unwrap()).unwrap()
++    }
++    fn edit(w: &mut Workspace, owner: u8, change: PlayerEdit) {
++        let lib = ObjectLibrary {
++            icons: Default::default(), sounds: Default::default(), attributes: Default::default(),
++            images: Default::default(), locale: Default::default(), objects: Default::default(),
++            trunks: 0, shrubs: 0, masks: Default::default(), frames: Default::default(),
++            footprints: Default::default(),
++        };
++        let next = w.propose(Edit::Player { owner, change }, &lib).unwrap();
++        w.commit(next.state);
++    }
++    fn slots(w: &Workspace) -> Vec<usize> {
++        let c = Container::from_bytes(w.state.bytes.clone()).unwrap();
++        let m = MissionWorld::read(&c, &w.state.grid).unwrap();
++        m.active_kingdoms().map(|(id, _)| m.color_slot(id).unwrap()+1).collect()
++    }
++    fn records(w: &Workspace) -> Vec<u8> {
++        data(&hpfs::read(&w.state.bytes).unwrap(), &key(&w.state.grid,"kingdominfo")).unwrap().to_vec()
++    }
++    #[test]
++    fn editor_test13_swap_and_history() {
++        let mut w = map();
++        let initial = w.state.bytes.clone();
++        let mut expected = records(&w);
++        expected.swap(66, 152+66);
++        edit(&mut w, 1, PlayerEdit::Color(2));
++        assert_eq!(records(&w), expected);
++        assert_eq!(slots(&w), [2,1]);
++        w.commit_undo(w.undo_preview().unwrap().unwrap());
++        assert_eq!(initial, w.state.bytes);
++        assert!(!w.can_undo());
++        w.commit_redo(w.redo_preview().unwrap().unwrap());
++        assert_eq!(slots(&w), [2,1]);
++    }
++    #[test]
++    fn editor_test13_activation() {
++        let mut w = map();
++        edit(&mut w, 1, PlayerEdit::Color(3));
++        assert_eq!(slots(&w), [3,2]);
++        edit(&mut w, 3, PlayerEdit::Active(true));
++        assert_eq!(slots(&w), [3,2,1]);
++        edit(&mut w, 4, PlayerEdit::Color(2));
++        assert_eq!(slots(&w), [3,2,1]);
++        edit(&mut w, 4, PlayerEdit::Active(true));
++        assert_eq!(slots(&w), [3,2,1,4]);
++        edit(&mut w, 3, PlayerEdit::Active(false));
++        assert_eq!(slots(&w), [3,2,4]);
++    }
++    #[test]
++    fn editor_test13_eight_players() {
++        let mut w = map();
++        for n in 3..=8 { edit(&mut w, n, PlayerEdit::Active(true)); }
++        let mut expected: Vec<_> = (1..=8).collect();
++        for i in 0..8 {
++            for _ in 0..8 {
++                let target = expected[i] % 8 + 1;
++                let other = expected.iter().position(|&n| n == target).unwrap();
++                expected.swap(i, other);
++                edit(&mut w, i as u8+1, PlayerEdit::Color(target as u8));
++                assert_eq!(slots(&w), expected);
++            }
++        }
++    }
++    #[test]
++    fn editor_test13_legacy_advisory() {
++        let mut w = map();
++        for n in 3..=6 { edit(&mut w, n, PlayerEdit::Active(true)); }
++        let mut old = records(&w);
++        for (i,c) in [0,1,4,4,6,6].into_iter().enumerate() { old[i*152+66] = c; }
++        let raw = hpfs::rewrite(&w.state.bytes, &BTreeMap::from([(key(&w.state.grid,"kingdominfo"),old.clone())])).unwrap();
++        let mut w = Workspace::open(raw.clone()).unwrap();
++        let report = w.audit_editor(None).unwrap();
++        assert!(report.iter().any(|s| s.contains("G1 i G2 mają ten sam kolor")));
++        assert_eq!(w.state.bytes, raw);
++        assert!(!w.can_undo());
++        edit(&mut w, 1, PlayerEdit::Team(2));
++        old[67] = 2;
++        assert_eq!(records(&w), old);
++        edit(&mut w, 1, PlayerEdit::Color(4));
++        assert_eq!(slots(&w), [4,1,2,3,6,6]);
++        assert_eq!(w.audit_editor(None).unwrap().iter().filter(|s| s.contains("ten sam kolor")).count(), 1);
++    }
++}
