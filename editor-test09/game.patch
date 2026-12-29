@@ -1,0 +1,146 @@
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 3b33d4b..ddcdf90 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1079,10 +1079,13 @@ pub fn create_conversation(owner:isize,speakers:&[(u16,String)])->Dialog<(String
+     Dialog::Accepted((name,lines))
+ }
+ pub(super) fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<String>)->Dialog<usize>{
+-    if choices.is_empty(){return Dialog::Unavailable;}
++    campaign_combo_at(owner,title,label,choices,0)
++}
++fn campaign_combo_at(owner:isize,title:&str,label:&str,choices:Vec<String>,selected:usize)->Dialog<usize>{
++    if selected>=choices.len(){return Dialog::Unavailable;}
+     let mut f=Form{title:title.into(),w:360,h:82,controls:vec![]};
+     f.label([8,8,344,10],label);
+-    f.add(6200,[8,22,344,130],"",Kind::Combo(choices,0));
++    f.add(6200,[8,22,344,130],"",Kind::Combo(choices,selected));
+     f.buttons([242,60,50,14],[302,60,50,14]);
+     match show(owner,f){
+         Dialog::Accepted(v) if v.len()==1=>Dialog::Accepted(v[0]as usize),
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index 31f8f68..ff06043 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -9,31 +9,51 @@ struct Wizard<'a>{owner:isize,title:&'a str,w:&'a Workspace,rect:Option<[u16;4]>
+ impl Wizard<'_>{
+     fn text(&self,label:&str,old:&str,multi:bool)->Result<Option<String>>{value(campaign_text(self.owner,self.title,label,old,multi))}
+     fn pick(&self,label:&str,items:Vec<String>)->Result<Option<usize>>{if items.is_empty(){return Err("Brak dostępnych opcji".into())};value(campaign_combo(self.owner,self.title,label,items))}
++    fn pick_at(&self,label:&str,items:Vec<String>,index:usize)->Result<Option<usize>>{
++        if index>=items.len(){return Err("Brak bieżącej wartości na liście. Anulowano bez zmian.".into())}
++        value(super::super::campaign_combo_at(self.owner,self.title,label,items,index))
++    }
++    fn choice_at(&self,label:&str,items:&[&str],index:usize)->Result<Option<usize>>{
++        self.pick_at(label,items.iter().map(|s|s.to_string()).collect(),index)
++    }
+     fn choice(&self,label:&str,items:&[&str])->Result<Option<usize>>{value(choices(self.owner,self.title,label,items))}
+     fn number<T:std::str::FromStr+ToString>(&self,label:&str,old:T)->Result<Option<T>> where T::Err:std::error::Error+Send+Sync+'static{Ok(Some(match self.text(label,&old.to_string(),false)?{Some(s)=>s.trim().parse()?,None=>return Ok(None)}))}
+-    fn flag(&self,label:&str,old:bool)->Result<Option<bool>>{Ok(self.choice(&format!("{label} • obecnie {}",if old{"tak"}else{"nie"}),&["Nie","Tak"])?.map(|i|i==1))}
+-    fn mask(&self,old:u16)->Result<Option<u16>>{let s=(1..=8).filter(|p|old&(1<<(p-1))!=0).map(|p|p.to_string()).collect::<Vec<_>>().join(",");let Some(v)=self.text("Królestwa G1–G8, numery oddzielone przecinkiem",&s,false)?else{return Ok(None)};let mut result=0;for id in id_list(&v)?{if !(1..=8).contains(&id){return Err("Nieprawidłowy numer królestwa".into())}result|=1<<(id-1)}Ok(Some(result))}
+-    fn class(&self,old:u16,groups:bool)->Result<Option<u16>>{
++    fn flag(&self,label:&str,old:bool)->Result<Option<bool>>{Ok(self.choice_at(&format!("{label} • obecnie {}",if old{"tak"}else{"nie"}),&["Nie","Tak"],old as usize)?.map(|i|i==1))}
++    fn mask(&self,old:u16)->Result<Option<u16>>{let s=(1..=8).filter(|p|old&(1<<(p-1))!=0).map(|p|p.to_string()).collect::<Vec<_>>().join(",");let Some(v)=self.text("Królestwa G1–G8, numery oddzielone przecinkiem",&s,false)?else{return Ok(None)};if v==s&&old!=0{return Ok(Some(old))}let mut result=0;for id in id_list(&v)?{if !(1..=8).contains(&id){return Err("Nieprawidłowy numer królestwa".into())}result|=1<<(id-1)}Ok(Some(result))}
++    fn class(&self,old:u16,existing:bool)->Result<Option<u16>>{
+         let mut list=retzar::world::editor_catalog::class_catalog().into_iter().filter(|c|c.id>0&&!c.key.is_empty()&&!c.key.starts_with("not used")).map(|c|(c.id as u16,c.key)).collect::<Vec<_>>();
+-        if groups{list.splice(0..0,[(script::any::OBJECT,"Dowolny obiekt".into()),(script::any::UNIT,"Dowolna jednostka".into()),(script::any::MILITARY,"Wojsko".into()),(script::any::BUILDING,"Budynki".into()),(script::any::MAJOR,"Główne obiekty".into())]);}
+-        Ok(self.pick(&format!("Klasa • obecnie {old}"),list.iter().map(|(i,k)|format!("{i} • {k}")).collect())?.map(|i|list[i].0))
++        {list.splice(0..0,[(script::any::OBJECT,"Dowolny obiekt".into()),(script::any::UNIT,"Dowolna jednostka".into()),(script::any::MILITARY,"Wojsko".into()),(script::any::BUILDING,"Budynki".into()),(script::any::MAJOR,"Główne obiekty".into())]);}
++        if existing&&!list.iter().any(|(id,_)|*id==old){list.push((old,"Bieżąca klasa".into()));}
++        let index=if existing{list.iter().position(|(id,_)|*id==old).ok_or("Brak bieżącej klasy")?}else{0};
++        Ok(self.pick_at(&format!("Klasa • obecnie {old}"),list.iter().map(|(i,k)|format!("{i} • {k}")).collect(),index)?.map(|i|list[i].0))
+     }
+     fn selector(&self,old:Option<&Selector>)->Result<Option<Selector>>{
+-        let old=old.cloned().unwrap_or_default();let mode=match self.choice(&format!("Wybór obiektów • obecnie {}",if old.by_class{"według klasy"}else{"według ID"}),&["Dowolny z listy ID","Wszystkie z listy ID","Klasa — co najmniej","Klasa — co najwyżej"])?{Some(i)=>i,None=>return Ok(None)};
+-        let mut s=Selector{by_class:mode>=2,all:mode==1,at_most:mode==3,..Default::default()};
+-        if mode<2{let ids=if old.ids.is_empty(){self.selected}else{&old.ids};let Some(t)=self.text("ID obiektów, rozdzielone przecinkiem",&ids_text(ids)?,false)?else{return Ok(None)};s.ids=id_list(&t)?}
+-        else{let Some(class)=self.class(old.class,true)?else{return Ok(None)};s.class=class;let Some(mask)=self.mask(old.kingdoms.max(1))?else{return Ok(None)};s.kingdoms=mask;let Some(t)=self.text("Wymagana liczba lub wyrażenie",if old.count.is_empty(){"1"}else{&old.count},false)?else{return Ok(None)};s.count=t;}
++        let editing=old.is_some();
++        let old=old.cloned().unwrap_or_default();
++        let index=if old.by_class{2+old.at_most as usize}else{old.all as usize};
++        let mode=match self.choice_at(&format!("Wybór obiektów • obecnie {}",if old.by_class{"według klasy"}else{"według ID"}),&["Dowolny z listy ID","Wszystkie z listy ID","Klasa — co najmniej","Klasa — co najwyżej"],index)?{Some(i)=>i,None=>return Ok(None)};
++        // Retain inactive WMP fields while editing within the same selection mode.
++        let mut s=if old.by_class==(mode>=2){old.clone()}else{Selector::default()};
++        s.by_class=mode>=2;
++        if s.by_class{s.at_most=mode==3}else{s.all=mode==1}
++        if mode<2{let ids=if old.ids.is_empty()&&(!editing||old.by_class){self.selected}else{&old.ids};let Some(t)=self.text("ID obiektów, rozdzielone przecinkiem",&ids_text(ids)?,false)?else{return Ok(None)};if !editing||old.by_class||!old.ids.is_empty()||!t.trim().is_empty(){s.ids=id_list(&t)?}}
++        else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};s.class=class;let Some(mask)=self.mask(if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};s.kingdoms=mask;let Some(t)=self.text("Wymagana liczba lub wyrażenie",if !old.by_class&&old.count.is_empty(){"1"}else{&old.count},false)?else{return Ok(None)};s.count=t;}
+         Ok(Some(s))
+     }
+     fn area(&self,old:Option<&Area>)->Result<Option<Area>>{
+         let old=old.cloned().unwrap_or_else(||Area{rect:self.rect.unwrap_or([0,0,0,0]).map(|v|v as i16),..Default::default()});
+-        let mode=match self.choice(&format!("Obszar • obecnie {}",if old.around{"wokół obiektu"}else{"prostokąt"}),&["Prostokąt: współrzędne","Wokół obiektu: ID i promień"])?{Some(i)=>i,None=>return Ok(None)};
+-        if mode==1{let Some(id)=self.number("ID obiektu centralnego",if old.object==0{self.selected.first().copied().unwrap_or(0)}else{old.object})?else{return Ok(None)};let Some(r)=self.text("Promień (liczba pól lub wyrażenie)",if old.radius.is_empty(){"0"}else{&old.radius},false)?else{return Ok(None)};return Ok(Some(Area{around:true,object:id,radius:r,..Default::default()}))}
+-        let default=old.rect.iter().map(i16::to_string).collect::<Vec<_>>().join(",");let Some(t)=self.text("x1,y1,x2,y2 (włącznie)",&default,false)?else{return Ok(None)};let vals=t.split(',').map(|v|v.trim().parse::<i16>()).collect::<std::result::Result<Vec<_>,_>>()?;let rect=vals.try_into().map_err(|_|"Wymagane cztery współrzędne")?;Ok(Some(Area{rect,..Default::default()}))
++        let mode=match self.choice_at(&format!("Obszar • obecnie {}",if old.around{"wokół obiektu"}else{"prostokąt"}),&["Prostokąt: współrzędne","Wokół obiektu: ID i promień"],old.around as usize)?{Some(i)=>i,None=>return Ok(None)};
++        if mode==1{let Some(id)=self.number("ID obiektu centralnego",if !old.around&&old.object==0{self.selected.first().copied().unwrap_or(0)}else{old.object})?else{return Ok(None)};let Some(r)=self.text("Promień (liczba pól lub wyrażenie)",if !old.around&&old.radius.is_empty(){"0"}else{&old.radius},false)?else{return Ok(None)};return Ok(Some(Area{around:true,object:id,radius:r,..old}))}
++        let default=old.rect.iter().map(i16::to_string).collect::<Vec<_>>().join(",");let Some(t)=self.text("x1,y1,x2,y2 (włącznie)",&default,false)?else{return Ok(None)};let vals=t.split(',').map(|v|v.trim().parse::<i16>()).collect::<std::result::Result<Vec<_>,_>>()?;let rect=vals.try_into().map_err(|_|"Wymagane cztery współrzędne")?;Ok(Some(Area{rect,around:false,..old}))
++    }
++    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice_at("Zasobnik",&["Wskazany obiekt","Klasa i królestwa"],old.by_class as usize)?else{return Ok(None)};if i==0{let Some(id)=self.number("ID zasobnika",old.object)?else{return Ok(None)};Ok(Some(Holder{by_class:false,object:id,..old}))}else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};let Some(kingdoms)=self.mask(if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,..old}))}}
++    fn asset(&self,label:&str,kind:usize,old:&str)->Result<Option<String>>{let mut items=self.w.story_assets()?[kind].clone();if !items.iter().any(|a|a.is_empty()){items.insert(0,String::new())}if !old.is_empty()&&!items.iter().any(|a|a==old){items.push(old.into())}let index=items.iter().position(|s|s==old).unwrap_or(0);Ok(self.pick_at(&format!("{label} • obecnie {old}"),items.iter().map(|s|if s.is_empty(){"Brak".into()}else{s.clone()}).collect(),index)?.map(|i|items[i].clone()))}
++    fn reference(&self,label:&str,old:&str,mut items:Vec<String>)->Result<Option<String>>{
++        if old.is_empty(){return Ok(self.pick(label,items.clone())?.map(|i|items[i].clone()))}
++        if !items.iter().any(|s|s==old){items.push(old.into())}
++        let index=items.iter().position(|s|s==old).ok_or("Brak odwołania")?;
++        Ok(self.pick_at(&format!("{label} • obecnie {old}"),items.clone(),index)?.map(|i|items[i].clone()))
+     }
+-    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice("Zasobnik",&["Wskazany obiekt","Klasa i królestwa"])?else{return Ok(None)};if i==0{let Some(id)=self.number("ID zasobnika",old.object)?else{return Ok(None)};Ok(Some(Holder{object:id,..Default::default()}))}else{let Some(class)=self.class(old.class,true)?else{return Ok(None)};let Some(kingdoms)=self.mask(old.kingdoms.max(1))?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,object:0}))}}
+-    fn asset(&self,label:&str,kind:usize,old:&str)->Result<Option<String>>{let mut items=self.w.story_assets()?[kind].clone();if !items.iter().any(|a|a.is_empty()){items.insert(0,String::new())}if !old.is_empty()&&!items.iter().any(|a|a==old){items.push(old.into())}Ok(self.pick(&format!("{label} • obecnie {old}"),items.iter().map(|s|if s.is_empty(){"Brak".into()}else{s.clone()}).collect())?.map(|i|items[i].clone()))}
+-    fn reference(&self,label:&str,old:&str,items:Vec<String>)->Result<Option<String>>{Ok(self.pick(&format!("{label} • obecnie {old}"),items.clone())?.map(|i|items[i].clone()))}
+ }
+ macro_rules! get {($e:expr)=>{match $e?{Some(v)=>v,None=>return Ok(None)}}}
+ fn event_value(z:&Wizard<'_>,kind:u16,old:Option<&Event>)->Result<Option<Event>>{
+@@ -51,28 +71,38 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+     Ok(Some(match kind{
+         0=>{let (t,p)=match old{Some(AddQuest{text,portrait})=>(text.as_str(),portrait.as_str()),_=>("","")};AddQuest{text:get!(z.text("Treść celu",t,true)),portrait:get!(z.asset("Portret celu",0,p))}},
+         1=>RemoveQuest(get!(z.reference("Cel do usunięcia",simple,ref_actions(|a|matches!(a,AddQuest{..}))))),
+-        2=>{let (f,t,flags)=match old{Some(Diplomacy{from,to,flags})=>(*from,*to,*flags),_=>(1,2,0x1000_0000)};Diplomacy{from:get!(z.number("Królestwo składające ofertę",f)),to:get!(z.number("Królestwo docelowe",t)),flags:[0x1000_0000,0x2000_0000,0x4000_0000][get!(z.choice(&format!("Relacja, obecnie {flags:#x}"),&["Wojna","Neutralność","Sojusz"]))]}},
++        2=>{let (f,t,flags)=match old{Some(Diplomacy{from,to,flags})=>(*from,*to,*flags),_=>(1,2,0x1000_0000)};Diplomacy{from:get!(z.number("Królestwo składające ofertę",f)),to:get!(z.number("Królestwo docelowe",t)),flags:{
++            let codes=[0x1000_0000,0x2000_0000,0x4000_0000];
++            let index=codes.iter().position(|v|*v==flags).ok_or("Nieznany kod relacji. Anulowano bez zmian.")?;
++            codes[get!(z.choice_at(&format!("Relacja, obecnie {flags:#x}"),&["Wojna","Neutralność","Sojusz"],index))]
++        }}},
+         3=>Owner(get!(z.selector(os)),get!(z.number("Nowy właściciel 0–10 (9 Ratunek, 10 Natura)",match old{Some(Owner(_,n))=>*n,_=>1}))),
+         4=>SetProperty(get!(z.selector(os)),get!(z.text("Wyrażenie na obiektach, np. $health=$maxhealth/2",match old{Some(SetProperty(_,s))=>s,_=>"$health=100"},false))),
+-        5=>Expression(get!(z.text("Wyrażenia i przypisania; wiele instrukcji oddziel średnikiem",if simple.is_empty(){"$zmienna=1"}else{simple},false))),
++        5=>Expression(get!(z.text("Wyrażenia i przypisania; wiele instrukcji oddziel średnikiem",if old.is_none(){"$zmienna=1"}else{simple},false))),
+         6=>{let (init,down)=match old{Some(SetTimer{init,countdown})=>(init.as_str(),*countdown),_=>("0",false)};SetTimer{init:get!(z.text("Wartość początkowa zegara w ms (wyrażenie)",init,false)),countdown:get!(z.flag("Odliczanie do zera",down))}},
+         7=>StopTimer(get!(z.reference("Zegar do zatrzymania",simple,ref_actions(|a|matches!(a,SetTimer{..}))))),
+         8|9=>{let(m,t)=match old{Some(Lose(m,t)|Win(m,t))=>(*m,t.as_str()),_=>(1,"")};let m=get!(z.mask(m));let t=get!(z.text("Tekst wyniku (opcjonalny)",t,true));if kind==8{Lose(m,t)}else{Win(m,t)}},
+         10=>KeepRule,
+-        11=>{let name=if simple.is_empty(){""}else{simple.trim_start_matches("MAPS\\").trim_start_matches("maps/").trim_end_matches(".wmp")};LoadMap(format!("MAPS\\{}.wmp",get!(z.text("Nazwa następnej misji bez rozszerzenia",name,false))))},
++        11=>{let name=if simple.is_empty(){""}else{simple.trim_start_matches("MAPS\\").trim_start_matches("maps/").trim_end_matches(".wmp")};let entered=get!(z.text("Nazwa następnej misji bez rozszerzenia",name,false));
++            if old.is_some()&&entered==name{LoadMap(simple.into())}else{LoadMap(format!("MAPS\\{}.wmp",entered))}},
+         12=>LockView(get!(z.text("Czas blokady w milisekundach",match old{Some(LockView(t,_))=>t,_=>"1500"},false)),get!(z.area(oa))),
+         13=>{
+             let t=get!(z.text("Treść linii komunikatu",simple,true));
+             let m=get!(z.mask(match old{Some(ChatTo(m,_))=>*m,_=>255}));
+-            if m==255{Chat(t)}else{ChatTo(m,t)}
++            if m==255&&!matches!(old,Some(ChatTo(255,_))){Chat(t)}else{ChatTo(m,t)}
+         },
+         14=>{let(t,i,s,m,time,c)=match old{Some(Story{text,image,sound,music,time,close})=>(text.as_str(),image.as_str(),sound.as_str(),music.as_str(),time.as_str(),*close),_=>("","","","","0",false)};Story{text:get!(z.text("Tekst narracji",t,true)),image:get!(z.asset("Grafika",0,i)),sound:get!(z.asset("Głos",1,s)),music:get!(z.asset("Muzyka",2,m)),time:get!(z.text("Czas w milisekundach",time,false)),close:get!(z.flag("Automatycznie zamknij",c))}},
+         15=>{let(t,i,n)=match old{Some(Message{text,image,title})=>(text.as_str(),image.as_str(),title.as_str()),_=>("","","OpenTzar")};Message{text:get!(z.text("Komunikat",t,true)),image:get!(z.asset("Grafika komunikatu",0,i)),title:get!(z.text("Tytuł komunikatu",n,false))}},
+-        16=>{let(c,n,o,r)=match old{Some(Spawn{class,count,owner,civilization,..})=>(*class,count.as_str(),*owner,*civilization),_=>(3,"1",1,1)};let owner=get!(z.number("Właściciel 0–10 (9 Ratunek, 10 Natura)",o));let civilization=get!(z.number("ID nacji (0 domyślna, 1 Europa, 2 Arabia, 3 Azja, 4 Słowianie)",r));let choices=retzar::world::editor_catalog::class_catalog().into_iter().filter(|v|retzar::world::editor_catalog::templates::script_spawn_supported(v.id,owner,civilization)).collect::<Vec<_>>();let idx=get!(z.pick(&format!("Klasa (obecnie {c})"),choices.iter().map(|v|format!("{} • {}",v.id,v.key)).collect()));if choices[idx].id==retzar::world::class::ITEM_SOUL&&!super::super::super::file_dialog::confirm(z.owner,"Utworzony przedmiot duszy nie jest powiązany z żadną jednostką. Nie ma efektu schwytanej duszy. Kontynuować?"){return Ok(None)}Spawn{class:choices[idx].id as u16,count:get!(z.text("Liczba obiektów lub wyrażenie",n,false)),owner,area:get!(z.area(oa)),civilization}},
++        16=>{let(c,n,o,r)=match old{Some(Spawn{class,count,owner,civilization,..})=>(*class,count.as_str(),*owner,*civilization),_=>(3,"1",1,1)};let owner=get!(z.number("Właściciel 0–10 (9 Ratunek, 10 Natura)",o));let civilization=get!(z.number("ID nacji (0 domyślna, 1 Europa, 2 Arabia, 3 Azja, 4 Słowianie)",r));let choices=retzar::world::editor_catalog::class_catalog().into_iter().filter(|v|retzar::world::editor_catalog::templates::script_spawn_supported(v.id,owner,civilization)).collect::<Vec<_>>();let index=if old.is_some()&&owner==o&&civilization==r{
++            choices.iter().position(|v|v.id as u16==c).ok_or("Bieżąca klasa jest niedostępna. Anulowano bez zmian.")?
++        }else if old.is_some(){choices.iter().position(|v|v.id as u16==c).unwrap_or(0)}else{0};
++        let idx=get!(z.pick_at(&format!("Klasa (obecnie {c})"),choices.iter().map(|v|format!("{} • {}",v.id,v.key)).collect(),index));if choices[idx].id==retzar::world::class::ITEM_SOUL&&!super::super::super::file_dialog::confirm(z.owner,"Utworzony przedmiot duszy nie jest powiązany z żadną jednostką. Nie ma efektu schwytanej duszy. Kontynuować?"){return Ok(None)}Spawn{class:choices[idx].id as u16,count:get!(z.text("Liczba obiektów lub wyrażenie",n,false)),owner,area:get!(z.area(oa)),civilization}},
+         17=>UnlockView,
+-        18=>{let code=match old{Some(Order(_,_,n))=>*n,_=>1};let n=[0,1,2,3,5,6,7,8,9,4,10,11,12][get!(z.choice(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"]))];if matches!(n,4|10..=12)&&!super::super::super::file_dialog::confirm(z.owner,"Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?"){return Ok(None)}let sel=if let Some(empty)=os.filter(|s|!s.by_class&&s.ids.is_empty()){
++        18=>{let code=match old{Some(Order(_,_,n))=>*n,_=>1};let codes=[0,1,2,3,5,6,7,8,9,4,10,11,12];
++        let index=if old.is_none(){0}else{codes.iter().position(|v|*v==code).ok_or("Nieznany rozkaz. Anulowano bez zmian.")?};
++        let n=codes[get!(z.choice_at(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"],index))];if matches!(n,4|10..=12)&&!super::super::super::file_dialog::confirm(z.owner,"Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?"){return Ok(None)}let sel=if let Some(empty)=os.filter(|s|!s.by_class&&s.ids.is_empty()){
+             match get!(z.choice("Oryginalny rozkaz nie ma odbiorców",&["Zachowaj pustą listę","Wskaż odbiorców"])){
+-                0=>empty.clone(),_=>get!(z.selector(os)),
++                0=>empty.clone(),_=>get!(z.selector(None)),
+             }
+         }else{get!(z.selector(os))};
+         Order(sel,get!(z.area(oa)),n)},
+@@ -80,7 +110,7 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+         20=>Conversation(get!(z.reference("Wybierz rozmowę",simple,z.w.state.mission.conversations.iter().map(|c|c.name.clone()).collect()))),
+         21=>Destroy(get!(z.selector(os))),22=>Explore(get!(z.area(oa)),get!(z.text("Czas odkrycia w milisekundach",match old{Some(Explore(_,t))=>t,_=>"10000"},false))),23=>Appear(get!(z.selector(os))),
+         24=>{let(k,a,b)=match old{Some(Status{kingdom,cannot_win,cannot_lose})=>(*kingdom,*cannot_win,*cannot_lose),_=>(1,false,false)};Status{kingdom:get!(z.number("Królestwo G1–G8",k)),cannot_win:get!(z.flag("Zablokuj zwycięstwo",a)),cannot_lose:get!(z.flag("Zablokuj porażkę",b))}},
+-        25=>Lock(get!(z.selector(os)),get!(z.flag("Odblokuj (Nie = zablokuj)",matches!(old,Some(Lock(_,true)))))),26=>Erase(get!(z.selector(os))),27=>Delay(get!(z.text("Czas pauzy w milisekundach",if simple.is_empty(){"1000"}else{simple},false))),_=>return Err("Nieznany typ akcji".into())}))
++        25=>Lock(get!(z.selector(os)),get!(z.flag("Odblokuj (Nie = zablokuj)",matches!(old,Some(Lock(_,true)))))),26=>Erase(get!(z.selector(os))),27=>Delay(get!(z.text("Czas pauzy w milisekundach",if old.is_none(){"1000"}else{simple},false))),_=>return Err("Nieznany typ akcji".into())}))
+ }
+ pub fn events(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16])->Result<Option<State>>{
+     let z=Wizard{owner,title:"Zdarzenia mapy",w,rect,selected:ids};let es=&w.state.mission.script.events;let mut list=vec!["Nowe zdarzenie…".into()];list.extend(es.iter().map(|e|format!("{} • {}",e.name,EVENTS[(full_edit::event_kind(&e.value)-1000)as usize])));let i=get!(z.pick("Dodaj zdarzenie lub edytuj istniejące",list));let (name,kind,old)=if i==0{let k=get!(z.choice("Typ zdarzenia",&EVENTS));let n=get!(z.text("Nazwa, litery ASCII/cyfry/podkreślenie",&format!("zdarzenie_{}",es.len()+1),false));(n,1000+k as u16,None)}else{let v=&es[i-1];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(true,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywane zdarzenie?"){return Ok(None)}return Ok(Some(w.propose_delete_named(true,&v.name)?))};(v.name.clone(),full_edit::event_kind(&v.value),Some(&v.value))};let v=get!(event_value(&z,kind,old));if old==Some(&v){return Ok(None)}Ok(Some(w.propose_full_event(name.trim(),v)?))

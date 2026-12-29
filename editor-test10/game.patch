@@ -1,0 +1,244 @@
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index ff06043..6d90530 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -6,6 +6,45 @@ use retzar::world::editor_catalog::triggers::full_edit;
+ const ACTIONS:[&str;28]=["Dodaj cel misji","Usuń cel misji","Zmień dyplomację","Przekaż obiekty","Ustaw właściwość / wyrażenie obiektu","Wykonaj wyrażenie","Uruchom zegar","Zatrzymaj zegar","Porażka królestw","Zwycięstwo królestw","Powtarzaj regułę","Przejdź do misji","Zablokuj kamerę","Wiadomość na mapie","Ekran historii","Okno komunikatu","Utwórz obiekty","Odblokuj kamerę","Wydaj rozkaz","Przesuń kamerę","Uruchom rozmowę","Zniszcz obiekty","Odkryj obszar","Ujawnij obiekty","Ustaw możliwość wygranej / porażki","Zablokuj lub odblokuj obiekty","Usuń bez śmierci","Pauza między akcjami"];
+ const EVENTS:[&str;8]=["Obiekty istnieją","Obiekty zniszczone","Obiekty w zasobniku","Wyjście z zasobnika (oryginalnie zawsze fałsz)","Obiekty w obszarze","Porażka królestw","Zwycięstwo królestw","Warunek właściwości obiektu"];
+ struct Wizard<'a>{owner:isize,title:&'a str,w:&'a Workspace,rect:Option<[u16;4]>,selected:&'a [u16]}
++// Polish TzarEdit dialogs 249/251 use bits 8 (Rescue) and 9 (Nature).
++// Dialog 258 and the outcome/chat masks still refer only to G1..G8.
++#[derive(Clone,Copy)]
++enum FilterKind { Objects, Losses, Holder }
++impl FilterKind {
++    fn label(self)->&'static str {
++        match self {
++            Self::Objects=>"Właściciele 1–8, 9 Ratunek, 10 Natura. Przecinki, wszyscy lub nikt.\r\nGra przy wyborze według klasy sprawdza tylko 1–8. Dla 9 i 10 użyj ID.",
++            Self::Losses=>"Straty graczy 1–8, 9 Ratunek, 10 Natura.\r\nPodaj numery lub nazwy po przecinku, wszyscy albo nikt.",
++            Self::Holder=>"Zasobnik gracza 1–8, 9 Ratunek, 10 Natura.\r\nNumery lub nazwy po przecinku, wszyscy albo bez filtra.",
++        }
++    }
++    fn zero(self)->&'static str {
++        if matches!(self,Self::Holder){"bez filtra"}else{"nikt"}
++    }
++    fn describe(self,bits:u16)->String {
++        if bits==0{return self.zero().into()}
++        (1..=16).filter(|n|bits&(1<<(n-1))!=0)
++            .map(|n|match n {9=>"Ratunek".into(),10=>"Natura".into(),_=>n.to_string()})
++            .collect::<Vec<_>>().join(", ")
++    }
++    fn parse(self,text:&str)->Result<u16>{
++        let input=text.trim().to_ascii_lowercase();
++        if input=="wszyscy"{return Ok(0x03ff)}
++        if input==self.zero(){return Ok(0)}
++        let mut bits=0u16;
++        for token in input.split(|c:char|c==','||c.is_whitespace()).filter(|t|!t.is_empty()){
++            let n=match token {
++                "ratunek"=>9,"natura"=>10,
++                _=>token.strip_prefix('g').unwrap_or(token).parse::<u16>()
++                    .map_err(|_|"Podaj właściciela 1–10, Ratunek lub Natura")?,
++            };
++            if !(1..=10).contains(&n){return Err("Dozwoleni właściciele to 1–10".into())}
++            bits|=1<<(n-1);
++        }
++        if bits==0{return Err("Wybierz właścicieli lub wpisz jawnie opcję wyłączenia".into())}
++        Ok(bits)
++    }
++}
+ impl Wizard<'_>{
+     fn text(&self,label:&str,old:&str,multi:bool)->Result<Option<String>>{value(campaign_text(self.owner,self.title,label,old,multi))}
+     fn pick(&self,label:&str,items:Vec<String>)->Result<Option<usize>>{if items.is_empty(){return Err("Brak dostępnych opcji".into())};value(campaign_combo(self.owner,self.title,label,items))}
+@@ -27,7 +66,16 @@ impl Wizard<'_>{
+         let index=if existing{list.iter().position(|(id,_)|*id==old).ok_or("Brak bieżącej klasy")?}else{0};
+         Ok(self.pick_at(&format!("Klasa • obecnie {old}"),list.iter().map(|(i,k)|format!("{i} • {k}")).collect(),index)?.map(|i|list[i].0))
+     }
++    fn filter_mask(&self,kind:FilterKind,old:u16)->Result<Option<u16>>{
++        let text=kind.describe(old);
++        let Some(input)=self.text(kind.label(),&text,false)? else{return Ok(None)};
++        if input==text{return Ok(Some(old))}
++        Ok(Some(kind.parse(&input)?))
++    }
+     fn selector(&self,old:Option<&Selector>)->Result<Option<Selector>>{
++        self.selector_for(old,FilterKind::Objects)
++    }
++    fn selector_for(&self,old:Option<&Selector>,kind:FilterKind)->Result<Option<Selector>>{
+         let editing=old.is_some();
+         let old=old.cloned().unwrap_or_default();
+         let index=if old.by_class{2+old.at_most as usize}else{old.all as usize};
+@@ -37,7 +85,7 @@ impl Wizard<'_>{
+         s.by_class=mode>=2;
+         if s.by_class{s.at_most=mode==3}else{s.all=mode==1}
+         if mode<2{let ids=if old.ids.is_empty()&&(!editing||old.by_class){self.selected}else{&old.ids};let Some(t)=self.text("ID obiektów, rozdzielone przecinkiem",&ids_text(ids)?,false)?else{return Ok(None)};if !editing||old.by_class||!old.ids.is_empty()||!t.trim().is_empty(){s.ids=id_list(&t)?}}
+-        else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};s.class=class;let Some(mask)=self.mask(if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};s.kingdoms=mask;let Some(t)=self.text("Wymagana liczba lub wyrażenie",if !old.by_class&&old.count.is_empty(){"1"}else{&old.count},false)?else{return Ok(None)};s.count=t;}
++        else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};s.class=class;let Some(mask)=self.filter_mask(kind,if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};s.kingdoms=mask;let Some(t)=self.text("Wymagana liczba lub wyrażenie",if !old.by_class&&old.count.is_empty(){"1"}else{&old.count},false)?else{return Ok(None)};s.count=t;}
+         Ok(Some(s))
+     }
+     fn area(&self,old:Option<&Area>)->Result<Option<Area>>{
+@@ -46,7 +94,7 @@ impl Wizard<'_>{
+         if mode==1{let Some(id)=self.number("ID obiektu centralnego",if !old.around&&old.object==0{self.selected.first().copied().unwrap_or(0)}else{old.object})?else{return Ok(None)};let Some(r)=self.text("Promień (liczba pól lub wyrażenie)",if !old.around&&old.radius.is_empty(){"0"}else{&old.radius},false)?else{return Ok(None)};return Ok(Some(Area{around:true,object:id,radius:r,..old}))}
+         let default=old.rect.iter().map(i16::to_string).collect::<Vec<_>>().join(",");let Some(t)=self.text("x1,y1,x2,y2 (włącznie)",&default,false)?else{return Ok(None)};let vals=t.split(',').map(|v|v.trim().parse::<i16>()).collect::<std::result::Result<Vec<_>,_>>()?;let rect=vals.try_into().map_err(|_|"Wymagane cztery współrzędne")?;Ok(Some(Area{rect,around:false,..old}))
+     }
+-    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice_at("Zasobnik",&["Wskazany obiekt","Klasa i królestwa"],old.by_class as usize)?else{return Ok(None)};if i==0{let Some(id)=self.number("ID zasobnika",old.object)?else{return Ok(None)};Ok(Some(Holder{by_class:false,object:id,..old}))}else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};let Some(kingdoms)=self.mask(if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,..old}))}}
++    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice_at("Zasobnik",&["Wskazany obiekt","Klasa i królestwa"],old.by_class as usize)?else{return Ok(None)};if i==0{let Some(id)=self.number("ID zasobnika",old.object)?else{return Ok(None)};Ok(Some(Holder{by_class:false,object:id,..old}))}else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};let Some(kingdoms)=self.filter_mask(FilterKind::Holder,if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,..old}))}}
+     fn asset(&self,label:&str,kind:usize,old:&str)->Result<Option<String>>{let mut items=self.w.story_assets()?[kind].clone();if !items.iter().any(|a|a.is_empty()){items.insert(0,String::new())}if !old.is_empty()&&!items.iter().any(|a|a==old){items.push(old.into())}let index=items.iter().position(|s|s==old).unwrap_or(0);Ok(self.pick_at(&format!("{label} • obecnie {old}"),items.iter().map(|s|if s.is_empty(){"Brak".into()}else{s.clone()}).collect(),index)?.map(|i|items[i].clone()))}
+     fn reference(&self,label:&str,old:&str,mut items:Vec<String>)->Result<Option<String>>{
+         if old.is_empty(){return Ok(self.pick(label,items.clone())?.map(|i|items[i].clone()))}
+@@ -59,7 +107,7 @@ macro_rules! get {($e:expr)=>{match $e?{Some(v)=>v,None=>return Ok(None)}}}
+ fn event_value(z:&Wizard<'_>,kind:u16,old:Option<&Event>)->Result<Option<Event>>{
+     let os=match old{Some(Event::Exists(s)|Event::Destroyed(s)|Event::Entered(s,_)|Event::InArea(s,_)|Event::Expression(s,_))=>Some(s),_=>None};
+     Ok(Some(match kind{
+-        1000=>Event::Exists(get!(z.selector(os))),1001=>Event::Destroyed(get!(z.selector(os))),1002=>Event::Entered(get!(z.selector(os)),get!(z.holder(match old{Some(Event::Entered(_,h))=>Some(h),_=>None}))),1003=>{if !super::super::super::file_dialog::confirm(z.owner,"Sprawdzono program Tzar: typ 1003 w oryginale zawsze zwraca fałsz. Zachowujemy dokładną zgodność, a nie dodajemy wymyślonej mechaniki. Czy dodać zdarzenie nieaktywne?"){return Ok(None)}Event::Left},1004=>Event::InArea(get!(z.selector(os)),get!(z.area(match old{Some(Event::InArea(_,a))=>Some(a),_=>None}))),1005|1006=>{let m=get!(z.mask(match old{Some(Event::Defeated(n)|Event::Won(n))=>*n,_=>1}));if kind==1005{Event::Defeated(m)}else{Event::Won(m)}},1007=>Event::Expression(get!(z.selector(os)),get!(z.text("Wyrażenie, np. ($health<30) && $level>=3",match old{Some(Event::Expression(_,t))=>t,_=>"$health<30"},false))),_=>return Err("Nieznany typ zdarzenia".into())}))
++        1000=>Event::Exists(get!(z.selector(os))),1001=>Event::Destroyed(get!(z.selector_for(os,FilterKind::Losses))),1002=>Event::Entered(get!(z.selector(os)),get!(z.holder(match old{Some(Event::Entered(_,h))=>Some(h),_=>None}))),1003=>{if !super::super::super::file_dialog::confirm(z.owner,"Sprawdzono program Tzar: typ 1003 w oryginale zawsze zwraca fałsz. Zachowujemy dokładną zgodność, a nie dodajemy wymyślonej mechaniki. Czy dodać zdarzenie nieaktywne?"){return Ok(None)}Event::Left},1004=>Event::InArea(get!(z.selector(os)),get!(z.area(match old{Some(Event::InArea(_,a))=>Some(a),_=>None}))),1005|1006=>{let m=get!(z.mask(match old{Some(Event::Defeated(n)|Event::Won(n))=>*n,_=>1}));if kind==1005{Event::Defeated(m)}else{Event::Won(m)}},1007=>Event::Expression(get!(z.selector(os)),get!(z.text("Wyrażenie, np. ($health<30) && $level>=3",match old{Some(Event::Expression(_,t))=>t,_=>"$health<30"},false))),_=>return Err("Nieznany typ zdarzenia".into())}))
+ }
+ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Action>>{
+     use Action::*;
+@@ -154,3 +202,20 @@ pub fn music(owner:isize,w:&Workspace)->Result<Option<State>>{
+         let op=get!(z.choice(&format!("Liczba utworów: {} (0 = oryginalna muzyka gry)",songs.len()),&["Dodaj MIDI","Usuń utwór","Przenieś utwór","Podgląd kolejności","Zapisz listę"]));match op{0=>{let assets=w.story_assets()?[2].iter().filter(|n|!n.is_empty()).cloned().collect::<Vec<_>>();let name=get!(z.reference("MIDI z mapy (zaimportuj zasób narracji, jeśli brak)","",assets));songs.push(name)},1 if !songs.is_empty()=>{let p=get!(z.pick("Utwór",songs.clone()));songs.remove(p);},2 if !songs.is_empty()=>{let p=get!(z.pick("Utwór",songs.clone()));let i=get!(z.number("Nowa pozycja od 1",p+1));if i==0||i>songs.len(){return Err("Nieprawidłowa pozycja".into())}let song=songs.remove(p);songs.insert(i-1,song)},3=>display(owner,z.title,&songs.join("\n"))?,4=>return if songs==old{Ok(None)}else{Ok(Some(w.propose_map_music(&songs)?))},_=>{}}
+     }
+ }
++
++#[test]
++fn editor_test10_filter_input(){
++    for kind in [FilterKind::Objects,FilterKind::Losses,FilterKind::Holder]{
++        for mask in 0..=0x03ff {
++            assert_eq!(kind.parse(&kind.describe(mask)).unwrap(),mask);
++        }
++        assert_eq!(kind.parse("G2, 9 Natura 2").unwrap(),0x302);
++        assert_eq!(kind.parse("8, RATUNEK, 10").unwrap(),0x380);
++        assert_eq!(kind.parse("wszyscy").unwrap(),0x3ff);
++        for bad in ["",", ,","0","11","-1","Gx","1,abc","wszyscy,9","9,11"] {
++            assert!(kind.parse(bad).is_err());
++        }
++    }
++    assert!(FilterKind::Holder.parse("nikt").is_err());
++    assert!(FilterKind::Objects.parse("bez filtra").is_err());
++}
+diff --git a/src/gameplay/scripting.rs b/src/gameplay/scripting.rs
+index f794295..cd0238a 100644
+--- a/src/gameplay/scripting.rs
++++ b/src/gameplay/scripting.rs
+@@ -502,6 +502,7 @@ impl Ctx<'_> {
+         if s.by_class {
+             for i in 0..self.m.objects.len() {
+                 let o = &self.m.objects[i];
++                // Native 0x4b69c8 stops before 9, unlike losses and holders.
+                 let listed = (1..=8).contains(&o.owner)
+                     && s.kingdoms & 1 << (o.owner - 1) != 0
+                     && self.class_matches(s.class, o);
+@@ -577,8 +578,9 @@ impl Ctx<'_> {
+         if h.by_class {
+             let o = &self.m.objects[j];
+             self.class_matches(h.class, o)
+-                && (1..=8).contains(&o.owner)
+-                && h.kingdoms & 1 << (o.owner - 1) != 0
++                // Native 0x4b6dc5 skips only the ownership check for zero.
++                && (h.kingdoms == 0 || ((1..=10).contains(&o.owner)
++                    && h.kingdoms & 1 << (o.owner - 1) != 0))
+         } else {
+             self.ids.get(&h.object) == Some(&j)
+         }
+diff --git a/src/gameplay/scripting_tests.rs b/src/gameplay/scripting_tests.rs
+index 9205f5c..da2a51a 100644
+--- a/src/gameplay/scripting_tests.rs
++++ b/src/gameplay/scripting_tests.rs
+@@ -1006,3 +1006,35 @@ fn a_carried_hero_takes_its_level_down_as_up_and_the_latest_unit_first() {
+     assert_eq!(sim.objects[old].attack, attack - 6);
+     assert_eq!((m.objects[old].health, m.objects[old].max_health), (50, 80));
+ }
++
++#[test]
++#[ignore="Requires installed original archives"]
++fn editor_test10_native_owner_filters(){
++    let (c,lib,mut m,g,mut sim)=setup(1);
++    let mut st=ScriptState::default();
++    let script=Script::default();
++    let mut ctx=Ctx{sim:&mut sim,m:&mut m,g:&g,lib:&lib,c:&c,script:&script,
++        st:&mut st,ids:HashMap::new(),depth:0};
++    ctx.index();
++    ctx.sim.objects[1].holder=Some(0);
++    let item=ids(&[ctx.m.objects[1].id]);
++    let class=ctx.m.objects[0].class as u16;
++    for owner in [1u8,8,9,10] {
++        ctx.m.objects[0].owner=owner;
++        ctx.st.lost.clear();
++        ctx.st.died(owner,class as usize);
++        for mask in 0u16..=0x3ff{
++            let included=mask&(1<<(owner-1))!=0;
++            let h=Holder{by_class:true,class,object:0,kingdoms:mask};
++            assert_eq!(ctx.evaluate(&Event::Entered(item.clone(),h)),mask==0||included,"holder {owner} mask {mask}");
++            let s=Selector{by_class:true,class,kingdoms:mask,count:"1".into(),..Default::default()};
++            assert_eq!(ctx.evaluate(&Event::Exists(s.clone())),owner<=8&&included);
++            assert_eq!(ctx.evaluate(&Event::Destroyed(s)),included);
++        }
++        let wrong=Holder{by_class:true,class:1,object:0,kingdoms:0};
++        assert!(!ctx.evaluate(&Event::Entered(item.clone(),wrong)));
++        assert!(ctx.evaluate(&Event::Exists(ids(&[ctx.m.objects[0].id]))));
++    }
++    ctx.sim.objects[1].holder=None;
++    assert!(!ctx.evaluate(&Event::Entered(item,Holder{by_class:true,class,..Default::default()})));
++}
+diff --git a/src/world/editor_catalog/full_edit.rs b/src/world/editor_catalog/full_edit.rs
+index 58a24b8..9a32d39 100644
+--- a/src/world/editor_catalog/full_edit.rs
++++ b/src/world/editor_catalog/full_edit.rs
+@@ -28,10 +28,16 @@ fn rule_data(v:&Rule)->Res<Vec<u8>>{let mut b=text(&v.condition)?;for a in &v.ac
+ fn name_ok(s:&str)->bool{valid_conversation_name(s)&&!s.as_bytes()[0].is_ascii_digit()}
+ fn known_class(c:u16)->bool{(c as usize)<crate::world::CLASSES.len()||matches!(c,any::OBJECT|any::UNIT|any::MILITARY|any::BUILDING|any::MAJOR)}
+ fn mask(m:u16)->Res<()>{if !(1..=255).contains(&m){return Err("Wybierz przynajmniej jedno królestwo G1–G8".into())}Ok(())}
++// Owner filters in the object and holder records have ten editable bits.
++// An explicit zero selects no owners for objects and disables the holder filter.
++fn owner_filter_mask(m:u16)->Res<()>{
++    if m & !0x03ff != 0{return Err("Filtr obsługuje graczy 1–8, Ratunek i Naturę".into())}
++    Ok(())
++}
+ fn player(p:u8)->Res<()>{if !(1..=8).contains(&p){return Err("Królestwo G1–G8".into())}Ok(())}
+ fn expr(s:&str,sc:&Script,mode:Mode)->Res<()>{syntax::validate(s,sc,mode)}
+ fn check_selector(s:&Selector,sc:&Script,ids:&BTreeSet<u16>)->Res<()>{
+-    if s.by_class{if !known_class(s.class){return Err("Nieznana klasa".into())};mask(s.kingdoms)?;expr(&s.count,sc,Mode::Condition)?;}
++    if s.by_class{if !known_class(s.class){return Err("Nieznana klasa".into())};owner_filter_mask(s.kingdoms)?;expr(&s.count,sc,Mode::Condition)?;}
+     else if s.ids.is_empty()||s.ids.len()>512||s.ids.iter().any(|n|!ids.contains(n))||s.ids.iter().collect::<BTreeSet<_>>().len()!=s.ids.len(){return Err("Lista musi zawierać różne istniejące ID obiektów (1–512)".into())}
+     Ok(())
+ }
+@@ -40,7 +46,7 @@ fn check_area(a:&Area,sc:&Script,ids:&BTreeSet<u16>,side:usize)->Res<()>{
+     else if a.rect[0]>a.rect[2]||a.rect[1]>a.rect[3]||a.rect.iter().any(|n|*n<0||*n as usize>=side){return Err("Obszar poza mapą".into())};Ok(())
+ }
+ pub(crate) fn check_event(v:&Event,sc:&Script,ids:&BTreeSet<u16>,side:usize)->Res<()>{match v{
+-    Event::Exists(s)|Event::Destroyed(s)=>check_selector(s,sc,ids)?,Event::Entered(s,h)=>{check_selector(s,sc,ids)?;if h.by_class{if !known_class(h.class){return Err("Nieznana klasa zasobnika".into())}mask(h.kingdoms)?}else if !ids.contains(&h.object){return Err("Nieznane ID zasobnika".into())}},Event::Left=>{},Event::InArea(s,a)=>{check_selector(s,sc,ids)?;check_area(a,sc,ids,side)?},Event::Defeated(m)|Event::Won(m)=>mask(*m)?,Event::Expression(s,t)=>{check_selector(s,sc,ids)?;expr(t,sc,Mode::ObjectCondition)?}}
++    Event::Exists(s)|Event::Destroyed(s)=>check_selector(s,sc,ids)?,Event::Entered(s,h)=>{check_selector(s,sc,ids)?;if h.by_class{if !known_class(h.class){return Err("Nieznana klasa zasobnika".into())}owner_filter_mask(h.kingdoms)?}else if !ids.contains(&h.object){return Err("Nieznane ID zasobnika".into())}},Event::Left=>{},Event::InArea(s,a)=>{check_selector(s,sc,ids)?;check_area(a,sc,ids,side)?},Event::Defeated(m)|Event::Won(m)=>mask(*m)?,Event::Expression(s,t)=>{check_selector(s,sc,ids)?;expr(t,sc,Mode::ObjectCondition)?}}
+     Ok(())
+ }
+ pub(crate) fn check_action(v:&Action,sc:&Script,ids:&BTreeSet<u16>,side:usize)->Res<()>{
+@@ -222,3 +228,33 @@ pub(crate) fn delete_named(mut m:Members,event:bool,name:&str)->Res<(Members,boo
+     Ok((finish(m,&s)?,symbol))
+ }
+ pub(crate) fn delete_rule(mut m:Members,name:&str)->Res<Members>{let mut s=parsed_members(&m.header,&m.events,&m.actions,&m.rules)?;let i=s.rules.iter().position(|r|r.name==name).ok_or("Brak reguły")?;let r=raw_range(&m.rules,name).ok_or("Brak rekordu")?;m.rules.drain(r);s.rules.remove(i);finish(m,&s)}
++
++#[test]
++fn editor_test10_owner_filter_scope(){
++    let ids=BTreeSet::from([1u16]);
++    let sc=Script::default();
++    for bits in 0..=0x3ff {
++        let s=Selector{by_class:true,class:any::UNIT,kingdoms:bits,count:"1".into(),..Default::default()};
++        let h=Holder{by_class:true,class:any::BUILDING,kingdoms:bits,object:0};
++        let e=Event::Entered(s.clone(),h);
++        check_event(&e,&sc,&ids,64).unwrap();
++        check_action(&Action::Lock(s,false),&sc,&ids,64).unwrap();
++        let player=(1..=255).contains(&bits);
++        for e in [Event::Won(bits),Event::Defeated(bits)]{
++            assert_eq!(check_event(&e,&sc,&ids,64).is_ok(),player);
++        }
++        // Chat to all uses Action::Chat, not the targeted ChatTo record.
++        assert_eq!(check_action(&Action::ChatTo(bits,"A".into()),&sc,&ids,64).is_ok(),(1..=254).contains(&bits));
++        for a in [Action::Win(bits,"".into()),Action::Lose(bits,"".into())]{
++            assert_eq!(check_action(&a,&sc,&ids,64).is_ok(),player,"{a:?}");
++        }
++    }
++    for bad in [0x400,0x401,0x8000,0xffff]{
++        let s=Selector{by_class:true,class:any::UNIT,kingdoms:bad,count:"1".into(),..Default::default()};
++        assert!(check_event(&Event::Exists(s.clone()),&sc,&ids,64).is_err());
++        assert!(check_action(&Action::Lock(s,false),&sc,&ids,64).is_err());
++        let h=Holder{by_class:true,class:any::BUILDING,kingdoms:bad,object:0};
++        let own=Selector{ids:vec![1],..Default::default()};
++        assert!(check_event(&Event::Entered(own,h),&sc,&ids,64).is_err());
++    }
++}

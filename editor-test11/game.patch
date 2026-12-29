@@ -1,0 +1,499 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index bdec5a8..60f0260 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -61,6 +61,7 @@ struct Editor{
+     clipboard:Option<Clipboard>,clipboard_visuals:Vec<(Sprite,Transform)>,
+     clipboard_images:Vec<Handle<Image>>,paste_entities:Vec<Entity>,paste_preview_cell:Option<[u16;2]>,
+     ghost:placement_ghost::Ghost,
++    script_pick:Option<native_dialog::workbench::ScriptPick>,
+     picking_spawn_area:bool,spawn_area_start:Option<[u16;2]>,picked_spawn_area:Option<[u16;4]>,
+     status:String,center:Vec2,scale:f32,
+     pan_mode:bool,pan_drag:Option<(Vec2,bool)>,toolbar_hint:Option<&'static str>,
+@@ -177,7 +178,7 @@ pub(crate) fn run(locations:&Locations,path:Option<&Path>)->Result<()>{
+         opening:None,last_folder:path.and_then(Path::parent).map(Path::to_owned).unwrap_or_else(||locations.source.join("Maps")),maps_folder:locations.source.join("Maps"),campaign_folder:locations.source.join("Campaign"),recent_path,recent,
+         assets,font,original_art,edit,opened:None,pending,camera:None,overlay:None,marker:None,
+         image:None,ui_dirty:true,last_size:[0;2],last_pixels:[0;2],buttons:vec![],mini:Rect{x:0,y:0,w:0,h:0},
+-        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,selected_trees:vec![],wall_drag:vec![],paint_drag:vec![],scenery_choice:0,clipboard:None,clipboard_visuals:vec![],clipboard_images:vec![],paste_entities:vec![],paste_preview_cell:None,ghost:Default::default(),picking_spawn_area:false,spawn_area_start:None,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
++        pan_mode:false,pan_drag:None,toolbar_hint:None,selected:None,group:vec![],marquee:None,selected_trees:vec![],wall_drag:vec![],paint_drag:vec![],scenery_choice:0,clipboard:None,clipboard_visuals:vec![],clipboard_images:vec![],paste_entities:vec![],paste_preview_cell:None,ghost:Default::default(),script_pick:None,picking_spawn_area:false,spawn_area_start:None,picked_spawn_area:None,status:"Wybierz narzędzie. Esc: zaznaczanie. R: obrót.".into(),center,scale:1.,
+         output:locations.root.join("editor-maps"),source_root:fs::canonicalize(&locations.source)?,
+         stem,dirty:false,document:None,page:Page::Objects,brush:Brush::Select,owner:1,category:1,scroll:0,
+         palette:vec![],expanded:[false;256],terrain_groups:[true,false,false,false,false,false,false],terrain_subgroups:Default::default(),popup:None,show_minimap:false,hover_cell:None,drag:None,last_paint:None,orientation:0,radius:1,tree:5,cliff:0,amount:3000,size_index:2,biomes,biome_index,
+@@ -320,7 +321,7 @@ fn replace_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:b
+ }
+ fn install_document(w:&mut World,e:&mut Editor,doc:Workspace,stem:String,dirty:bool,rendered:scene::PreparedScene){
+     e.drag=None;e.last_paint=None;e.hover_cell=None;e.popup=None;e.wall_drag.clear();e.paint_drag.clear();
+-    e.picking_spawn_area=false;e.spawn_area_start=None;e.picked_spawn_area=None;
++    e.script_pick=None;e.picking_spawn_area=false;e.spawn_area_start=None;e.picked_spawn_area=None;
+     e.pan_drag=None;e.pan_mode=false;e.toolbar_hint=None;
+     clear_clipboard(w,e);e.selected_trees.clear();
+     e.edit=doc;e.stem=stem;e.dirty=dirty;e.document=None;e.selected=None;e.group.clear();e.marquee=None;e.brush=Brush::Select;
+@@ -904,8 +905,8 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     Action::Sheet=>native_dialog::properties03::properties(owner,&e.edit,&ids,&e.opened.as_ref().ok_or("Brak sceny")?.library)?,
+                     Action::KingdomGrid=>native_dialog::properties03::kingdoms(owner,&e.edit,&e.opened.as_ref().ok_or("Brak sceny")?.library)?,
+                     Action::MissionOptions=>workbench::options(owner,&e.edit,e.selected,e.picked_spawn_area)?,
+-                    Action::Events=>workbench::full_events(owner,&e.edit,e.picked_spawn_area,&ids)?,
+-                    Action::Actions=>workbench::full_actions(owner,&e.edit,e.picked_spawn_area,&ids,route)?,
++                    Action::Events=>workbench::full_events(owner,&e.edit,e.picked_spawn_area,&ids,&mut e.script_pick)?,
++                    Action::Actions=>workbench::full_actions(owner,&e.edit,e.picked_spawn_area,&ids,route,&mut e.script_pick)?,
+                     Action::ScrollSettings=>workbench::scroll_settings(owner,&e.edit,e.selected)?,
+                     Action::SoundSettings=>workbench::sound_settings(owner,&e.edit,e.picked_spawn_area,e.selected)?,
+                     Action::MapMusic=>workbench::map_music(owner,&e.edit)?,
+@@ -1326,6 +1327,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             }
+         }
+     }
++    start_script_pick(e);
+     let after=e.layout();
+     if before!=after{e.center+=(before.offset()-after.offset())*e.scale;}
+     e.ui_dirty=true;
+@@ -1410,7 +1412,7 @@ fn begin_paste(w:&mut World,e:&mut Editor){
+ fn clipboard_translation(anchor:[u16;2])->Vec3{Vec3::new(anchor[0]as f32*32.,-(anchor[1]as f32)*32.,0.)}
+ fn tree_visual_cell(footprint:[f32;4])->[u16;2]{[(footprint[0]/32.)as u16,(-footprint[1]/32.-1.)as u16]}
+ fn update_paste_preview(w:&mut World,e:&mut Editor){
+-    let cell=if e.brush==Brush::Paste&&!e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.hover_cell}else{None};
++    let cell=if e.script_pick.is_none()&&e.brush==Brush::Paste&&!e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.hover_cell}else{None};
+     if cell.is_none(){if e.paste_preview_cell.is_some()||e.paste_entities.iter().any(|&id|w.get::<Visibility>(id).is_some_and(|v|*v!=Visibility::Hidden)){hide_paste_preview(w,e);}return;}
+     if cell==e.paste_preview_cell{return;}
+     let (Some(cell),Some(clip),Some(scene))=(cell,&e.clipboard,&e.opened)else{return;};
+@@ -1695,6 +1697,92 @@ fn toolbar_help(a:Action)->Option<&'static str>{Some(match a{
+     Action::RotateLeft=>"Obróć w lewo (jednostki lub wariant wstawianego obiektu)",Action::Rotate=>"Obróć w prawo (jednostki lub wariant wstawianego obiektu)",
+     Action::RadiusSet(_)=>"Rozmiar pędzla terenu",_=>return None,
+ })}
++fn start_script_pick(e:&mut Editor){
++    if let Some(pick)=&e.script_pick{
++        e.status=pick.hint();
++        e.toolbar_hint=None;e.catalog_focus=None;e.hover_cell=None;
++        e.drag=None;e.pan_drag=None;e.float_drag=None;e.last_paint=None;
++        e.ui_dirty=true;
++    }
++}
++fn resume_script(w:&mut World,e:&mut Editor,value:Option<String>){
++    let Some(pick)=e.script_pick.take() else{return};
++    let owner=file_dialog::owner(w);
++    let result=(||->Result<()>{
++        if let Some(next)=pick.resume(owner,&e.edit,&mut e.script_pick,value)?{
++            let rendered=prepare(&e.assets,&next,&e.stem)?;
++            e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;
++            e.status="Zapisano parametry skryptu. Ctrl+Z cofa zmianę.".into();
++        }else if e.script_pick.is_some(){start_script_pick(e)}
++        else{e.status="Skrypt bez zmian.".into()}
++        Ok(())
++    })();
++    if let Err(err)=result{
++        e.script_pick=None;e.status=format!("Nie zmieniono skryptu — {err}");file_dialog::error(owner,&e.status);
++    }
++    let mut buttons=w.resource_mut::<ButtonInput<MouseButton>>();
++    buttons.reset(MouseButton::Left);buttons.reset(MouseButton::Right);
++    e.ui_dirty=true;
++}
++fn script_cell(e:&Editor,p:Vec2,size:Vec2)->Option<[u16;2]>{
++    let l=e.layout();
++    if !l.map_contains(p,size)||l.resize_edge(p,size)||e.floating_rect(size).is_some_and(|r|r.contains(p)){return None}
++    let mini=Rect{x:e.mini.x-4,y:e.mini.y-24,w:e.mini.w+8,h:e.mini.h+28};
++    if e.show_minimap&&e.mini.w>0&&mini.contains(p){return None}
++    map_cell(e.center,e.scale,p,size,e.edit.state.grid.side)
++}
++fn script_hit(e:&Editor,p:Vec2,size:Vec2)->Option<u16>{
++    let s=e.opened.as_ref()?;
++    let point=e.center+Vec2::new(p.x-size.x/2.,size.y/2.-p.y)*e.scale;
++    native_dialog::workbench::ScriptPick::object_at(&s.mission,&s.library,&s.visuals,
++        [point.x,point.y],copy_selectable)
++}
++fn script_map_input(w:&mut World,e:&mut Editor,size:Vec2,cursor:Option<Vec2>,pan:Vec2,scroll:f32,
++                    left:bool,right:bool,released:bool,held:bool){
++    use native_dialog::workbench::PickKind;
++    let keys=w.resource::<ButtonInput<KeyCode>>();
++    let cancel=right||keys.just_pressed(KeyCode::Escape);
++    let enter=keys.just_pressed(KeyCode::Enter)||keys.just_pressed(KeyCode::NumpadEnter);
++    if cancel{return resume_script(w,e,None)}
++    let pick=e.script_pick.as_ref().unwrap();
++    let kind=pick.request();
++    let anchor=pick.anchor;
++    if enter&&kind==PickKind::Objects{
++        if pick.ids.is_empty(){e.status="Wskaż przynajmniej jeden obiekt.".into();e.ui_dirty=true;return}
++        let ids=pick.ids.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
++        return resume_script(w,e,Some(ids))
++    }
++    let cell=cursor.and_then(|p|script_cell(e,p,size));
++    if cell!=e.hover_cell{e.hover_cell=cell;e.ui_dirty=true;}
++    if !left&&!held&&!released&&anchor.is_none()&&(pan!=Vec2::ZERO||scroll!=0.){
++        let edge=e.edit.state.grid.side as f32*32.;
++        e.center=(e.center+pan).clamp(Vec2::new(-edge/2.,-edge*1.5),Vec2::new(edge*1.5,edge/2.));
++        if cell.is_some(){e.scale=(e.scale*1.15f32.powf(-scroll.clamp(-4.,4.))).clamp(0.5,64.);}
++        sync_camera(w,e);e.ui_dirty=true;return
++    }
++    if kind==PickKind::Rectangle{
++        let pick=e.script_pick.as_mut().unwrap();
++        if left{pick.anchor=cell;e.ui_dirty=true;}
++        if released||!held{
++            match pick.finish_rectangle(cell){
++                Ok(Some(rect))=>return resume_script(w,e,Some(rect)),
++                Ok(None)=>{},
++                Err(err)=>{e.status=err.to_string();e.ui_dirty=true;}
++            }
++        }
++        return
++    }
++    if !left||cell.is_none(){return}
++    e.ui_dirty=true;
++    let Some(id)=cursor.and_then(|p|script_hit(e,p,size)) else{
++        e.status="Wskaż obiekt z jednoznacznym ID.".into();return
++    };
++    if kind==PickKind::Objects{
++        let pick=e.script_pick.as_mut().unwrap();
++        e.status=match pick.toggle(id){Ok(())=>format!("ID {id} • {}",pick.hint()),Err(err)=>err.to_string()};
++    }else{resume_script(w,e,Some(id.to_string()))}
++}
++
+ fn update(w:&mut World){
+     let (size,cursor,pixels)={
+         let mut q=w.query_filtered::<&Window,With<PrimaryWindow>>();
+@@ -1768,9 +1856,13 @@ fn update(w:&mut World){
+             refresh_ui(w,e,size,pixels);
+             return;
+         }
++        if e.script_pick.is_some(){
++            script_map_input(w,e,size,cursor,pan*(450.*dt*e.scale),scroll,left,right,released,held);
++            refresh_ui(w,e,size,pixels);return;
++        }
+         if e.modifiers!=(ctrl,alt){e.modifiers=(ctrl,alt);e.ui_dirty=true;}
+         if (left||right||scroll!=0.||!e.show_workspace||actions.iter().any(|a|matches!(a,Action::Select|Action::Tab(_)|Action::Page(_)))) && e.catalog_focus.take().is_some(){e.ui_dirty=true;}
+-        for a in actions{act(w,e,a,size);if e.opening.is_some(){return;}}
++        for a in actions{act(w,e,a,size);if e.opening.is_some()||e.script_pick.is_some(){return;}}
+         let layout=e.layout();
+         let floating=e.floating_rect(size);
+         let over_catalog=|p:Vec2|floating.is_some_and(|r|r.contains(p));
+@@ -2441,7 +2533,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+     update_paste_preview(w,e);
+     let dims=[size.x.round()as i32,size.y.round()as i32];
+     if !e.ui_dirty&&e.last_size==dims&&e.last_pixels==pixels{return;}
+-    let preview=if !e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&e.opening.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){
++    let preview=if e.script_pick.is_none()&&!e.pan_mode&&e.pan_drag.is_none()&&e.popup.is_none()&&e.opening.is_none()&&!matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){
+         if let (Some(cell),Some(s))=(e.hover_cell,e.opened.as_ref()){
+             match e.brush{
+                 Brush::Gateway(nation,kind,neutral)=>{
+@@ -2498,13 +2590,15 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+         (hi.x>=lo.x&&hi.y>=lo.y).then_some(Rect{x:lo.x as i32,y:lo.y as i32,w:(hi.x-lo.x).ceil()as i32+1,h:(hi.y-lo.y).ceil()as i32+1})
+     };
+     let screen=|x:f32,y:f32|Vec2::new(size.x/2.+(x-e.center.x)/e.scale,size.y/2.-(y-e.center.y)/e.scale);
+-    if e.brush==Brush::Select{
++    if e.brush==Brush::Select||e.script_pick.is_some(){
+         if let Some(scene)=&e.opened{
+             let mut bounds=std::collections::BTreeMap::<usize,[f32;4]>::new();
+             for v in &scene.visuals{
+                 if v.tree||matches!(v.layer,world::Layer::Shadow){continue;}
+                 let Some(o)=scene.mission.objects.get(v.object)else{continue;};
+-                if Some(o.id)!=e.selected&&!e.group.contains(&o.id){continue;}
++                if let Some(pick)=&e.script_pick{
++                    if !pick.ids.contains(&o.id){continue}
++                }else if Some(o.id)!=e.selected&&!e.group.contains(&o.id){continue;}
+                 let [x,y,w,h]=v.bounds;
+                 if w<=0.||h<=0.{continue;}
+                 bounds.entry(v.object).and_modify(|b|{b[0]=b[0].min(x);b[1]=b[1].min(y);b[2]=b[2].max(x+w);b[3]=b[3].max(y+h);}).or_insert([x,y,x+w,y+h]);
+@@ -2521,7 +2615,11 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+         }
+         let mut outline=|r:Rect,col:[u8;4]|{for edge in [Rect{x:r.x,y:r.y,w:r.w,h:1},Rect{x:r.x,y:r.y+r.h-1,w:r.w,h:1},Rect{x:r.x,y:r.y,w:1,h:r.h},Rect{x:r.x+r.w-1,y:r.y,w:1,h:r.h}]{c.fill(edge,col);}};
+         let live_area=if e.picking_spawn_area{e.spawn_area_start.zip(e.hover_cell).map(|(a,b)|spawn_area_rect(a,b))}else{None};
+-        if let Some([x1,y1,x2,y2])=live_area.or(e.picked_spawn_area){
++        let area=match &e.script_pick{
++            Some(pick)=>pick.anchor.zip(e.hover_cell).map(|(a,b)|spawn_area_rect(a,b)),
++            None=>live_area.or(e.picked_spawn_area),
++        };
++        if let Some([x1,y1,x2,y2])=area{
+             let a=Vec2::new(size.x/2.+(x1 as f32*32.-e.center.x)/e.scale,size.y/2.+(y1 as f32*32.+e.center.y)/e.scale);
+             let b=Vec2::new(size.x/2.+((x2 as f32+1.)*32.-e.center.x)/e.scale,size.y/2.+((y2 as f32+1.)*32.+e.center.y)/e.scale);
+             if let Some(r)=clip(a,b){outline(r,[255,210,60,255]);}
+@@ -2778,6 +2876,15 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+             c.hit(rr,a);
+         }
+     }
++    if let Some(pick)=&e.script_pick{
++        c.fill(Rect{x:0,y:0,w:width,h:22},[22,57,92,255]);
++        c.text(8,3,width-16,&pick.hint(),[255,255,255]);
++        if let Some([x,y])=e.hover_cell{
++            let a=screen(x as f32*32.,-(y as f32)*32.);
++            if let Some(r)=clip(a,a+Vec2::splat(32.)/e.scale){draw_selection_corners(&mut c,r,[255,210,60,255]);}
++        }
++        c.buttons.clear();
++    }
+     e.buttons=c.buttons;
+     let im=w.resource_mut::<Assets<Image>>().add(gpu_image(c.image));
+     if let Some(mut s)=w.get_mut::<Sprite>(e.overlay.unwrap()){s.image=im.clone();s.custom_size=Some(size);}
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index 6d90530..cf060ff 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -5,7 +5,7 @@ use retzar::script::{self,Action,Event,Selector,Area,Holder};
+ use retzar::world::editor_catalog::triggers::full_edit;
+ const ACTIONS:[&str;28]=["Dodaj cel misji","Usuń cel misji","Zmień dyplomację","Przekaż obiekty","Ustaw właściwość / wyrażenie obiektu","Wykonaj wyrażenie","Uruchom zegar","Zatrzymaj zegar","Porażka królestw","Zwycięstwo królestw","Powtarzaj regułę","Przejdź do misji","Zablokuj kamerę","Wiadomość na mapie","Ekran historii","Okno komunikatu","Utwórz obiekty","Odblokuj kamerę","Wydaj rozkaz","Przesuń kamerę","Uruchom rozmowę","Zniszcz obiekty","Odkryj obszar","Ujawnij obiekty","Ustaw możliwość wygranej / porażki","Zablokuj lub odblokuj obiekty","Usuń bez śmierci","Pauza między akcjami"];
+ const EVENTS:[&str;8]=["Obiekty istnieją","Obiekty zniszczone","Obiekty w zasobniku","Wyjście z zasobnika (oryginalnie zawsze fałsz)","Obiekty w obszarze","Porażka królestw","Zwycięstwo królestw","Warunek właściwości obiektu"];
+-struct Wizard<'a>{owner:isize,title:&'a str,w:&'a Workspace,rect:Option<[u16;4]>,selected:&'a [u16]}
++struct Wizard<'a>{flow:Option<&'a RefCell<Answers>>,owner:isize,title:&'a str,w:&'a Workspace,rect:Option<[u16;4]>,selected:&'a [u16]}
+ // Polish TzarEdit dialogs 249/251 use bits 8 (Rescue) and 9 (Nature).
+ // Dialog 258 and the outcome/chat masks still refer only to G1..G8.
+ #[derive(Clone,Copy)]
+@@ -45,17 +45,131 @@ impl FilterKind {
+         Ok(bits)
+     }
+ }
++use std::cell::RefCell;
++
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum PickKind { Objects, Holder, Center, Rectangle }
++
++#[derive(Clone,Debug)]
++enum Reply { Text(String), Choice(usize), Confirm, Map(String) }
++#[derive(Default)]
++struct Answers {
++    // Only parameter prompts are replayed. A workspace transaction is never replayed.
++    values:Vec<Reply>,
++    cursor:usize,
++    request:Option<PickKind>,
++}
++enum Target { Event(Option<Event>), Action(Option<Action>) }
++pub struct ScriptPick {
++    name:String,kind:u16,target:Target,rect:Option<[u16;4]>,selected:Vec<u16>,
++    answers:Answers,
++    pub anchor:Option<[u16;2]>,
++    pub ids:Vec<u16>,
++}
++impl ScriptPick {
++    pub fn request(&self)->PickKind {self.answers.request.expect("pending map request")}
++    pub fn hint(&self)->String {
++        match self.request(){
++            PickKind::Objects=>format!("Obiekty ({}) • LPM dodaj/usuń • Enter zatwierdź • Esc wróć",self.ids.len()),
++            PickKind::Rectangle=>"Przeciągnij LPM lub kliknij jedno pole • Esc wróć".into(),
++            PickKind::Holder=>"Kliknij zasobnik • Esc wróć".into(),
++            PickKind::Center=>"Kliknij obiekt centralny • Esc wróć".into(),
++        }
++    }
++    pub fn toggle(&mut self,id:u16)->Result<()> {
++        if let Some(i)=self.ids.iter().position(|v|*v==id){self.ids.remove(i);}
++        else{
++            self.ids.push(id);
++            if let Err(e)=ids_text(&self.ids){self.ids.pop();return Err(e)}
++        }
++        Ok(())
++    }
++    pub fn object_at(m:&retzar::world::MissionWorld,lib:&retzar::world::ObjectLibrary,
++                     visuals:&[retzar::world::ObjectVisual],point:[f32;2],
++                     selectable:impl Fn(&retzar::world::MapObject)->bool)->Option<u16>{
++        let i=retzar::selection::pointed(m,lib,visuals,point,|_,o|selectable(o))?;
++        let id=m.objects.get(i)?.id;
++        (id!=0 && m.objects.iter().filter(|o|o.id==id).count()==1).then_some(id)
++    }
++    pub fn finish_rectangle(&mut self,end:Option<[u16;2]>)->Result<Option<String>>{
++        let Some([x,y])=self.anchor.take() else{return Ok(None)};
++        let [u,v]=end.ok_or("Zakończ prostokąt wewnątrz mapy.")?;
++        Ok(Some(format!("{},{},{},{}",x.min(u),y.min(v),x.max(u),y.max(v))))
++    }
++    fn answer(&mut self,value:Option<String>){
++        if let Some(value)=value{self.answers.values.push(Reply::Map(value))}
++        else{
++            // The last answer was the choice of map input. Reopen just that prompt.
++            self.answers.values.pop();
++        }
++    }
++    fn run(mut self,owner:isize,w:&Workspace,pending:&mut Option<Self>)->Result<Option<State>>{
++        let history=RefCell::new(Answers{values:std::mem::take(&mut self.answers.values),..Default::default()});
++        let z=Wizard{owner,w,title:match &self.target{Target::Event(_)=>"Zdarzenia mapy",Target::Action(_)=>"Akcje scenariusza"},
++            rect:self.rect,selected:&self.selected,flow:Some(&history)};
++        let name=self.name.trim();
++        let change=match &self.target{
++            Target::Event(old)=>match event_value(&z,self.kind,old.as_ref())?{
++                Some(v) if Some(&v)!=old.as_ref()=>Some(w.propose_full_event(name,v)?),
++                _=>None,
++            },
++            Target::Action(old)=>match action_value(&z,self.kind,old.as_ref())?{
++                Some(v) if Some(&v)!=old.as_ref()=>Some(w.propose_full_action(name,v)?),
++                _=>None,
++            },
++        };
++        self.answers=history.into_inner();
++        if self.answers.request.is_some(){
++            self.anchor=None;self.ids.clear();*pending=Some(self);
++        }
++        Ok(change)
++    }
++    pub fn resume(self,owner:isize,w:&Workspace,pending:&mut Option<Self>,value:Option<String>)->Result<Option<State>>{
++        let mut pick=self;
++        pick.answer(value);
++        pick.run(owner,w,pending)
++    }
++}
++
+ impl Wizard<'_>{
+-    fn text(&self,label:&str,old:&str,multi:bool)->Result<Option<String>>{value(campaign_text(self.owner,self.title,label,old,multi))}
+-    fn pick(&self,label:&str,items:Vec<String>)->Result<Option<usize>>{if items.is_empty(){return Err("Brak dostępnych opcji".into())};value(campaign_combo(self.owner,self.title,label,items))}
++    fn prompt(&self,ask:impl FnOnce()->Result<Option<Reply>>)->Result<Option<Reply>>{
++        let Some(flow)=self.flow else{return ask()};
++        let mut a=flow.borrow_mut();
++        if let Some(v)=a.values.get(a.cursor).cloned(){a.cursor+=1;return Ok(Some(v))}
++        if let Some(v)=ask()?{a.values.push(v.clone());a.cursor+=1;Ok(Some(v))}else{Ok(None)}
++    }
++    fn map_value(&self,kind:PickKind)->Result<Option<String>>{
++        let flow=self.flow.ok_or("Brak sesji wskazywania")?;
++        let mut a=flow.borrow_mut();
++        match a.values.get(a.cursor).cloned(){
++            Some(Reply::Map(v))=>{a.cursor+=1;Ok(Some(v))},
++            None=>{a.request=Some(kind);Ok(None)},
++            _=>Err("Niezgodny krok wskazywania".into()),
++        }
++    }
++    fn text(&self,label:&str,old:&str,multi:bool)->Result<Option<String>>{
++        match self.prompt(||Ok(value(campaign_text(self.owner,self.title,label,old,multi))?.map(Reply::Text)))?{
++            Some(Reply::Text(v))=>Ok(Some(v)),None=>Ok(None),_=>Err("Niezgodny krok tekstowy".into())
++        }
++    }
++    fn confirm(&self,label:&str)->Result<bool>{
++        Ok(matches!(self.prompt(||Ok(super::super::super::file_dialog::confirm(self.owner,label).then_some(Reply::Confirm)))?,Some(Reply::Confirm)))
++    }
++    fn pick(&self,label:&str,items:Vec<String>)->Result<Option<usize>>{
++        if items.is_empty(){return Err("Brak dostępnych opcji".into())}
++        self.pick_at(label,items,0)
++    }
+     fn pick_at(&self,label:&str,items:Vec<String>,index:usize)->Result<Option<usize>>{
+-        if index>=items.len(){return Err("Brak bieżącej wartości na liście. Anulowano bez zmian.".into())}
+-        value(super::super::campaign_combo_at(self.owner,self.title,label,items,index))
++        let count=items.len();
++        if index>=count{return Err("Brak bieżącej wartości na liście. Anulowano bez zmian.".into())}
++        match self.prompt(||Ok(value(super::super::campaign_combo_at(self.owner,self.title,label,items,index))?.map(Reply::Choice)))?{
++            Some(Reply::Choice(i)) if i<count=>Ok(Some(i)),None=>Ok(None),_=>Err("Niezgodny krok wyboru".into())
++        }
+     }
+     fn choice_at(&self,label:&str,items:&[&str],index:usize)->Result<Option<usize>>{
+         self.pick_at(label,items.iter().map(|s|s.to_string()).collect(),index)
+     }
+-    fn choice(&self,label:&str,items:&[&str])->Result<Option<usize>>{value(choices(self.owner,self.title,label,items))}
++    fn choice(&self,label:&str,items:&[&str])->Result<Option<usize>>{self.choice_at(label,items,0)}
+     fn number<T:std::str::FromStr+ToString>(&self,label:&str,old:T)->Result<Option<T>> where T::Err:std::error::Error+Send+Sync+'static{Ok(Some(match self.text(label,&old.to_string(),false)?{Some(s)=>s.trim().parse()?,None=>return Ok(None)}))}
+     fn flag(&self,label:&str,old:bool)->Result<Option<bool>>{Ok(self.choice_at(&format!("{label} • obecnie {}",if old{"tak"}else{"nie"}),&["Nie","Tak"],old as usize)?.map(|i|i==1))}
+     fn mask(&self,old:u16)->Result<Option<u16>>{let s=(1..=8).filter(|p|old&(1<<(p-1))!=0).map(|p|p.to_string()).collect::<Vec<_>>().join(",");let Some(v)=self.text("Królestwa G1–G8, numery oddzielone przecinkiem",&s,false)?else{return Ok(None)};if v==s&&old!=0{return Ok(Some(old))}let mut result=0;for id in id_list(&v)?{if !(1..=8).contains(&id){return Err("Nieprawidłowy numer królestwa".into())}result|=1<<(id-1)}Ok(Some(result))}
+@@ -79,22 +193,39 @@ impl Wizard<'_>{
+         let editing=old.is_some();
+         let old=old.cloned().unwrap_or_default();
+         let index=if old.by_class{2+old.at_most as usize}else{old.all as usize};
+-        let mode=match self.choice_at(&format!("Wybór obiektów • obecnie {}",if old.by_class{"według klasy"}else{"według ID"}),&["Dowolny z listy ID","Wszystkie z listy ID","Klasa — co najmniej","Klasa — co najwyżej"],index)?{Some(i)=>i,None=>return Ok(None)};
++        let mut mode=match self.choice_at(&format!("Wybór obiektów • obecnie {}",if old.by_class{"według klasy"}else{"według ID"}),&["Dowolny z listy ID","Wszystkie z listy ID","Klasa — co najmniej","Klasa — co najwyżej","Wskaż na mapie – dowolny z wybranych","Wskaż na mapie – wszystkie wybrane"],index)?{Some(i)=>i,None=>return Ok(None)};
++        let picked=if mode>=4{
++            mode-=4;
++            let Some(ids)=self.map_value(PickKind::Objects)? else{return Ok(None)};
++            Some(ids)
++        }else{None};
+         // Retain inactive WMP fields while editing within the same selection mode.
+         let mut s=if old.by_class==(mode>=2){old.clone()}else{Selector::default()};
+         s.by_class=mode>=2;
+         if s.by_class{s.at_most=mode==3}else{s.all=mode==1}
+-        if mode<2{let ids=if old.ids.is_empty()&&(!editing||old.by_class){self.selected}else{&old.ids};let Some(t)=self.text("ID obiektów, rozdzielone przecinkiem",&ids_text(ids)?,false)?else{return Ok(None)};if !editing||old.by_class||!old.ids.is_empty()||!t.trim().is_empty(){s.ids=id_list(&t)?}}
++        if mode<2{let ids=if old.ids.is_empty()&&(!editing||old.by_class){self.selected}else{&old.ids};let initial=match picked{Some(v)=>v,None=>ids_text(ids)?};let Some(t)=self.text("ID obiektów, rozdzielone przecinkiem",&initial,false)?else{return Ok(None)};if !editing||old.by_class||!old.ids.is_empty()||!t.trim().is_empty(){s.ids=id_list(&t)?}}
+         else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};s.class=class;let Some(mask)=self.filter_mask(kind,if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};s.kingdoms=mask;let Some(t)=self.text("Wymagana liczba lub wyrażenie",if !old.by_class&&old.count.is_empty(){"1"}else{&old.count},false)?else{return Ok(None)};s.count=t;}
+         Ok(Some(s))
+     }
+     fn area(&self,old:Option<&Area>)->Result<Option<Area>>{
+         let old=old.cloned().unwrap_or_else(||Area{rect:self.rect.unwrap_or([0,0,0,0]).map(|v|v as i16),..Default::default()});
+-        let mode=match self.choice_at(&format!("Obszar • obecnie {}",if old.around{"wokół obiektu"}else{"prostokąt"}),&["Prostokąt: współrzędne","Wokół obiektu: ID i promień"],old.around as usize)?{Some(i)=>i,None=>return Ok(None)};
+-        if mode==1{let Some(id)=self.number("ID obiektu centralnego",if !old.around&&old.object==0{self.selected.first().copied().unwrap_or(0)}else{old.object})?else{return Ok(None)};let Some(r)=self.text("Promień (liczba pól lub wyrażenie)",if !old.around&&old.radius.is_empty(){"0"}else{&old.radius},false)?else{return Ok(None)};return Ok(Some(Area{around:true,object:id,radius:r,..old}))}
+-        let default=old.rect.iter().map(i16::to_string).collect::<Vec<_>>().join(",");let Some(t)=self.text("x1,y1,x2,y2 (włącznie)",&default,false)?else{return Ok(None)};let vals=t.split(',').map(|v|v.trim().parse::<i16>()).collect::<std::result::Result<Vec<_>,_>>()?;let rect=vals.try_into().map_err(|_|"Wymagane cztery współrzędne")?;Ok(Some(Area{rect,around:false,..old}))
++        let mode=match self.choice_at(&format!("Obszar • obecnie {}",if old.around{"wokół obiektu"}else{"prostokąt"}),&["Prostokąt: współrzędne","Wokół obiektu: ID i promień","Wskaż na mapie – prostokąt","Wskaż na mapie – obiekt i promień"],old.around as usize)?{Some(i)=>i,None=>return Ok(None)};
++        if mode==1||mode==3{
++            let Some(id)=self.number("ID obiektu centralnego",if mode==3{
++                let Some(id)=self.map_value(PickKind::Center)? else{return Ok(None)};
++                id.parse::<u16>()?
++            }else if !old.around&&old.object==0{self.selected.first().copied().unwrap_or(0)}else{old.object})?else{return Ok(None)};let Some(r)=self.text("Promień (liczba pól lub wyrażenie)",if !old.around&&old.radius.is_empty(){"0"}else{&old.radius},false)?else{return Ok(None)};return Ok(Some(Area{around:true,object:id,radius:r,..old}))}
++        let default=if mode==2{
++            let Some(rect)=self.map_value(PickKind::Rectangle)? else{return Ok(None)};
++            rect
++        }else{old.rect.iter().map(i16::to_string).collect::<Vec<_>>().join(",")};let Some(t)=self.text("x1,y1,x2,y2 (włącznie)",&default,false)?else{return Ok(None)};let vals=t.split(',').map(|v|v.trim().parse::<i16>()).collect::<std::result::Result<Vec<_>,_>>()?;let rect=vals.try_into().map_err(|_|"Wymagane cztery współrzędne")?;Ok(Some(Area{rect,around:false,..old}))
+     }
+-    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice_at("Zasobnik",&["Wskazany obiekt","Klasa i królestwa"],old.by_class as usize)?else{return Ok(None)};if i==0{let Some(id)=self.number("ID zasobnika",old.object)?else{return Ok(None)};Ok(Some(Holder{by_class:false,object:id,..old}))}else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};let Some(kingdoms)=self.filter_mask(FilterKind::Holder,if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,..old}))}}
++    fn holder(&self,old:Option<&Holder>)->Result<Option<Holder>>{let old=old.cloned().unwrap_or_default();let Some(i)=self.choice_at("Zasobnik",&["Wskazany obiekt","Klasa i królestwa","Wskaż zasobnik na mapie"],old.by_class as usize)?else{return Ok(None)};if i!=1{
++        let initial=if i==2{
++            let Some(id)=self.map_value(PickKind::Holder)? else{return Ok(None)};
++            id.parse::<u16>()?
++        }else{old.object};
++        let Some(id)=self.number("ID zasobnika",initial)?else{return Ok(None)};Ok(Some(Holder{by_class:false,object:id,..old}))}else{let Some(class)=self.class(old.class,old.by_class)?else{return Ok(None)};let Some(kingdoms)=self.filter_mask(FilterKind::Holder,if old.by_class{old.kingdoms}else{old.kingdoms.max(1)})?else{return Ok(None)};Ok(Some(Holder{by_class:true,class,kingdoms,..old}))}}
+     fn asset(&self,label:&str,kind:usize,old:&str)->Result<Option<String>>{let mut items=self.w.story_assets()?[kind].clone();if !items.iter().any(|a|a.is_empty()){items.insert(0,String::new())}if !old.is_empty()&&!items.iter().any(|a|a==old){items.push(old.into())}let index=items.iter().position(|s|s==old).unwrap_or(0);Ok(self.pick_at(&format!("{label} • obecnie {old}"),items.iter().map(|s|if s.is_empty(){"Brak".into()}else{s.clone()}).collect(),index)?.map(|i|items[i].clone()))}
+     fn reference(&self,label:&str,old:&str,mut items:Vec<String>)->Result<Option<String>>{
+         if old.is_empty(){return Ok(self.pick(label,items.clone())?.map(|i|items[i].clone()))}
+@@ -144,11 +275,11 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+         16=>{let(c,n,o,r)=match old{Some(Spawn{class,count,owner,civilization,..})=>(*class,count.as_str(),*owner,*civilization),_=>(3,"1",1,1)};let owner=get!(z.number("Właściciel 0–10 (9 Ratunek, 10 Natura)",o));let civilization=get!(z.number("ID nacji (0 domyślna, 1 Europa, 2 Arabia, 3 Azja, 4 Słowianie)",r));let choices=retzar::world::editor_catalog::class_catalog().into_iter().filter(|v|retzar::world::editor_catalog::templates::script_spawn_supported(v.id,owner,civilization)).collect::<Vec<_>>();let index=if old.is_some()&&owner==o&&civilization==r{
+             choices.iter().position(|v|v.id as u16==c).ok_or("Bieżąca klasa jest niedostępna. Anulowano bez zmian.")?
+         }else if old.is_some(){choices.iter().position(|v|v.id as u16==c).unwrap_or(0)}else{0};
+-        let idx=get!(z.pick_at(&format!("Klasa (obecnie {c})"),choices.iter().map(|v|format!("{} • {}",v.id,v.key)).collect(),index));if choices[idx].id==retzar::world::class::ITEM_SOUL&&!super::super::super::file_dialog::confirm(z.owner,"Utworzony przedmiot duszy nie jest powiązany z żadną jednostką. Nie ma efektu schwytanej duszy. Kontynuować?"){return Ok(None)}Spawn{class:choices[idx].id as u16,count:get!(z.text("Liczba obiektów lub wyrażenie",n,false)),owner,area:get!(z.area(oa)),civilization}},
++        let idx=get!(z.pick_at(&format!("Klasa (obecnie {c})"),choices.iter().map(|v|format!("{} • {}",v.id,v.key)).collect(),index));if choices[idx].id==retzar::world::class::ITEM_SOUL&&!z.confirm("Utworzony przedmiot duszy nie jest powiązany z żadną jednostką. Nie ma efektu schwytanej duszy. Kontynuować?")?{return Ok(None)}Spawn{class:choices[idx].id as u16,count:get!(z.text("Liczba obiektów lub wyrażenie",n,false)),owner,area:get!(z.area(oa)),civilization}},
+         17=>UnlockView,
+         18=>{let code=match old{Some(Order(_,_,n))=>*n,_=>1};let codes=[0,1,2,3,5,6,7,8,9,4,10,11,12];
+         let index=if old.is_none(){0}else{codes.iter().position(|v|*v==code).ok_or("Nieznany rozkaz. Anulowano bez zmian.")?};
+-        let n=codes[get!(z.choice_at(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"],index))];if matches!(n,4|10..=12)&&!super::super::super::file_dialog::confirm(z.owner,"Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?"){return Ok(None)}let sel=if let Some(empty)=os.filter(|s|!s.by_class&&s.ids.is_empty()){
++        let n=codes[get!(z.choice_at(&format!("Rozkaz (obecnie {code})"),&["Kontekstowy","Ruch","Atak","Przejmij","Wyładuj","Podnieś","Patrol","Natarcie","Chroń","Kod 4 (nieaktywny)","Kod 10 (nieaktywny)","Kod 11 (nieaktywny)","Kod 12 (nieaktywny)"],index))];if matches!(n,4|10..=12)&&!z.confirm("Oryginalny silnik nie wykonuje tego kodu. Zapis zachowa kod, ale rozkaz niczego nie zrobi. Kontynuować?")?{return Ok(None)}let sel=if let Some(empty)=os.filter(|s|!s.by_class&&s.ids.is_empty()){
+             match get!(z.choice("Oryginalny rozkaz nie ma odbiorców",&["Zachowaj pustą listę","Wskaż odbiorców"])){
+                 0=>empty.clone(),_=>get!(z.selector(None)),
+             }
+@@ -160,11 +291,21 @@ fn action_value(z:&Wizard<'_>,kind:u16,old:Option<&Action>)->Result<Option<Actio
+         24=>{let(k,a,b)=match old{Some(Status{kingdom,cannot_win,cannot_lose})=>(*kingdom,*cannot_win,*cannot_lose),_=>(1,false,false)};Status{kingdom:get!(z.number("Królestwo G1–G8",k)),cannot_win:get!(z.flag("Zablokuj zwycięstwo",a)),cannot_lose:get!(z.flag("Zablokuj porażkę",b))}},
+         25=>Lock(get!(z.selector(os)),get!(z.flag("Odblokuj (Nie = zablokuj)",matches!(old,Some(Lock(_,true)))))),26=>Erase(get!(z.selector(os))),27=>Delay(get!(z.text("Czas pauzy w milisekundach",if old.is_none(){"1000"}else{simple},false))),_=>return Err("Nieznany typ akcji".into())}))
+ }
++#[cfg(test)]
+ pub fn events(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16])->Result<Option<State>>{
+-    let z=Wizard{owner,title:"Zdarzenia mapy",w,rect,selected:ids};let es=&w.state.mission.script.events;let mut list=vec!["Nowe zdarzenie…".into()];list.extend(es.iter().map(|e|format!("{} • {}",e.name,EVENTS[(full_edit::event_kind(&e.value)-1000)as usize])));let i=get!(z.pick("Dodaj zdarzenie lub edytuj istniejące",list));let (name,kind,old)=if i==0{let k=get!(z.choice("Typ zdarzenia",&EVENTS));let n=get!(z.text("Nazwa, litery ASCII/cyfry/podkreślenie",&format!("zdarzenie_{}",es.len()+1),false));(n,1000+k as u16,None)}else{let v=&es[i-1];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(true,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywane zdarzenie?"){return Ok(None)}return Ok(Some(w.propose_delete_named(true,&v.name)?))};(v.name.clone(),full_edit::event_kind(&v.value),Some(&v.value))};let v=get!(event_value(&z,kind,old));if old==Some(&v){return Ok(None)}Ok(Some(w.propose_full_event(name.trim(),v)?))
++    events_map(owner,w,rect,ids,&mut None)
++}
++pub fn events_map(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16],pending:&mut Option<ScriptPick>)->Result<Option<State>>{
++    let z=Wizard{flow:None,owner,title:"Zdarzenia mapy",w,rect,selected:ids};let es=&w.state.mission.script.events;let mut list=vec!["Nowe zdarzenie…".into()];list.extend(es.iter().map(|e|format!("{} • {}",e.name,EVENTS[(full_edit::event_kind(&e.value)-1000)as usize])));let i=get!(z.pick("Dodaj zdarzenie lub edytuj istniejące",list));let (name,kind,old)=if i==0{let k=get!(z.choice("Typ zdarzenia",&EVENTS));let n=get!(z.text("Nazwa, litery ASCII/cyfry/podkreślenie",&format!("zdarzenie_{}",es.len()+1),false));(n,1000+k as u16,None)}else{let v=&es[i-1];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(true,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywane zdarzenie?"){return Ok(None)}return Ok(Some(w.propose_delete_named(true,&v.name)?))};(v.name.clone(),full_edit::event_kind(&v.value),Some(&v.value))};
++    ScriptPick{name,kind,target:Target::Event(old.cloned()),rect,selected:ids.to_vec(),
++        answers:Answers::default(),anchor:None,ids:vec![]}.run(owner,w,pending)
+ }
++#[cfg(test)]
+ pub fn actions(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16],route:Option<super::super::super::Action>)->Result<Option<State>>{
+-    let z=Wizard{owner,title:"Akcje scenariusza",w,rect,selected:ids};let sc=&w.state.mission.script;let mut list=vec!["Nowa akcja…".into(),"Zmień kolejność akcji w istniejącej regule…".into(),"Usuń regułę (zachowaj akcje i zdarzenia)…".into()];list.extend(sc.actions.iter().map(|a|format!("{} • {}",a.name,ACTIONS[full_edit::action_kind(&a.value)as usize])));use super::super::super::Action as MenuAction;
++    actions_map(owner,w,rect,ids,route,&mut None)
++}
++pub fn actions_map(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16],route:Option<super::super::super::Action>,pending:&mut Option<ScriptPick>)->Result<Option<State>>{
++    let z=Wizard{flow:None,owner,title:"Akcje scenariusza",w,rect,selected:ids};let sc=&w.state.mission.script;let mut list=vec!["Nowa akcja…".into(),"Zmień kolejność akcji w istniejącej regule…".into(),"Usuń regułę (zachowaj akcje i zdarzenia)…".into()];list.extend(sc.actions.iter().map(|a|format!("{} • {}",a.name,ACTIONS[full_edit::action_kind(&a.value)as usize])));use super::super::super::Action as MenuAction;
+     let i=match route{
+         Some(MenuAction::RemoveTrigger)=>2,
+         Some(MenuAction::EditTriggerStep|MenuAction::AppendTriggerAction)=>1,
+@@ -182,23 +323,25 @@ pub fn actions(owner:isize,w:&Workspace,rect:Option<[u16;4]>,ids:&[u16],route:Op
+     };
+     if i==1{let r=get!(z.reference("Reguła","",sc.rules.iter().map(|r|r.name.clone()).collect()));let old=&sc.rules.iter().find(|v|v.name==r).unwrap().actions;let mut names=old.clone();loop{let t=names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect::<Vec<_>>().join("\n");let op=get!(z.choice(&format!("Liczba kroków {}",names.len()),&["Dodaj na końcu","Przenieś krok","Usuń krok","Pokaż kolejność","Zapisz kolejność"]));match op{0=>{let n=get!(z.reference("Akcja","",sc.actions.iter().map(|a|a.name.clone()).collect()));names.push(n)},1 if !names.is_empty()=>{let p=get!(z.pick("Krok do przeniesienia",names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect()));let q=get!(z.number("Nowa pozycja (od 1)",p+1)) as usize;if q==0||q>names.len(){return Err("Pozycja poza kolejnością".into())};let n=names.remove(p);names.insert(q-1,n)},2 if !names.is_empty()=>{let p=get!(z.pick("Krok do usunięcia",names.iter().enumerate().map(|(i,n)|format!("{}. {n}",i+1)).collect()));names.remove(p);},3=>display(owner,"Kolejność akcji",&t)?,4=>return if names==*old{Ok(None)}else{Ok(Some(w.propose_rule_actions(&r,names)?))},_=>{}}}}
+     if i==2{let r=get!(z.reference("Reguła do usunięcia","",sc.rules.iter().map(|r|r.name.clone()).collect()));if !super::super::super::file_dialog::confirm(owner,"Usunąć regułę bez usuwania współdzielonych akcji i zdarzeń?"){return Ok(None)}return Ok(Some(w.propose_delete_rule_only(&r)?))}
+-    let (name,kind,old)=if i==0{let k=get!(z.choice("Typ akcji",&ACTIONS));let n=get!(z.text("Nazwa do wykorzystania w regule",&format!("akcja_{}",sc.actions.len()+1),false));(n,k as u16,None)}else{let v=&sc.actions[i-3];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(false,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywaną akcję?"){return Ok(None)}return Ok(Some(w.propose_delete_named(false,&v.name)?))};(v.name.clone(),full_edit::action_kind(&v.value),Some(&v.value))};let v=get!(action_value(&z,kind,old));if old==Some(&v){return Ok(None)}Ok(Some(w.propose_full_action(name.trim(),v)?))
++    let (name,kind,old)=if i==0{let k=get!(z.choice("Typ akcji",&ACTIONS));let n=get!(z.text("Nazwa do wykorzystania w regule",&format!("akcja_{}",sc.actions.len()+1),false));(n,k as u16,None)}else{let v=&sc.actions[i-3];let op=get!(z.choice(&v.name,&["Edytuj parametry","Podgląd","Zmień nazwę i odwołania","Usuń nieużywany wpis"]));if op==1{display(owner,z.title,&format!("{}\n{:#?}",v.name,v.value))?;return Ok(None)}if op==2{let n=get!(z.text("Nowa nazwa",&v.name,false));return Ok(Some(w.propose_script_rename(false,&v.name,n.trim())?))}if op==3{if !super::super::super::file_dialog::confirm(owner,"Usunąć nieużywaną akcję?"){return Ok(None)}return Ok(Some(w.propose_delete_named(false,&v.name)?))};(v.name.clone(),full_edit::action_kind(&v.value),Some(&v.value))};
++    ScriptPick{name,kind,target:Target::Action(old.cloned()),rect,selected:ids.to_vec(),
++        answers:Answers::default(),anchor:None,ids:vec![]}.run(owner,w,pending)
+ }
+ 
+ pub fn scroll(owner:isize,w:&Workspace,id:Option<u16>)->Result<Option<State>>{
+-    let id=id.ok_or("Najpierw zaznacz zwój na mapie")?;let z=Wizard{owner,title:"Właściwości zwoju",w,rect:None,selected:&[]};let old=w.scroll_settings(id)?;
++    let id=id.ok_or("Najpierw zaznacz zwój na mapie")?;let z=Wizard{flow:None,owner,title:"Właściwości zwoju",w,rect:None,selected:&[]};let old=w.scroll_settings(id)?;
+     let text=get!(z.text("Treść zwoju (do 500 znaków w formularzu)",&old.text,true));let image=get!(z.asset("Grafika",0,&old.image));let sound=get!(z.asset("Głos",1,&old.sound));let music=get!(z.asset("Muzyka",2,&old.music));let show=get!(z.flag("Pokaż po podniesieniu",old.time.is_some()));let time=if show{Some(get!(z.number("Czas w milisekundach",old.time.unwrap_or(10000))))}else{None};let close=if time.is_some(){get!(z.flag("Automatycznie zamknij",old.close))}else{false};
+     let v=retzar::world::editor_catalog::workspace::ScrollSettings{text,image,sound,music,time,close};if v==old{return Ok(None)}Ok(Some(w.propose_scroll(id,&v)?))
+ }
+ 
+ pub fn sound(owner:isize,w:&Workspace,rect:Option<[u16;4]>,selected:Option<u16>)->Result<Option<State>>{
+-    let z=Wizard{owner,title:"Edycja źródeł dźwięku",w,rect,selected:&[]};let mut list=Vec::new();for i in 0..w.state.mission.sounds.len(){let s=w.sound_settings(i)?;list.push(format!("{} • {},{}",s.name,s.cell[0],s.cell[1]));}let i=get!(z.pick("Istniejące źródło — nowe dodaj w menu Misja i multimedia",list));let old=w.sound_settings(i)?;if get!(z.choice("Operacja",&["Edytuj/przenieś źródło","Usuń źródło"]))==1{if !super::super::super::file_dialog::confirm(owner,"Usunąć źródło dźwięku (plik WAV zostanie w mapie)?"){return Ok(None)}return Ok(Some(w.propose_sound_edit(i,None)?))}
++    let z=Wizard{flow:None,owner,title:"Edycja źródeł dźwięku",w,rect,selected:&[]};let mut list=Vec::new();for i in 0..w.state.mission.sounds.len(){let s=w.sound_settings(i)?;list.push(format!("{} • {},{}",s.name,s.cell[0],s.cell[1]));}let i=get!(z.pick("Istniejące źródło — nowe dodaj w menu Misja i multimedia",list));let old=w.sound_settings(i)?;if get!(z.choice("Operacja",&["Edytuj/przenieś źródło","Usuń źródło"]))==1{if !super::super::super::file_dialog::confirm(owner,"Usunąć źródło dźwięku (plik WAV zostanie w mapie)?"){return Ok(None)}return Ok(Some(w.propose_sound_edit(i,None)?))}
+     let name=get!(z.asset("Dźwięk WAV",1,&old.name));let loc=get!(z.choice("Położenie",&["Pole mapy","Przypięte do obiektu"]));let (attached,cell)=if loc==0{let a=rect.map(|r|[(r[0]+r[2])/2,(r[1]+r[3])/2]).unwrap_or(old.cell);let x=get!(z.number("X",a[0]));let y=get!(z.number("Y",a[1]));(None,[x,y])}else{(Some(get!(z.number("ID obiektu",selected.or(old.attached).unwrap_or(0)))),old.cell)};
+     let mode=get!(z.choice("Odtwarzanie",&["Raz lub cyklicznie","Pętla","Losowy odstęp"]))as u8;let delayed=get!(z.flag("Opóźnij pierwszy dźwięk",old.delayed));let times=match mode{0=>[get!(z.number("Okres w sekundach (0 = raz)",old.times[0])),0,0],1=>[0;3],_=>[0,get!(z.number("Min. sekund",old.times[1].max(1))),get!(z.number("Maks. sekund",old.times[2].max(2)))]};let v=retzar::world::editor_catalog::workspace::SoundSettings{name,attached,cell,mode,delayed,times};if v==old{return Ok(None)}Ok(Some(w.propose_sound_edit(i,Some(&v))?))
+ }
+ 
+ pub fn music(owner:isize,w:&Workspace)->Result<Option<State>>{
+-    let z=Wizard{owner,title:"Muzyka tła mapy",w,rect:None,selected:&[]};let old=w.map_music()?;let mut songs=old.clone();loop{
++    let z=Wizard{flow:None,owner,title:"Muzyka tła mapy",w,rect:None,selected:&[]};let old=w.map_music()?;let mut songs=old.clone();loop{
+         let op=get!(z.choice(&format!("Liczba utworów: {} (0 = oryginalna muzyka gry)",songs.len()),&["Dodaj MIDI","Usuń utwór","Przenieś utwór","Podgląd kolejności","Zapisz listę"]));match op{0=>{let assets=w.story_assets()?[2].iter().filter(|n|!n.is_empty()).cloned().collect::<Vec<_>>();let name=get!(z.reference("MIDI z mapy (zaimportuj zasób narracji, jeśli brak)","",assets));songs.push(name)},1 if !songs.is_empty()=>{let p=get!(z.pick("Utwór",songs.clone()));songs.remove(p);},2 if !songs.is_empty()=>{let p=get!(z.pick("Utwór",songs.clone()));let i=get!(z.number("Nowa pozycja od 1",p+1));if i==0||i>songs.len(){return Err("Nieprawidłowa pozycja".into())}let song=songs.remove(p);songs.insert(i-1,song)},3=>display(owner,z.title,&songs.join("\n"))?,4=>return if songs==old{Ok(None)}else{Ok(Some(w.propose_map_music(&songs)?))},_=>{}}
+     }
+ }
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+index 7128545..a9db480 100644
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -566,7 +566,7 @@ pub fn options(owner:isize,w:&Workspace,selected:Option<u16>,rect:Option<[u16;4]
+ 
+ #[path="script_editor.rs"]
+ mod script_editor;
+-pub use script_editor::{actions as full_actions,events as full_events,scroll as scroll_settings,sound as sound_settings,music as map_music};
++pub use script_editor::{ScriptPick,PickKind,actions_map as full_actions,events_map as full_events,scroll as scroll_settings,sound as sound_settings,music as map_music};
+ 
+ pub fn recent(owner:isize,paths:&[std::path::PathBuf])->Result<Option<std::path::PathBuf>>{
+     if paths.is_empty(){return Err("Brak ostatnio otwieranych map".into())}

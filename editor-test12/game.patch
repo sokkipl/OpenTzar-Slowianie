@@ -1,0 +1,74 @@
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index ddcdf90..816f424 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1515,7 +1515,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+             let result=procedure(hwnd,msg,w,l);
+             if msg!=0x110{return result}
+             if !GetDlgItem(hwnd,6302).is_null(){return procedure(hwnd,CAMPAIGN_KEY,2,0)}
+-            if !GetDlgItem(hwnd,6100).is_null(){return procedure(hwnd,0x111,1,0)}
++            if !GetDlgItem(hwnd,6100).is_null() || !GetDlgItem(hwnd,6200).is_null(){return procedure(hwnd,0x111,1,0)}
+             // Run inside WM_INITDIALOG, before the modal loop, without a desktop click.
+             for page in [1,2,0]{
+                 procedure(hwnd,0x111,9100+page,0);
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index cf060ff..e0f49da 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -362,3 +362,56 @@ fn editor_test10_filter_input(){
+     assert!(FilterKind::Holder.parse("nikt").is_err());
+     assert!(FilterKind::Objects.parse("bez filtra").is_err());
+ }
++
++#[cfg(all(test, windows))]
++mod test12 {
++    use super::*;
++    fn workspace() -> Workspace {
++        Workspace::open(retzar::world::editor_catalog::newmap::create(64, "grass").unwrap()).unwrap()
++    }
++    #[test]
++    fn editor_test12_windows_defaults() {
++        let w = workspace();
++        let z = Wizard { owner: -1, w: &w, title: "TEST12", flow: None, rect: None, selected: &[] };
++        assert_eq!(z.choice_at("Wybór", &["Europa", "Azja", "Słowianie"], 2).unwrap(), Some(2));
++        let old = Action::LockView("2700".into(), Area { around: true, object: 3, radius: "4".into(), ..Default::default() });
++        assert_eq!(action_value(&z, 12, Some(&old)).unwrap(), Some(old));
++    }
++    #[test]
++    fn editor_test12_windows_owner_masks() {
++        let w = workspace();
++        let z = Wizard { owner: -1, w: &w, title: "TEST12", flow: None, rect: None, selected: &[] };
++        for kind in [FilterKind::Holder, FilterKind::Losses, FilterKind::Objects] {
++            for mask in [0, 0x300, 0x381, 0x3ff] {
++                assert_eq!(z.filter_mask(kind, mask).unwrap(), Some(mask));
++            }
++        }
++        let pl = "Łąka Świętosława – źdźbło";
++        assert_eq!(z.text("Nazwa", pl, false).unwrap().as_deref(), Some(pl));
++    }
++    #[test]
++    fn editor_test12_windows_rectangle_resume() {
++        let mut w = workspace();
++        let initial = w.state.mission.script.clone();
++        let mut pending = None;
++        let p = ScriptPick {
++            name: "test12camera".into(), kind: 12, target: Target::Action(None),
++            rect: None, selected: vec![], anchor: None, ids: vec![],
++            answers: Answers { values: vec![Reply::Text("2700".into()), Reply::Choice(2)], ..Default::default() }
++        };
++        assert!(p.run(-1, &w, &mut pending).unwrap().is_none());
++        let mut p = pending.take().unwrap();
++        assert_eq!(p.request(), PickKind::Rectangle);
++        p.anchor = Some([8, 11]);
++        let v = p.finish_rectangle(Some([3, 4])).unwrap();
++        let n = p.resume(-1, &w, &mut pending, v).unwrap().unwrap();
++        assert!(pending.is_none());
++        assert_eq!(w.state.mission.script, initial);
++        let Action::LockView(t, a) = &n.mission.script.actions.last().unwrap().value else { panic!() };
++        assert_eq!(t, "2700");
++        assert_eq!(a.rect, [3, 4, 8, 11]);
++        w.commit(n);
++        w.commit_undo(w.undo_preview().unwrap().unwrap());
++        assert_eq!(w.state.mission.script, initial);
++    }
++}
