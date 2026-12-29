@@ -3,7 +3,7 @@ import hashlib,zipfile,re
 root=Path("build-editor/src")
 assert (root/"Cargo.toml").is_file()
 for name,digest,pattern in [
-    ("source.zip", "305759550b31a6b9adf0d07b4fb653b6f4166e87d23859ed8276911fc86ac745", r"src/(?:\w+/)*\w+\.rs"),
+    ("source.zip", "4f8c866fa10adebe2c742e90191419d3dc1acbe17b43293eff8bce7c17824925", r"src/(?:\w+/)*\w+\.rs"),
     ("art.zip", "5a27f2a60e3cc14195a4355cdcde4ae0e8d60647140f13ac04f53020760026a0", r"art/siege/\w+\.(?:png|ini|rle)"),
 ]:
     path=Path("siege23")/name
