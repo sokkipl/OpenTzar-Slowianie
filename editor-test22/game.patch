@@ -1,0 +1,318 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index a21cc4a..1c4ecf8 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -604,10 +604,11 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             let players=e.edit.state.mission.kingdoms.iter().enumerate().take(8).filter(|(_,k)|k.active).map(|(i,k)|((i+1)as u8,k.name.clone())).collect::<Vec<_>>();
+             let owner=file_dialog::owner(w);
+             match e.edit.effective_diplomacy(){
+-                Ok(matrix)=>match native_dialog::initial_diplomacy(owner,&players,&matrix){
+-                    native_dialog::Dialog::Accepted(value)=>{
++                Ok(matrix)=>match native_dialog::initial_diplomacy(owner,&players,&matrix,e.edit.state.mission.editor_policy.relations){
++                    native_dialog::Dialog::Accepted((value,selected))=>{
++                        if value==matrix && selected==0 {return}
+                         let result=(||->Result<_>{
+-                            let next=e.edit.propose_diplomacy_matrix(value)?;
++                            let next=e.edit.propose_selected_relations(value,selected)?;
+                             let rendered=prepare(&e.assets,&next,&e.stem)?;
+                             Ok((next,rendered))
+                         })();
+@@ -1325,7 +1326,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+                     Action::Nation=>PlayerEdit::Nation(next_nation(k.civilization)),
+                     Action::Active=>PlayerEdit::Active(!k.active),
+                     Action::Color=>PlayerEdit::Color(k.color%8+1),
+-                    Action::Team=>PlayerEdit::Team((k.team+1)%5),
++                    Action::Team=>PlayerEdit::Team((e.edit.state.displayed_team(e.owner)+1)%5),
+                     Action::Computer=>PlayerEdit::Computer(!k.computer),
+                     Action::Resource(i,d)=>{let mut res=k.resources;res[i]=(res[i]as i64+d as i64).clamp(0,1_000_000_000)as u32;PlayerEdit::Resources(res)},
+                     _=>unreachable!(),
+@@ -2841,7 +2842,7 @@ fn refresh_ui(w:&mut World,e:&mut Editor,size:Vec2,pixels:[u32;2]){
+                 if let Some(k)=e.edit.state.mission.kingdoms.get(e.owner as usize-1){
+                     let values=[(format!("Aktywny: {}",if k.active{"tak"}else{"nie"}),Action::Active),
+                         (format!("Nacja: {}",race(k.civilization)),Action::Nation),(format!("Kolor: {}",k.color),Action::Color),
+-                        (format!("Drużyna: {}",k.team),Action::Team),(format!("Komputer: {}",if k.computer{"tak"}else{"nie"}),Action::Computer)];
++                        (format!("Drużyna: {}",e.edit.state.displayed_team(e.owner)),Action::Team),(format!("Komputer: {}",if k.computer{"tak"}else{"nie"}),Action::Computer)];
+                     for (i,(s,a)) in values.iter().enumerate(){c.button(Rect{x:dx+15,y:y+36+i as i32*28,w:dw-30,h:25},s,*a,false);}
+                     for (i,n) in ["Złoto","Kamień","Żywność","Drewno"].iter().enumerate(){
+                         let yy=y+182+i as i32*25;
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 983e594..c6de429 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -445,21 +445,27 @@ fn matrix_index(word:u32,diagonal:bool)->usize{
+     if diagonal{return usize::from(word&8!=0)}
+     match DiplomaticRelation::from_attitude(word){DiplomaticRelation::Enemy=>0,DiplomaticRelation::Neutral=>1,DiplomaticRelation::Ally=>2+(word&7)as usize}
+ }
+-fn matrix_values(players:&[(u8,String)],old:&[u32;64],v:&[u32])->Option<[u32;64]>{
++fn matrix_values(players:&[(u8,String)],old:&[u32;64],authored:u64,v:&[u32])->Option<([u32;64],u64)>{
++    let mut selected=0;
+     let mut m=*old;if v.len()!=players.len()*players.len(){return None}
+     for (i,(a,_)) in players.iter().enumerate(){for (j,(b,_)) in players.iter().enumerate(){
+         if !(1..=8).contains(a)||!(1..=8).contains(b){return None}
+-        let n=(*a as usize-1)*8+*b as usize-1;let idx=v[i*players.len()+j]as usize;
++        let n=(*a as usize-1)*8+*b as usize-1;let mut idx=v[i*players.len()+j]as usize;
++        if a!=b && authored & (1u64<<n)==0 {
++            if idx==0 {continue}
++            idx-=1;
++            selected|=1u64<<n;
++        }
+         if idx==matrix_index(old[n],a==b){continue}
+         m[n]=if a==b{if idx>1{return None}(old[n]&!8)|((idx as u32)<<3)}else{
+             let (r,share)=match idx{0=>(DiplomaticRelation::Enemy,0),1=>(DiplomaticRelation::Neutral,0),2..=9=>(DiplomaticRelation::Ally,(idx-2)as u32),_=>return None};
+             (old[n]&!0x7000_0077)|r.attitude()|share
+         };
+-    }}Some(m)
++    }}Some((m,selected))
+ }
+-fn matrix_form(players:&[(u8,String)],matrix:&[u32;64])->Form{
++fn matrix_form(players:&[(u8,String)],matrix:&[u32;64],authored:u64)->Form{
+     let width=90+48*players.len()as i16;
+-    let height=74+22*players.len()as i16;
++    let height=96+22*players.len()as i16;
+     let mut f=Form{title:"Dyplomacja początkowa – pełna macierz".into(),w:width,h:height,controls:vec![]};
+     f.label([8,5,width-16,12],"Wiersz → kolumna. S=sojusz, W=wizja, Z=zasoby, J=jednostki. Na przekątnej wspólna wygrana.");
+     let choices=["Wróg","Neutral.","S","S+W","S+Z","S+WZ","S+J","S+WJ","S+ZJ","S+WZJ"].map(str::to_string).to_vec();
+@@ -468,15 +474,24 @@ fn matrix_form(players:&[(u8,String)],matrix:&[u32;64])->Form{
+         let y=36+i as i16*22;f.label([8,y+3,72,16],&format!("G{id} {name}"));
+         for (j,(other,_)) in players.iter().enumerate(){
+             let diag=id==other;let n=(*id as usize-1)*8+*other as usize-1;
+-            f.add(6400+(i*8+j)as u16,[82+48*j as i16,y,46,99],"",Kind::Combo(if diag{vec!["Osobno".into(),"Razem".into()]}else{choices.clone()},matrix_index(matrix[n],diag)));
++            let index=matrix_index(matrix[n],diag);
++            let combo=if diag{Kind::Combo(vec!["Osobno".into(),"Razem".into()],index)}
++                else if authored & (1u64<<n)!=0 {Kind::Combo(choices.clone(),index)}
++                else {
++                    let mut list=choices.clone();
++                    list.insert(0,format!("A:{}",choices[index]));
++                    Kind::Combo(list,0)
++                };
++            f.add(6400+(i*8+j)as u16,[82+48*j as i16,y,46,135],"",combo);
+         }
+     }
++    f.label([8,height-46,width-16,24],"A: automatycznie. Wybierz relację bez A, aby miała pierwszeństwo przed drużyną.");
+     f.buttons([width-112,height-22,50,14],[width-56,height-22,48,14]);f
+ }
+-pub fn initial_diplomacy(owner:isize,players:&[(u8,String)],matrix:&[u32;64])->Dialog<[u32;64]>{
++pub fn initial_diplomacy(owner:isize,players:&[(u8,String)],matrix:&[u32;64],authored:u64)->Dialog<([u32;64],u64)>{
+     if players.len()<2||players.len()>8{return Dialog::Unavailable}
+-    match show(owner,matrix_form(players,matrix)){
+-        Dialog::Accepted(v)=>matrix_values(players,matrix,&v).map_or(Dialog::Unavailable,Dialog::Accepted),
++    match show(owner,matrix_form(players,matrix,authored)){
++        Dialog::Accepted(v)=>matrix_values(players,matrix,authored,&v).map_or(Dialog::Unavailable,Dialog::Accepted),
+         Dialog::Cancelled=>Dialog::Cancelled,_=>Dialog::Unavailable
+     }
+ }
+@@ -1871,7 +1886,7 @@ pub fn kingdom_panel(owner:isize,w:&retzar::world::editor_catalog::workspace::Wo
+         f.add(9750+i as u16,[8+82*i as i16,8,78,17],t,Kind::Button);
+     }
+     for (i,k) in w.state.mission.kingdoms.iter().take(8).enumerate(){
+-        f.label([8,34+17*i as i16,405,15],&format!("G{}  {}  •  kolor {}  •  drużyna {}  •  AI {}  •  {}",i+1,if k.active{"aktywne"}else{"wyłączone"},k.color,k.team,k.ai_mode,k.name));
++        f.label([8,34+17*i as i16,405,15],&format!("G{}  {}  •  kolor {}  •  drużyna {}  •  AI {}  •  {}",i+1,if k.active{"aktywne"}else{"wyłączone"},k.color,w.state.displayed_team((i+1)as u8),k.ai_mode,k.name));
+     }
+     f.add(2,[350,179,62,15],"Zamknij",Kind::Button);
+     match show(owner,f){Dialog::Accepted(v)=>v.first().map(|x|*x as usize),_=>None}
+@@ -1901,3 +1916,15 @@ fn editor_test18_windows_kingdom_panel(){
+     let w=retzar::world::editor_catalog::workspace::Workspace::open(retzar::world::editor_catalog::newmap::create(64,"grass").unwrap()).unwrap();
+     assert_eq!(kingdom_panel(-1,&w),Some(4));
+ }
++
++#[test]
++fn editor_test22_matrix_explicit_and_untouched(){
++    let players=vec![(2,"A".into()),(8,"B".into())];
++    let d=[16;64];
++    assert_eq!(matrix_values(&players,&d,0,&[0,0,0,0]),Some((d,0)));
++    let mask=1u64<<15;
++    assert_eq!(matrix_values(&players,&d,0,&[0,1,0,0]),Some((d,mask)));
++    assert_eq!(matrix_values(&players,&d,mask,&[0,0,0,0]),Some((d,0)));
++    let (m,p)=matrix_values(&players,&d,mask,&[0,3,2,0]).unwrap();
++    assert_eq!((m[15],m[57],p),(65,32,1u64<<57));
++}
+diff --git a/src/game.rs b/src/game.rs
+index 74862e7..b87ada1 100644
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -125,6 +125,7 @@ pub(crate) fn apply_direct_teams(m:&mut MissionWorld,mask:&[u8]){
+ }
+ 
+ pub(crate) fn apply_saved_setup(m:&mut MissionWorld,setup:&GameSetup,mask:&[u8]){
++    m.setup_owner=None;
+     if setup.custom_start{return apply_scenario_setup(m,setup)}
+     let original=m.diplomacy.clone();
+     if setup.human.is_none() || mask.len()!=6 || !mask.starts_with(b"OTP1"){
+@@ -145,6 +146,10 @@ pub(crate) fn apply_saved_setup(m:&mut MissionWorld,setup:&GameSetup,mask:&[u8])
+             (k.ai_mode,k.computer)=modes[i];
+         }
+     }
++    if let Some(i)=setup.human.filter(|&i| i<8 && m.kingdoms.get(i).is_some_and(|k|k.active && !k.computer)){
++        let id=i as u8+1;
++        if m.player()!=id {m.setup_owner=Some(id);}
++    }
+     restore_relations(m,&original);
+ }
+ fn restore_relations(m:&mut MissionWorld,original:&[u32]){
+diff --git a/src/world.rs b/src/world.rs
+index b3fd0c6..9d17b60 100644
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -548,6 +548,9 @@ pub struct MissionWorld {
+     pub initial_inventory: Vec<[u16;2]>,
+     #[serde(skip)]
+     pub editor_policy: EditorPolicy,
++    /// Set only when an authored human slot would shadow the local setup choice.
++    #[serde(default, skip_serializing_if="Option::is_none")]
++    pub setup_owner: Option<u8>,
+     /// Explicit kingdominfo starting cells, resolved before custom forces reset.
+     #[serde(skip)]
+     pub starting_positions: [Option<[u16; 2]>; 8],
+@@ -1168,6 +1171,10 @@ impl MissionWorld {
+     /// Owner number of the human player: the first active kingdom the
+     /// computer does not play (the Gengis Khan campaign starts as kingdom 2).
+     pub fn player(&self) -> u8 {
++        if let Some(id) = self.setup_owner.filter(|&id| (1..=8).contains(&id)
++            && self.kingdoms.get(id as usize-1).is_some_and(|k| k.active && !k.computer)) {
++            return id;
++        }
+         self.kingdoms
+             .iter()
+             .position(|k| k.active && !k.computer)
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index d462cb5..6fa71e1 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -17,6 +17,15 @@ pub struct State {
+     pub grid: MapGrid,
+     pub mission: MissionWorld,
+     pub biome: String,
++    team_mask: u8,
++}
++
++impl State {
++    /// Legacy WMP records often contain the colour in the team byte.
++    pub fn displayed_team(&self, owner:u8)->u8 {
++        if !(1..=8).contains(&owner) || self.team_mask & (1<<(owner-1)) == 0 {return 0}
++        self.mission.kingdoms.get(owner as usize-1).map_or(0, |k|world::shown_team(k.team))
++    }
+ }
+ fn decode(bytes: Vec<u8>) -> crate::Result<State> {
+     let c=Container::from_bytes(bytes.clone())?;
+@@ -27,7 +36,9 @@ fn decode(bytes: Vec<u8>) -> crate::Result<State> {
+     let biome=crate::terrain::biome_of(&c.get(&h)?)?;
+     let mission=MissionWorld::read_original(&c,&grid)?;
+     super::scene::SceneSession::open(&bytes,mission.clone(),&grid)?;
+-    Ok(State{bytes,grid,mission,biome})
++    let team_mask=c.get(&format!("{}.otplayers",grid.name)).ok()
++        .filter(|m|m.len()==6 && m.starts_with(b"OTP1")).map_or(0,|m|m[5]);
++    Ok(State{bytes,grid,mission,biome,team_mask})
+ }
+ fn key(grid:&MapGrid,suffix:&str)->Vec<u8>{
+     format!("{}.{suffix}",grid.name).replace('\\',"/").to_ascii_lowercase().chars().map(|c|c as u8).collect()
+@@ -689,13 +700,7 @@ impl Workspace{
+                     changes.insert(hn.clone(),h);
+                 }
+                 if matches!(change,PlayerEdit::Team(_)|PlayerEdit::Computer(_)){
+-                    let (key,mut mask)=self.player_overrides(&a,owner,matches!(change,PlayerEdit::Team(_)))?;
+-                    if let PlayerEdit::Team(t @ 1..=4)=change{
+-                        // Include an existing partner, never infer a whole alliance
+-                        // from repeated legacy team bytes.
+-                        let partners=self.state.mission.active_kingdoms().filter(|(id,k)|*id!=owner&&k.team==t).map(|(id,_)|id).collect::<Vec<_>>();
+-                        if let [partner]=partners.as_slice(){mask[5]|=1<<(*partner-1);}
+-                    }
++                    let (key,mask)=self.player_overrides(&a,owner,matches!(change,PlayerEdit::Team(_)))?;
+                     changes.insert(key,mask);
+                 }
+                 king_expected=Some(bytes.clone());changes.insert(kn.clone(),bytes);
+@@ -899,14 +904,18 @@ impl Workspace{
+         matrix[a*8+b]=update(matrix[a*8+b]);
+         if value.mutual{matrix[b*8+a]=update(matrix[b*8+a]);}
+         matrix[a*9]=(matrix[a*9]&!8)|if value.shared_victory{8}else{0};
+-        self.propose_diplomacy_matrix(matrix)
++        let selected=(1u64<<(a*8+b)) | if value.mutual {1u64<<(b*8+a)} else {0};
++        self.propose_selected_relations(matrix,selected)
+     }
+     pub fn propose_diplomacy_matrix(&self,matrix:[u32;64])->crate::Result<State>{
++        self.propose_selected_relations(matrix,0)
++    }
++    pub fn propose_selected_relations(&self,matrix:[u32;64],selected:u64)->crate::Result<State>{
+         let s=&self.state;
+         let old=self.effective_diplomacy()?;
+         let mut stored=self.initial_diplomacy()?;
+         let mut policy=s.mission.editor_policy.clone();
+-        for a in 0..8{for b in 0..8{let i=a*8+b;if matrix[i]==old[i]{continue}
++        for a in 0..8{for b in 0..8{let i=a*8+b;if matrix[i]==old[i] && selected & (1u64<<i)==0 {continue}
+             stored[i]=matrix[i];
+             if a!=b{policy.relations|=1u64<<i;}
+             if !s.mission.kingdoms[a].active||!s.mission.kingdoms[b].active{return Err("Nieaktywny gracz".into())}
+@@ -3985,6 +3994,74 @@ mod colour_tests {
+         }
+     }
+     #[test]
++    fn editor_test22_local_choice_all_slots(){
++        let mut w=map();
++        for id in 3..=8 {edit(&mut w,id,PlayerEdit::Active(true));}
++        for id in 1..=8 {edit(&mut w,id,PlayerEdit::Computer(false));}
++        let c=Container::from_bytes(w.state.bytes.clone()).unwrap();
++        let mask=c.get(&format!("{}.otplayers",w.state.grid.name)).unwrap();
++        for i in 0..8 {
++            let mut m=w.mission();
++            let setup=world::GameSetup{human:Some(i),..Default::default()};
++            crate::game::apply_saved_setup(&mut m,&setup,&mask);
++            assert_eq!(m.player(),i as u8+1);
++            assert!(m.kingdoms.iter().all(|k|!k.computer));
++            let saved=serde_json::to_vec(&m).unwrap();
++            let restored:MissionWorld=serde_json::from_slice(&saved).unwrap();
++            assert_eq!(restored.player(),m.player());
++        }
++    }
++    #[test]
++    fn editor_test22_legacy_and_single_team(){
++        let mut w=map();
++        for id in 3..=8 {edit(&mut w,id,PlayerEdit::Active(true));}
++        let before=w.state.bytes.clone();
++        let displayed=|w:&Workspace| (1..=8).map(|id|w.state.displayed_team(id)).collect::<Vec<_>>();
++        assert_eq!(displayed(&w),[0;8]);
++        edit(&mut w,1,PlayerEdit::Team(2));
++        let check=Workspace::open(w.state.bytes.clone()).unwrap();
++        assert_eq!(displayed(&check),[2,0,0,0,0,0,0,0]);
++        assert_eq!(check.effective_diplomacy().unwrap()[1],16);
++        edit(&mut w,2,PlayerEdit::Team(2));
++        assert_eq!(displayed(&w),[2,2,0,0,0,0,0,0]);
++        assert_eq!(w.effective_diplomacy().unwrap()[1],65);
++        for _ in 0..2 {w.commit_undo(w.undo_preview().unwrap().unwrap());}
++        assert_eq!(before,w.state.bytes);
++        assert_eq!(displayed(&w),[0;8]);
++    }
++    #[test]
++    fn editor_test22_enemy_before_or_after_team(){
++        for first in [true,false]{
++            let mut w=map();
++            let team=|w:&mut Workspace|for id in 1..=2{edit(w,id,PlayerEdit::Team(1))};
++            if !first {team(&mut w);}
++            let mut d=w.effective_diplomacy().unwrap();
++            d[1]=16;
++            w.commit(w.propose_selected_relations(d,1<<1).unwrap());
++            if first {team(&mut w);}
++            let w=Workspace::open(w.state.bytes).unwrap();
++            let d=w.effective_diplomacy().unwrap();
++            assert_eq!((d[1],d[8]),(16,65));
++            let setup=world::GameSetup{human:Some(0),kingdoms:(0..2).map(|record|world::KingdomChoice{record,..Default::default()}).collect(),..Default::default()};
++            let mut m=w.mission();
++            crate::game::apply_saved_setup(&mut m,&setup,b"OTP1\0\x03");
++            assert_eq!((m.diplomacy[1],m.diplomacy[8]),(16,65));
++        }
++    }
++    #[test]
++    fn editor_test22_all_cpu_first_active(){
++        let mut w=map();
++        edit(&mut w,3,PlayerEdit::Active(true));
++        edit(&mut w,1,PlayerEdit::Active(false));
++        for id in 2..=3 {edit(&mut w,id,PlayerEdit::Computer(true));}
++        let mut m=w.mission();
++        assert_eq!(m.player(),2);
++        let setup=world::GameSetup{human:Some(1),..Default::default()};
++        crate::game::apply_saved_setup(&mut m,&setup,b"OTP1\x06\0");
++        assert_eq!(m.player(),2);
++        assert!(!m.kingdoms[1].computer && m.kingdoms[2].computer);
++    }
++    #[test]
+     fn editor_test20_legacy_fallback(){
+         let w=map();
+         let s=world::GameSetup{human:Some(0),kingdoms:(0..2).map(|record|world::KingdomChoice{record,..Default::default()}).collect(),..Default::default()};

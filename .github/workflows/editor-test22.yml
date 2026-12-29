@@ -1,0 +1,193 @@
+name: OpenTzar editor TEST22 regression only
+on:
+  push:
+    branches: [dev/editor-test22-1722]
+    paths: ['editor-test22/**', '.github/workflows/editor-test22.yml']
+permissions:
+  contents: read
+concurrency:
+  group: editor-test22-1722
+  cancel-in-progress: true
+jobs:
+  game:
+    if: github.event.forced == false
+    runs-on: windows-2025
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '3'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check TEST22 scope from TEST20
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor 2048d582eed244db65502fd7f85f8a38efeefe0a HEAD
+          if ($LASTEXITCODE) {throw 'Unexpected base'}
+          $changes = @(git diff --name-only 2048d582eed244db65502fd7f85f8a38efeefe0a HEAD)
+          if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/editor-test22[.]yml|editor-test22/(apply[.]py|game[.]patch))$'}).Count -gt 0) {throw 'Unexpected scope'}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read the approved 1.7.6 game package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download wmp-public-1-7-6 -p OpenTzar_WMP_1_7_6_Windows_x64.zip -O previous.zip
+          if ($LASTEXITCODE) {throw 'Could not fetch previous ZIP'}
+      - name: Validate baseline and integrate Mitologiczne Wrota
+        shell: pwsh
+        run: |
+          python wrota/prepare.py
+          if ($LASTEXITCODE) {throw 'Invalid inputs'}
+          python p0/apply_sources.py
+          if ($LASTEXITCODE) {throw 'Source overlay does not match verified baseline'}
+          python p0/verify_sources.py
+          if ($LASTEXITCODE) {throw 'Engine patch differs from tested candidate'}
+          python forest/apply.py
+          if ($LASTEXITCODE) {throw 'Forest patch mismatch'}
+          python wmp1711/apply.py
+          if ($LASTEXITCODE) {throw 'WMP-1.7.11 patch mismatch'}
+          python wmp1712/apply.py
+          if ($LASTEXITCODE) {throw 'Campaign pathfinding patch mismatch'}
+          python wmp1713/apply.py
+          if ($LASTEXITCODE) {throw 'Approved FIX6 source overlay mismatch'}
+          python campaign_guard/apply.py
+          if ($LASTEXITCODE) {throw 'Guard patch mismatch'}
+          python campaign_guard/apply_items.py
+          if ($LASTEXITCODE) {throw 'Item catalogue patch mismatch'}
+          python modes/apply.py
+          if ($LASTEXITCODE) {throw 'Modes source mismatch'}
+          python baszta/apply.py build-editor/src
+          if ($LASTEXITCODE) {throw 'Artillery source patch'}
+          python fix/apply.py game
+          if ($LASTEXITCODE) {throw 'Graphics, map and stats patch'}
+          python salwa/apply.py game
+          if ($LASTEXITCODE) {throw 'Rocket patch mismatch'}
+          python stats19/apply.py
+          if ($LASTEXITCODE) {throw 'Statistics patch mismatch'}
+          python editor20/apply.py
+          if ($LASTEXITCODE) {throw '1.7.20 mismatch'}
+          python editor21/apply.py
+          if ($LASTEXITCODE) {throw '1.7.21 mismatch'}
+          python editor22/apply.py
+          if ($LASTEXITCODE) {throw 'Editor patch mismatch'}
+          python editor-test01/apply.py
+          if ($LASTEXITCODE) {throw 'TEST01 patch mismatch'}
+          python editor-test02/apply.py
+          if ($LASTEXITCODE) {throw 'TEST02 patch mismatch'}
+          python editor-test03/apply.py
+          if ($LASTEXITCODE) {throw 'TEST03 patch mismatch'}
+          python editor-test04/apply.py
+          if ($LASTEXITCODE) {throw 'TEST04 patch mismatch'}
+          python editor-test05/apply.py
+          if ($LASTEXITCODE) {throw 'TEST05 patch mismatch'}
+          python editor-test08/apply.py
+          if ($LASTEXITCODE) {throw 'TEST08 patch mismatch'}
+          python editor-test09/apply.py
+          if ($LASTEXITCODE) {throw 'TEST09 patch mismatch'}
+          python editor-test10/apply.py
+          if ($LASTEXITCODE) {throw 'TEST10 patch mismatch'}
+          python editor-test11/apply.py
+          if ($LASTEXITCODE) {throw 'TEST11 patch mismatch'}
+          python editor-test12/apply.py
+          if ($LASTEXITCODE) {throw 'TEST12 patch mismatch'}
+          python editor-test13/apply.py
+          if ($LASTEXITCODE) {throw 'TEST13 patch mismatch'}
+          python editor-test15/apply.py
+          if ($LASTEXITCODE) {throw 'TEST15 patch mismatch'}
+          python editor-test16/apply.py
+          if ($LASTEXITCODE) {throw 'TEST16 patch mismatch'}
+          python editor-test17/apply.py
+          if ($LASTEXITCODE) {throw 'TEST17 patch mismatch'}
+          python editor-test18/apply.py
+          if ($LASTEXITCODE) {throw 'TEST18 patch mismatch'}
+          python editor-test20/apply.py
+          if ($LASTEXITCODE) {throw 'TEST20 patch mismatch'}
+          python editor-test22/apply.py
+          if ($LASTEXITCODE) {throw 'TEST22 patch mismatch'}
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build-editor/src/target
+          key: turbo-gpu-1-50647469202-c10ff8c9bca968f6b008e8579999870fab5175c33d2d64450379ec3046f03914
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c51633198911dcb5c1b9e2269718ef1b8c3c79ce
+          path: test-fixture
+          sparse-checkout: scripts/editor_original_art_fixture.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Build synthetic local TzarEdit resource fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python test-fixture/scripts/editor_original_art_fixture.py editor-art-fixture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $rc=Get-ChildItem $sdk -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\rc.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$rc) { throw 'Windows resource compiler not found' }
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Push-Location editor-art-fixture
+          try {
+            & $rc /nologo /fo fixture.res fixture.rc
+            if ($LASTEXITCODE) { throw 'Fixture resource compilation failed' }
+            & $csc /nologo /target:library /platform:x86 /win32res:fixture.res /out:Tzar.dll fixture.cs
+            if ($LASTEXITCODE -or !(Test-Path Tzar.dll)) { throw 'Fixture executable compilation failed' }
+          } finally { Pop-Location }
+          "OT_EDITOR_ART_FIXTURE=$((Resolve-Path editor-art-fixture).Path)" >> $env:GITHUB_ENV
+
+
+      - name: Run regressions and build the game
+        shell: pwsh
+        run: |
+          cd build-editor/src
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test13_ -- --test-threads=1 | Tee-Object -FilePath tests13.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests13.log -SimpleMatch 'test result: ok. 4 passed; 0 failed' -Quiet)) {throw 'TEST13 colours'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib -- editor_test15_ editor_test16_ editor_test17_ editor_test18_ --test-threads=1 | Tee-Object -FilePath data18.log
+          if ($LASTEXITCODE -or !(Select-String -Path data18.log -SimpleMatch 'test result: ok. 6 passed; 0 failed' -Quiet)) {throw 'TEST15-18 data'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test20_ -- --test-threads=1 | Tee-Object -FilePath tests20.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests20.log -SimpleMatch 'test result: ok. 5 passed; 0 failed' -Quiet)) {throw 'TEST20 author settings and legacy defaults'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test22_ -- --test-threads=1 | Tee-Object -FilePath tests22.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests22.log -SimpleMatch 'test result: ok. 4 passed; 0 failed' -Quiet)) {throw 'TEST22 local controller and teams'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_test22_matrix_explicit_and_untouched -- --test-threads=1 | Tee-Object -FilePath matrix22.log
+          if ($LASTEXITCODE -or !(Select-String -Path matrix22.log -SimpleMatch 'test result: ok. 1 passed; 0 failed' -Quiet)) {throw 'TEST22 diplomacy matrix'}
+          foreach ($case in @('editor_test10_', 'editor_test08_', 'editor_test05_', 'editor_test06_', 'editor_test04_', 'editor_test03_', 'editor_test02_', 'editor_test01_', 'editor_fix22_', 'transition_markers_choose_the_correct_surfaces_and_keep_details', 'patch172_group_dragons_and_genies', 'slavs_keep_identity_for_kingdom_castle_and_worker', 'setup_choices_recolour_and_ally_by_team', 'the_human_kingdom_and_its_home_are_found', 'editor_fix21_', 'editor_fix20_', 'p0_clock_units','p0_archer_stays_inside_wall','fix17_flag_distance','modes_switch_both_directions', 'editor_item_catalog_keeps_native_order_and_friendly_names', 'campaign_guard_ai_off', 'relations_merge_like_the_native_negotiation', 'forest1710_', 'magic165_', 'patch173_', 'review174_', 'candidate175_', 'world::slavic_light::', 'editor_', 'polish_native_terrain_names_are_not_windows_1252_mojibake', 'ghost_keeps_transparent_pixels_and_relief')) {
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib $case -- --test-threads=1 | Tee-Object -FilePath tests.log
+            if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '... ok' -Quiet)) {throw "Regression $case"}
+          }
+          foreach ($mode in @('0','1')) {
+            $env:OT_ARTILLERY=$mode
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib artillery_lead_and_scope -- --test-threads=1 | Tee-Object -FilePath tests.log
+            if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '1 passed' -Quiet)) {throw "Artillery regression $mode"}
+            Remove-Item Env:OT_ARTILLERY
+            $env:OT_PF_MOD=$mode
+            cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib campaign1712_ -- --test-threads=1 | Tee-Object -FilePath tests.log
+            if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '2 passed' -Quiet)) {throw "Campaign regression mode $mode"}
+          }
+          Remove-Item Env:OT_PF_MOD
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_ -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'Editor UI regressions'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar -- editor_test17_ editor_test18_ --test-threads=1 | Tee-Object -FilePath windows18.log
+          if ($LASTEXITCODE -or !(Select-String -Path windows18.log -SimpleMatch 'test result: ok. 5 passed; 0 failed' -Quiet)) {throw 'TEST17-18 Windows'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_test08_ -- --test-threads=1 | Tee-Object -FilePath tests08.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests08.log -SimpleMatch '4 passed' -Quiet)) {throw 'TEST08 Win32 regressions'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_test12_ -- --test-threads=1 | Tee-Object -FilePath tests12.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests12.log -SimpleMatch '3 passed' -Quiet)) {throw 'TEST12 Win32 regressions'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_item_tree_keeps_every_brush_and_group_index -- --test-threads=1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests.log -SimpleMatch '1 passed' -Quiet)) {throw 'Item tree regression'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar native_anchor_follows_cell_without_changing_size -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'Placement ghost anchor regression'}
+          cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Get-Item target/release/retzar.exe | Select-Object Name,Length
+          Get-FileHash target/release/retzar.exe -Algorithm SHA256 | Format-List
