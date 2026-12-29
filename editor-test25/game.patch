@@ -1,0 +1,210 @@
+diff --git a/src/assets.rs b/src/assets.rs
+index aa337dc..33e63ac 100644
+--- a/src/assets.rs
++++ b/src/assets.rs
+@@ -468,8 +468,26 @@ mod tests {
+ }
+ 
+ // Only scenario fields use this codec. Archive INIs and engine keys keep their own codec.
++thread_local! {
++    static MAP_ENCODING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
++}
++
++/// Keep a single WMP operation consistent even during late installation
++/// detection. Never change the language seen by the UI or another thread.
++pub(crate) fn with_map_encoding<T>(polish: bool, operation: impl FnOnce() -> T) -> T {
++    struct Restore(Option<bool>);
++    impl Drop for Restore {
++        fn drop(&mut self) { MAP_ENCODING.set(self.0); }
++    }
++    let _restore = Restore(MAP_ENCODING.replace(Some(polish)));
++    operation()
++}
++
+ pub(crate) fn polish_map() -> bool {
+-    crate::lang::current()==Language::Polish || crate::lang::installation()==Some(Language::Polish)
++    MAP_ENCODING.get().unwrap_or_else(|| {
++        crate::lang::current() == Language::Polish
++            || crate::lang::installation() == Some(Language::Polish)
++    })
+ }
+ pub fn map_text(data:&[u8])->String {
+     decode_map(data,polish_map())
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 2d6120b..bc8cd3b 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -18,6 +18,7 @@ pub struct State {
+     pub mission: MissionWorld,
+     pub biome: String,
+     team_mask: u8,
++    polish: bool,
+ }
+ 
+ impl State {
+@@ -28,6 +29,12 @@ impl State {
+     }
+ }
+ fn decode(bytes: Vec<u8>) -> crate::Result<State> {
++    decode_as(bytes, crate::assets::polish_map())
++}
++fn decode_as(bytes: Vec<u8>, polish: bool) -> crate::Result<State> {
++    crate::assets::with_map_encoding(polish, || decode_snapshot(bytes, polish))
++}
++fn decode_snapshot(bytes: Vec<u8>, polish: bool) -> crate::Result<State> {
+     let c=Container::from_bytes(bytes.clone())?;
+     let mut headers=c.entries.iter().filter(|e|e.name.to_ascii_lowercase().ends_with(".header"));
+     let h=headers.next().ok_or("Brak naglowka WMP")?.name.clone();
+@@ -38,7 +45,7 @@ fn decode(bytes: Vec<u8>) -> crate::Result<State> {
+     super::scene::SceneSession::open(&bytes,mission.clone(),&grid)?;
+     let team_mask=c.get(&format!("{}.otplayers",grid.name)).ok()
+         .filter(|m|m.len()==6 && m.starts_with(b"OTP1")).map_or(0,|m|m[5]);
+-    Ok(State{bytes,grid,mission,biome,team_mask})
++    Ok(State{bytes,grid,mission,biome,team_mask,polish})
+ }
+ fn key(grid:&MapGrid,suffix:&str)->Vec<u8>{
+     format!("{}.{suffix}",grid.name).replace('\\',"/").to_ascii_lowercase().chars().map(|c|c as u8).collect()
+@@ -392,7 +399,6 @@ impl ScenarioSettings {
+ pub struct Proposal{ pub state:State, pub selected:Option<u16> }
+ pub struct Workspace{
+     original:Vec<u8>,
+-    polish:bool,
+     pub state:State,
+     undo:Vec<Vec<u8>>,
+     redo:Vec<Vec<u8>>,
+@@ -403,14 +409,13 @@ fn put_cell(p:&mut [u8],cell:[u16;2]){put_word(p,8,cell[0]);put_word(p,10,cell[1
+ impl Workspace{
+     pub fn open(raw:Vec<u8>)->crate::Result<Self>{
+         let state=decode(raw.clone())?;
+-        Ok(Self{original:raw,state,polish:crate::assets::polish_map(),undo:Vec::new(),redo:Vec::new()})
++        Ok(Self{original:raw,state,undo:Vec::new(),redo:Vec::new()})
+     }
+     /// Re-decode the working bytes, including unsaved edits, after late language detection.
+     pub fn refresh_encoding(&mut self)->crate::Result<bool>{
+         let polish=crate::assets::polish_map();
+-        if self.polish==polish{return Ok(false)}
+-        self.state=decode(self.state.bytes.clone())?;
+-        self.polish=polish;
++        if self.state.polish==polish{return Ok(false)}
++        self.state=decode_as(self.state.bytes.clone(),polish)?;
+         Ok(true)
+     }
+     /// Staging copy for a multi-page dialog. The live document remains untouched until OK.
+@@ -439,12 +444,12 @@ impl Workspace{
+         self.store_policy(a,&mut changes,policy)?;
+         self.rewrite(a,changes)
+     }
+-    pub fn staged(&self)->crate::Result<Self>{Self::open(self.state.bytes.clone())}
++    pub fn staged(&self)->crate::Result<Self>{crate::assets::with_map_encoding(self.state.polish, || Self::open(self.state.bytes.clone()))}
+     pub fn mission(&self)->MissionWorld{self.state.mission.clone()}
+     pub fn can_undo(&self)->bool{!self.undo.is_empty()}
+     pub fn can_redo(&self)->bool{!self.redo.is_empty()}
+-    pub fn undo_preview(&self)->crate::Result<Option<State>>{self.undo.last().cloned().map(decode).transpose()}
+-    pub fn redo_preview(&self)->crate::Result<Option<State>>{self.redo.last().cloned().map(decode).transpose()}
++    pub fn undo_preview(&self)->crate::Result<Option<State>>{self.undo.last().cloned().map(|b|decode_as(b,self.state.polish)).transpose()}
++    pub fn redo_preview(&self)->crate::Result<Option<State>>{self.redo.last().cloned().map(|b|decode_as(b,self.state.polish)).transpose()}
+     fn push(stack:&mut Vec<Vec<u8>>,value:Vec<u8>){
+         if value.len()>HISTORY_BYTES{stack.clear();return;}
+         stack.push(value);
+@@ -1001,6 +1006,9 @@ impl Workspace{
+     /// Parse through the same interpreter as the game. Do not silently use the
+     /// empty fallback script installed by the map loader on a malformed member.
+     pub fn propose_story_asset(&self,extension:&str,bytes:Vec<u8>)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.story_asset_in_document(extension, bytes))
++    }
++    fn story_asset_in_document(&self,extension:&str,bytes:Vec<u8>)->crate::Result<State>{
+         if bytes.len()>8*1024*1024{return Err("Zasób narracji przekracza 8 MB".into());}
+         let ext=extension.to_ascii_lowercase();
+         let kind=match ext.as_str(){
+@@ -1629,6 +1637,9 @@ impl Workspace{
+     /// Edit only constructor-backed common unit/building records. Unknown
+     /// extensions, named/scripted objects and ambiguous IDs remain read-only.
+     pub fn propose_import_portrait(&self,id:u16,size:usize,bytes:Vec<u8>)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.import_portrait_in_document(id, size, bytes))
++    }
++    fn import_portrait_in_document(&self,id:u16,size:usize,bytes:Vec<u8>)->crate::Result<State>{
+         let mut identity=self.object_identity(id)?;
+         if !matches!(size,48|96)||bytes.len()>1024*1024{return Err("Wymagany BMP 48×48 lub 96×96".into());}
+         let bitmap=crate::bitmap::Bitmap::decode(&bytes,false)?;
+@@ -1949,7 +1960,7 @@ impl Workspace{
+             expected.bytes.clone()
+         } else { hpfs::set_root_member(&expected.bytes, world::wmp_compat::MEMBER, manifest)? };
+         let verify=|b:&[u8]|{
+-            let checked=decode(b.to_vec()).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;
++            let checked=decode_as(b.to_vec(),expected.polish).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;
+             if checked.grid.cells!=expected.grid.cells || checked.grid.side!=expected.grid.side ||
+                 checked.mission.script!=expected.mission.script ||
+                 !super::technology::same_rules(&checked.mission,&expected.mission) ||
+@@ -3619,6 +3630,9 @@ impl Workspace{
+     /// Original editor resources 0x4868bc / 0x4868c8 identify the two bitmap
+     /// members. A new picture is stored under the native root filename.
+     pub fn propose_map_graphic(&self,title:bool,bytes:Vec<u8>)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.map_graphic_in_document(title, bytes))
++    }
++    fn map_graphic_in_document(&self,title:bool,bytes:Vec<u8>)->crate::Result<State>{
+         if bytes.len()>4*1024*1024{return Err("BMP mapy przekracza 4 MB".into())}let image=crate::bitmap::Bitmap::decode(&bytes,false)?;if image.width==0||image.height==0||image.width>1024||image.height>1024{return Err("Wymagany BMP do 1024×1024".into())}if !title&&image.width!=image.height{return Err("Minimapa musi być kwadratowa".into())}
+         let name=if title{"maptitle.bmp"}else{"minimap.bmp"};let a=hpfs::read(&self.state.bytes)?;let nested=format!("maps/{name}");
+         let next=if a.files.contains_key(nested.as_bytes())&&!a.files.contains_key(name.as_bytes()){self.rewrite(&a,BTreeMap::from([(nested.as_bytes().to_vec(),bytes)]))?}else{decode(hpfs::set_root_member(&self.state.bytes,name,bytes)?)?};
+@@ -3632,6 +3646,9 @@ impl Workspace{
+     /// For editor-imported, uniquely named files, conservatively refuse any
+     /// reference in another member, including undocumented records.
+     pub fn propose_remove_story_asset(&self,name:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.remove_story_asset_in_document(name))
++    }
++    fn remove_story_asset_in_document(&self,name:&str)->crate::Result<State>{
+         let k=name.as_bytes();if !hpfs::removable_media(k)||!self.story_assets()?.iter().flatten().any(|v|v==name){return Err("Można usuwać wyłącznie nieużywane zasoby użytkownika z głównego katalogu kopii mapy".into())}let a=hpfs::read(&self.state.bytes)?;
+         if a.files.iter().any(|(n,m)|n!=k&&m.data.windows(k.len()).any(|b|b.eq_ignore_ascii_case(k))){return Err("Zasób jest używany w mapie; najpierw usuń odwołania".into())}
+         decode(hpfs::remove_editor_asset(&self.state.bytes,k)?)
+@@ -4270,3 +4287,52 @@ fn editor_test24_audio_import() {
+     }
+     assert_eq!(old.state.bytes,bytes);
+ }
++
++#[cfg(test)]
++mod media_encoding_tests {
++    use super::*;
++    use crate::assets::{polish_map, with_map_encoding};
++
++    #[test]
++    fn editor_test25_media_after_language_detection() {
++        let mut w = with_map_encoding(true, || {
++            let raw = super::super::newmap::create(64, "grass").unwrap();
++            let mut w = Workspace::open(raw).unwrap();
++            let chat = crate::script::Action::Chat("Łódź i Żółw".into());
++            w.commit(w.propose_full_action("ot_test25", chat).unwrap());
++            w
++        });
++        let original = w.state.bytes.clone();
++        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x80\x81".to_vec();
++        with_map_encoding(false, || {
++            let other = Workspace::open(original.clone()).unwrap();
++            assert_ne!(other.state.mission.script, w.state.mission.script);
++            let next = w.propose_story_asset("wav", wav).unwrap();
++            assert_eq!(next.mission.script, w.state.mission.script);
++            w.commit(next);
++            let after = w.state.bytes.clone();
++            w.commit_undo(w.undo_preview().unwrap().unwrap());
++            assert_eq!(w.state.bytes, original);
++            w.commit_redo(w.redo_preview().unwrap().unwrap());
++            assert_eq!(w.state.bytes, after);
++            assert!(!polish_map());
++            assert!(w.refresh_encoding().unwrap());
++            assert_eq!(w.state.mission.script, other.state.mission.script);
++            assert_eq!(w.state.bytes, after);
++        });
++    }
++
++    #[test]
++    fn editor_test25_scope_is_local_and_restored() {
++        with_map_encoding(false, || {
++            let bad = with_map_encoding(true, || {
++                assert!(polish_map());
++                std::thread::spawn(|| with_map_encoding(false, || assert!(!polish_map()))).join().unwrap();
++                assert!(polish_map());
++                Workspace::open(vec![])
++            });
++            assert!(bad.is_err());
++            assert!(!polish_map());
++        });
++    }
++}
