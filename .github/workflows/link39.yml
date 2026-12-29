@@ -1,0 +1,70 @@
+name: TEST39 TLS command delivery to all seats
+on:
+  push:
+    paths: ['.github/workflows/link39.yml']
+    branches: ['test/online-39']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          python Online37/server.py
+          (cd Online03 && go test -race . && go build -o ../server .)
+          python -u - <<'PY'
+          from pathlib import Path
+          import types,statistics,math
+          src=Path('Online29/lifecycle.py').read_text().split('\ntry:\n    boot(True)')[0]
+          exec(src.replace("Mode='ranked'","Mode='normal'").replace('self.s=connect()',"""self.s=connect() if i else ctx.wrap_socket(socket.create_connection(('127.0.0.1',port),timeout=10),server_hostname='127.0.0.1')"""))
+          def quant(l,p):
+           return round(1000*sorted(l)[math.ceil(p*len(l))-1],1)
+          try:
+           boot(True);create()
+           tokens=[request(i,'login')['Session'] for i in range(16)]
+           for delay in [0,.18,1.35]:
+            d=types.ModuleType('delay')
+            exec(Path('Online29/delay.py').read_text().replace('1.35 if lag',str(delay)+' if lag'),d.__dict__)
+            port=int(d.endpoint().split(':')[1])
+            ps=match(0,4)
+            sent={};seen=set();gaps=[];lag=[[],[]]
+            before=time.monotonic()
+            for step in range(1,401):
+             data=[read(p.f) for p in ps]
+             now=time.monotonic()
+             if step>20:gaps.append(now-before)
+             before=now
+             assert all(r==data[0] for r in data) and data[0][0]==step
+             if step==20:d.slow.set()
+             if step==340:d.slow.clear()
+             for seat,order in data[0][1]:
+              key=order['marker39']
+              assert key in sent and key not in seen
+              seen.add(key)
+              idx,save,owner=sent[key];assert seat==owner
+              lag[idx].append(now-save)
+             for p in ps:
+              orders=[]
+              if 80<=step<=300 and step%5==0 and p.id in [0,1]:
+               key=2*step+p.id;sent[key]=p.id,time.monotonic(),p.h[2]
+               orders=[dict(marker39=key)]
+              write(p.s,dict(Tick=step+1,Hash='a'*64 if (step+1)%20==0 else '',Orders=orders))
+            assert len(seen)==len(sent)==90
+            print('LINK39 delay',delay,'packets',d.delayed,'frame95',quant(gaps,.95),'max',quant(gaps,1),'slow50/95',quant(lag[0],.5),quant(lag[0],.95),'peer50/95',quant(lag[1],.5),quant(lag[1],.95),'markers',len(seen))
+            write(ps[0].s,dict(Tick=400,Surrender37=True))
+            side=(ps[0].h[2]-1)//4
+            for p in ps[1:]:
+             if (p.h[2]-1)//4==side:write(p.s,dict(Tick=400,Surrender37=True))
+            for p in ps:
+             r=read(p.f)
+             while r[0]>=0 or r[0]==-37:r=read(p.f)
+             assert r==[-38,2-side],r
+             p.close()
+            time.sleep(.6)
+          finally:
+           if proc is not None:stop()
+          PY
