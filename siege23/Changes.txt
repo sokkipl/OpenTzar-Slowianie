@@ -1,0 +1,6 @@
+WMP-1.7.23 • Żelazo i machiny oblężnicze
+W launcherze 0.25 otwórz Mody i przewiń listę na dół. Najpierw włącz Żelazo, następnie Machiny oblężnicze. Oba mody są domyślnie wyłączone. Aby wyłączyć Żelazo, najpierw wyłącz machiny.
+• Żelazo dodaje złoża na standardowych mapach losowych. Zacznij nowy mecz.
+• Warsztat produkuje taran, wieżę oblężniczą i trebusz. Wieża i trebusz wymagają Inżynierii oraz Ciężkiej inżynierii oblężniczej w Gildii Wojowników.
+• Załaduj do 10 pieszych i wskaż wieży wrogi mur. Trebusz rozstawia się i składa po 15 sekund.
+• Komputer wykorzystuje machiny w zwykłych potyczkach. Słowiański wieśniak ma spójny wygląd podczas pracy i transportu.
