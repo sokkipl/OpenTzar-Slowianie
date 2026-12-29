@@ -1,0 +1,175 @@
+diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
+index 1cf5d6c..168ac0e 100644
+--- a/src/frontend/editor/script_editor.rs
++++ b/src/frontend/editor/script_editor.rs
+@@ -406,8 +406,7 @@ mod test12 {
+     #[test]
+     fn editor_test18_windows_preserve_sound(){
+         let mut w=workspace();
+-        let mut wav=vec![0;44];
+-        wav[..4].copy_from_slice(b"RIFF");wav[8..12].copy_from_slice(b"WAVE");
++        let wav=b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x80\x81".to_vec();
+         w.commit(w.propose_story_asset("wav",wav).unwrap());
+         let asset=w.story_assets().unwrap()[1][1].clone();
+         w.commit(w.propose_sound(&asset,None,[10,10],2,false,[0,1,1]).unwrap());
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 6fa71e1..2d6120b 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -473,6 +473,34 @@ impl Workspace{
+     /// Rebuild once from the original archive to avoid accumulating dead
+     /// allocation pages on each insertion/deletion. All unrelated members
+     /// remain byte-identical.
++    // Lower bound for explicit stats. Defaults depend on the installation.
++    fn equipment_overflows(m: &MissionWorld) -> BTreeMap<(u16, usize), u64> {
++        let mut totals = BTreeMap::<u16, [u64; 2]>::new();
++        if m.initial_inventory.is_empty() { return BTreeMap::new(); }
++        let objects: BTreeMap<_, _> = m.objects.iter().map(|o| (o.id, o)).collect();
++        for &[holder, item] in &m.initial_inventory {
++            let Some(o) = objects.get(&item) else { continue };
++            if o.class != class::ITEM_PLUSPLUS { continue; }
++            let bonus = totals.entry(holder).or_default();
++            bonus[0] += u64::from(o.byte(22)) + u64::from(o.byte(23));
++            bonus[1] += u64::from(o.word(24));
++        }
++        let mut risks = BTreeMap::new();
++        for (id, bonus) in totals {
++            let Some(o) = objects.get(&id) else { continue };
++            let level = crate::simulation::level_bonus(o, o.word(28));
++            for i in 0..2 {
++                let base = if o.flags & (0x100 << i) == 0 { o.word(22 + i * 2) } else { 0 };
++                let sum = u64::from(base) + u64::from(level[i]) + bonus[i];
++                if sum > 65535 { risks.insert((id, i), sum); }
++            }
++        }
++        risks
++    }
++    fn overflow_message((id, i): (u16, usize), sum: u64) -> String {
++        let stat = ["atak", "obrona"][i];
++        format!("Jednostka #{id}, {stat} z wyposażeniem wynosi co najmniej {sum}. Przekroczenie 65535 grozi wyzerowaniem lub obniżeniem statystyki. Zmniejsz wartość lub premię.")
++    }
+     fn rewrite(&self,a:&hpfs::Archive,changes:BTreeMap<Vec<u8>,Vec<u8>>)->crate::Result<State>{
+         let original=hpfs::read(&self.original)?;
+         let mut replacements=BTreeMap::new();
+@@ -514,7 +542,18 @@ impl Workspace{
+             changes.iter().any(|(k,v)|written.files.get(k).map(|r|&r.data)!=Some(v)){
+             return Err("Niezgodność danych po edycji mapy".into());
+         }
+-        decode(bytes)
++        let next = decode(bytes)?;
++        // Preserve old maps and allow incremental repairs in either order.
++        let risks = Self::equipment_overflows(&next.mission);
++        if !risks.is_empty() {
++            let old = Self::equipment_overflows(&self.state.mission);
++            for (key, sum) in risks {
++                if sum > old.get(&key).copied().unwrap_or_default() {
++                    return Err(Self::overflow_message(key, sum).into());
++                }
++            }
++        }
++        Ok(next)
+     }
+     /// Cursor preview uses the same constructor and placement test as the
+     /// eventual transaction, without writing or decoding another archive.
+@@ -966,8 +1005,8 @@ impl Workspace{
+         let ext=extension.to_ascii_lowercase();
+         let kind=match ext.as_str(){
+             "bmp" if bytes.len()<=1024*1024&&crate::bitmap::Bitmap::decode(&bytes,false).is_ok()=>"bmp",
+-            "wav" if bytes.len()>=44&&bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WAVE")=>"wav",
+-            "mid"|"midi" if bytes.len()>=14&&bytes.starts_with(b"MThd")=>"mid",
++            "wav" if crate::audio::Pcm::decode(&bytes).is_ok()=>"wav",
++            "mid"|"midi" if crate::audio::Midi::decode(&bytes).is_ok()=>"mid",
+             _=>return Err("Nieobsługiwany lub uszkodzony BMP, WAV albo MIDI".into()),
+         };
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+@@ -2135,6 +2174,26 @@ mod group_transaction_tests{
+         Workspace::open(next.bytes).unwrap()
+     }
+     #[test]
++    fn editor_test24_equipment_limit() {
++        let mut doc = fixture();
++        let mut stats = doc.native_object_stats(1).unwrap();
++        stats.defaults &= !0x300;
++        stats.values[2] = 65528;
++        stats.values[3] = 65530;
++        doc.commit(doc.propose_native_object_stats(1, stats).unwrap());
++        let mut m = doc.mission();
++        m.objects[1].class = class::ITEM_PLUSPLUS;
++        m.objects[1].data[22..26].copy_from_slice(&[3,4,5,0]);
++        m.initial_inventory = vec![[1,2]];
++        assert!(Workspace::equipment_overflows(&m).is_empty());
++        m.objects[2].class = class::ITEM_PLUSPLUS;
++        m.objects[2].data[22..26].copy_from_slice(&[1,0,1,0]);
++        m.initial_inventory.push([1,3]);
++        assert_eq!(Workspace::equipment_overflows(&m), BTreeMap::from([((1,0),65536),((1,1),65536)]));
++        m.objects[0].flags |= 0x300;
++        assert!(Workspace::equipment_overflows(&m).is_empty());
++    }
++    #[test]
+     fn editor_test08_txt_campaign_names(){
+         let mut w=fixture();
+         let mut hero=w.object_identity(1).unwrap();
+@@ -2326,8 +2385,10 @@ mod group_transaction_tests{
+         let lines=[Line{speaker:1,text:"Witaj".into()},Line{speaker:2,text:"Ruszamy".into()}];
+         let next=doc.propose_conversation("ot_talk_1",&lines).unwrap();doc.commit(next);
+         let next=doc.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::Conversation("ot_talk_1".into())}).unwrap();doc.commit(next);
+-        // Valid one-track MIDI containing only end-of-track.
++        // The game rejects tracks without channel events.
+         let midi=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00".to_vec();
++        assert!(doc.propose_story_asset("mid",midi).is_err());
++        let midi=b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x40\x60\x80\x3c\0\0\xff\x2f\0".to_vec();
+         let next=doc.propose_story_asset("mid",midi.clone()).unwrap();doc.commit(next);
+         let music=doc.story_assets().unwrap()[2][1].clone();
+         let action=TriggerAction::Story{message:"Bitwa".into(),image:String::new(),sound:String::new(),music:music.clone(),seconds:10,close:true};
+@@ -2968,6 +3029,18 @@ impl Workspace {
+         let paths=c.entries.iter().map(|e|normalized(&e.name)).collect::<std::collections::BTreeSet<_>>();
+         let mut ids=std::collections::BTreeSet::new();
+         let mut out=vec![];
++        for (key, sum) in Self::equipment_overflows(m) {
++            out.push(Self::overflow_message(key, sum));
++        }
++        for (name, member) in &hpfs::read(&s.bytes)?.files {
++            let name = String::from_utf8_lossy(name);
++            let lower = name.to_ascii_lowercase();
++            if (lower.ends_with(".wav") && crate::audio::Pcm::decode(&member.data).is_err())
++                || ((lower.ends_with(".mid") || lower.ends_with(".midi"))
++                    && crate::audio::Midi::decode(&member.data).is_err()) {
++                out.push(format!("Gra nie odczytuje pliku audio {name}. Dane pozostają na mapie."));
++            }
++        }
+         if !m.kingdoms.iter().any(|k|k.active){out.push("Brak aktywnych królestw".into())}
+         let mut first = [None; 8];
+         for (id, _) in m.active_kingdoms() {
+@@ -3532,7 +3605,7 @@ mod editor20_tests{
+         let Ok(path)=std::env::var("OT_EDITOR_TEST_WMP")else{return};let raw=std::fs::read(&path).unwrap();let mut w=Workspace::open(raw.clone()).unwrap();assert_eq!(w.map_author().unwrap(),"Autor nieznany");let next=w.propose_map_author("Autor testowy").unwrap();let a=hpfs::read(&raw).unwrap();let b=hpfs::read(&next.bytes).unwrap();let k=key(&w.state.grid,"header");for (name,m) in &a.files{if *name!=k{assert_eq!(m.data,b.files[name].data,"{:?}",name)}}let mut expect=a.files[&k].data.clone();expect[0x96..0xd6].fill(0);expect[0x96..0x96+13].copy_from_slice(b"Autor testowy");assert_eq!(expect,b.files[&k].data);w.commit(next);assert_eq!(w.map_author().unwrap(),"Autor testowy");assert_eq!(std::fs::read(path).unwrap(),raw);
+     }
+     #[test]fn editor20_translation_atomic(){let w=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();let mut pack=w.translation_pack().unwrap();pack.entries.iter_mut().find(|e|e.key==TextKey::MapTitle).unwrap().translation="Przetlumaczona mapa".into();let next=w.propose_translation_pack(&pack).unwrap();let n=Workspace::open(next.bytes).unwrap();assert_eq!(n.map_labels().unwrap().0,"Przetlumaczona mapa");pack.entries[0].source="Inna mapa".into();assert!(w.propose_translation_pack(&pack).is_err());assert_eq!(w.map_labels().unwrap().0,"OpenTzar mapa");}
+-    #[test]fn editor20_spatial_sound_edit_and_delete(){let mut w=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();let mut wav=vec![0;44];wav[..4].copy_from_slice(b"RIFF");wav[8..12].copy_from_slice(b"WAVE");let next=w.propose_story_asset("wav",wav).unwrap();w.commit(next);let asset=w.story_assets().unwrap()[1][1].clone();let next=w.propose_sound(&asset,None,[10,10],0,false,[0;3]).unwrap();w.commit(next);let mut v=w.sound_settings(0).unwrap();v.cell=[12,13];v.mode=2;v.times=[0,2,4];let next=w.propose_sound_edit(0,Some(&v)).unwrap();w.commit(next);assert_eq!(w.sound_settings(0).unwrap(),v);let next=w.propose_sound_edit(0,None).unwrap();assert!(next.mission.sounds.is_empty());assert_eq!(next.mission.objects.len(),0);}
++    #[test]fn editor20_spatial_sound_edit_and_delete(){let mut w=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();let wav=b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x80\x81".to_vec();let next=w.propose_story_asset("wav",wav).unwrap();w.commit(next);let asset=w.story_assets().unwrap()[1][1].clone();let next=w.propose_sound(&asset,None,[10,10],0,false,[0;3]).unwrap();w.commit(next);let mut v=w.sound_settings(0).unwrap();v.cell=[12,13];v.mode=2;v.times=[0,2,4];let next=w.propose_sound_edit(0,Some(&v)).unwrap();w.commit(next);assert_eq!(w.sound_settings(0).unwrap(),v);let next=w.propose_sound_edit(0,None).unwrap();assert!(next.mission.sounds.is_empty());assert_eq!(next.mission.objects.len(),0);}
+ }
+ 
+ impl State{pub fn same_bytes(&self,other:&Self)->bool{self.bytes==other.bytes}}
+@@ -4177,3 +4250,23 @@ mod colour_tests {
+         assert_eq!(w.audit_editor(None).unwrap().iter().filter(|s| s.contains("ten sam kolor")).count(), 1);
+     }
+ }
++
++#[test]
++fn editor_test24_audio_import() {
++    let w = Workspace::open(super::newmap::create(64,"grass").unwrap()).unwrap();
++    let mut wav = vec![0;44];
++    wav[..4].copy_from_slice(b"RIFF");
++    wav[8..12].copy_from_slice(b"WAVE");
++    let mut mid = vec![0;44];
++    mid[..4].copy_from_slice(b"MThd");
++    assert!(w.propose_story_asset("wav", wav.clone()).is_err());
++    assert!(w.propose_story_asset("MIDI", mid.clone()).is_err());
++    let bytes = hpfs::set_root_member(&w.state.bytes,"userotevent_1.wav",wav).unwrap();
++    let bytes = hpfs::set_root_member(&bytes,"userotevent_1.mid",mid).unwrap();
++    let old = Workspace::open(bytes.clone()).unwrap();
++    let audit = old.audit_editor(None).unwrap();
++    for name in ["userotevent_1.mid","userotevent_1.wav"] {
++        assert!(audit.iter().any(|s| s.contains(name)));
++    }
++    assert_eq!(old.state.bytes,bytes);
++}
