@@ -1,0 +1,49 @@
+name: TEST39 4v4 diagnostics and TLS spectators
+on:
+  push:
+    paths: ['.github/workflows/bench39.yml']
+    branches: ['test/online-39']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read editor resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download wmp-public-1-7-5 -p OpenTzar_WMP_1_7_5_Windows_x64.zip -O previous.zip
+      - name: Prepare sources
+        shell: bash
+        run: |
+          set -e
+          python slavs10/prepare176.py
+          python Online02/install.py build-editor/src
+          python Online12/install.py build-editor/src
+          python Online13/install.py build-editor/src
+          python Online36/install.py
+          python Online37/client.py
+          python Online37/server.py
+          (cd Online03 && go build -o ../server .)
+          python Online39/setup.py
+          python Online04/setup.py
+          python Online13/setup.py
+          rustup toolchain install 1.99.0 --profile minimal
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev
+          cd build-editor/src
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
+          for profile in debug39 fast39; do
+            if [ "$profile" = fast39 ]; then echo -e '\n[profile.test.package.retzar]\nopt-level = 2' >> Cargo.toml; fi
+            cargo +1.99.0 test --lib test37 --message-format=json-render-diagnostics > /tmp/units.json
+            cp "$(python -c 'import json;print(next(d["executable"] for d in map(json.loads,open("/tmp/units.json")) if d.get("executable") and "lib" in d["target"]["kind"]))')" "../../$profile"
+          done
+      - name: Compare deterministic traces, CPU, RSS and latency
+        run: python -u Online39/bench.py
