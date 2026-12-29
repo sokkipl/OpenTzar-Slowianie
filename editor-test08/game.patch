@@ -1,0 +1,492 @@
+diff --git a/src/frontend/editor.rs b/src/frontend/editor.rs
+index 0ad4143..bdec5a8 100644
+--- a/src/frontend/editor.rs
++++ b/src/frontend/editor.rs
+@@ -34,7 +34,7 @@ enum Page{Objects,Terrain,Players,New,Properties,Locator}
+ enum Brush{Select,Place(u8,usize),Gateway(u8,usize,bool),Scenery(usize),SceneryGroup(usize),Neutral(usize),RandomItem(u8),ItemVariant(usize),Duplicate(u16),Paste,Surface(u8),Tree,TreeRange(u8,u8),Cliff,EraseCliff,Start}
+ #[derive(Clone,Copy)]
+ enum Action{Sheet,ClassicStats,KingdomGrid,FocusPane,FocusRow(i8),ChooseRow,ContextHelp,FloatCatalog,ColorPick(u8),
+-    MissionOptions,Generate,Events,Actions,ScrollSettings,SoundSettings,MapMusic,MapGraphic,MediaLibrary,Structure,Batch,Translations,ExportTranslations,ImportTranslations,Open,Recent,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,Delete,Copy,Paste,DuplicateSelection,Select,Page(Page),Owner(i8),Category,
++    MissionOptions,Generate,Events,Actions,ScrollSettings,SoundSettings,MapMusic,MapGraphic,MediaLibrary,Structure,Batch,Translations,ExportTranslations,ImportTranslations,Open,Recent,New,Save,SaveAs,CampaignEditor,Undo,Redo,Fit,ExitEditor,AboutEditor,Cut,Delete,Copy,Paste,DuplicateSelection,Select,Page(Page),Owner(i8),Category,
+     Scroll(i8),Brush(Brush),Rotate,RotateLeft,Radius(i8),Tree(i8),Cliff(i8),Amount(i32),
+     Nation,Active,Color,Team,Computer,Resource(usize,i32),Size(i8),Biome,Create,Blank,
+     Tab(u8),OwnerPick(u8),Group(u8),TerrainGroup(u8),TerrainSubgroup(usize),Menu(u8),Mini,CloseDialog,RadiusSet(u8),Properties,Help,Pan,
+@@ -396,11 +396,11 @@ fn player(w:&mut World,e:&mut Editor,change:PlayerEdit){let owner=e.owner;apply(
+ fn step_u8(v:u8,d:i8,max:u8)->u8{(v as i32+d as i32).rem_euclid(max as i32+1)as u8}
+ fn menu_items(i:u8)->Vec<(&'static str,Action)>{
+     match i{
+-            0=>vec![("Generator map...",Action::Generate),("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Ostatnie mapy...",Action::Recent),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor)],
+-            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Właściwości zaznaczenia...\tAlt+Enter",Action::Properties),("Parametry natywne...",Action::ClassicStats),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj pakiet tłumaczeń...",Action::ExportTranslations),("Importuj pakiet tłumaczeń...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
++            0=>vec![("Generator map...",Action::Generate),("Nowa...\tCtrl+N",Action::New),("Otwórz...\tCtrl+O",Action::Open),("Ostatnie mapy...",Action::Recent),("Zapisz\tCtrl+S",Action::Save),("Zapisz jako...",Action::SaveAs),("Edytor kampanii...",Action::CampaignEditor),("Wyjście",Action::ExitEditor)],
++            1=>vec![("Cofnij\tCtrl+Z",Action::Undo),("Ponów\tCtrl+Y",Action::Redo),("Zaznaczanie\tEsc",Action::Select),("Usuń\tDel",Action::Delete),("Wytnij\tShift+Del",Action::Cut),("Kopiuj\tCtrl+C",Action::Copy),("Wklej\tCtrl+V",Action::Paste),("Powiel\tCtrl+D",Action::DuplicateSelection),("Właściwości zaznaczenia...\tAlt+Enter",Action::Properties),("Parametry natywne...",Action::ClassicStats),("Parametry obiektów...",Action::Batch),("Właściwości zwoju...",Action::ScrollSettings),("Teksty i tłumaczenia...",Action::Translations),("Eksportuj teksty (JSON / TXT)...",Action::ExportTranslations),("Importuj teksty (JSON / TXT)...",Action::ImportTranslations),("Wyrównaj surowce...",Action::Equalize),("Surowce Mało / Średnio / Dużo...",Action::ResourcePresets),("Gęstość i akumulacja lasu...",Action::ForestOptions),("Lokacja początkowa",Action::Brush(Brush::Start)),("Obróć w lewo",Action::RotateLeft),("Obróć w prawo\tR",Action::Rotate),("Właściwości obiektu",Action::Properties),("Zmień nazwę jednostki...\tF2",Action::RenameUnit),("Nazwa i portrety...",Action::ObjectIdentity),("Importuj portret 48×48...",Action::ImportPortrait(48)),("Importuj portret 96×96...",Action::ImportPortrait(96)),("Poziom początkowy...",Action::UnitLevel),("Bohater kampanii...",Action::CampaignCarry),("Ekwipunek startowy...",Action::InitialInventory),("Właściwości wyposażenia...",Action::Equipment)],
+             2=>vec![("Pasek narzędzi",Action::ToggleToolbar),("Pasek graczy",Action::TogglePlayers),("Pasek pędzli",Action::ToggleBrushes),("Katalog obiektów",Action::ToggleWorkspace),("Odłącz katalog",Action::FloatCatalog),("Katalog po lewej",Action::DockWorkspace(false)),("Katalog po prawej",Action::DockWorkspace(true)),("Pasek stanu",Action::ToggleStatus),("Lokalizator obiektów",Action::Page(Page::Locator)),("Znajdź obiekt...",Action::SearchObject),("Przesuwanie mapy\tM",Action::Pan),("Mini-Mapa",Action::Mini),("Cała mapa\tHome",Action::Fit),("Teren",Action::Tab(0)),("Budynki",Action::Tab(2)),("Jednostki",Action::Tab(1)),("Przedmioty",Action::Tab(3))],
+             3=>vec![("Sprawdź mapę...",Action::AuditMap),("Tytuł i opis mapy...",Action::MapLabels),("Autor mapy...",Action::MapAuthor),("Królestwo i władca...",Action::KingdomLabels),("Nacja królestwa...",Action::KingdomNation),("Tabela królestw G1–G8...",Action::KingdomGrid),("Królestwa – ogólne...",Action::Page(Page::Players)),("Królestwa – surowce...",Action::KingdomResources),("Królestwa – technologie...",Action::KingdomTechnology),("Królestwa – AI...",Action::KingdomAi),("Królestwa – dyplomacja...",Action::InitialDiplomacy),("Ustawienia scenariusza...",Action::ScenarioSettings),("Misja i multimedia...",Action::MissionOptions),("Edytuj źródła dźwięku...",Action::SoundSettings),("Muzyka tła mapy...",Action::MapMusic),("Grafika tytułu / minimapy...",Action::MapGraphic),("Zdarzenia mapy...",Action::Events),("Akcje scenariusza...",Action::Actions),("Struktura rozmów...",Action::Structure),("Nowa rozmowa postaci...",Action::CreateConversation),("Edytuj rozmowę / odpowiedzi...",Action::EditConversation),("Importuj zasób narracji...",Action::ImportStoryAsset),("Biblioteka multimediów...",Action::MediaLibrary),("Nowy wyzwalacz...",Action::CreateTrigger),("Nowa reguła zaawansowana...",Action::AdvancedRule),("Zmień warunek reguły...",Action::RuleCondition),("Dodaj akcję do wyzwalacza...",Action::AppendTriggerAction),("Kolejność / usuń akcję...",Action::EditTriggerStep),("Edytuj komunikat wyzwalacza...",Action::EditTriggerMessage),("Edytuj czas wyzwalacza...",Action::EditTriggerTimer),("Zaznacz obszar wyzwalacza...",Action::PickSpawnArea),("Edytuj posiłki...",Action::EditTriggerSpawn),("Usuń wyzwalacz...",Action::RemoveTrigger),("Zdarzenia, akcje i reguły – podgląd...",Action::ScriptInspector),("Nowa mapa...",Action::New)],
+-            _=>vec![("Sterowanie\tF1",Action::Help),("Pomoc kontekstowa\tShift+F1",Action::ContextHelp)],
++            _=>vec![("Sterowanie\tF1",Action::Help),("Pomoc kontekstowa\tShift+F1",Action::ContextHelp),("Informacje o edytorze...",Action::AboutEditor)],
+     }
+ }
+ fn ai_catalogue(assets:&retzar::assets::GameAssets,catalog:&retzar::gameplay::Catalog)->Vec<(String,String)>{
+@@ -488,10 +488,10 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+     }
+     if matches!(a,Action::New|Action::Open|Action::Select|Action::Tab(_)|Action::Brush(_)|Action::Locate(_)|Action::Undo|Action::Redo|Action::Pan|Action::Blank){e.group.clear();e.selected_trees.clear();}
+     if !matches!(a,Action::Menu(_)){e.popup=None;}
+-    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)){
++    if matches!(a,Action::Open|Action::New|Action::Page(_)|Action::Tab(_)|Action::Brush(_)|Action::Select|Action::Cut|Action::Copy|Action::Paste|Action::DuplicateSelection|Action::Delete|Action::Tree(_)|Action::Cliff(_)|Action::TreePick(_)|Action::CliffPick(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)){
+         e.pan_mode=false;e.pan_drag=None;
+     }
+-    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
++    if e.brush==Brush::Paste&&matches!(a,Action::New|Action::Open|Action::Select|Action::Delete|Action::Cut|Action::Copy|Action::DuplicateSelection|Action::Undo|Action::Redo|Action::Pan|Action::Brush(_)|Action::Page(_)|Action::Tab(_)|Action::Properties|Action::RenameUnit|Action::ObjectIdentity|Action::UnitLevel|Action::CampaignCarry|Action::InitialInventory|Action::Equipment|Action::ImportPortrait(_)|Action::CampaignEditor|Action::PickSpawnArea){
+         e.brush=Brush::Select;hide_paste_preview(w,e);e.status="Anulowano wstawianie; schowek zachowany.".into();
+     }
+     match a{
+@@ -962,17 +962,22 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+             let owner=file_dialog::owner(w);let exporting=matches!(a,Action::ExportTranslations);
+             let result=(||->Result<()>{
+                 let Some(path)=file_dialog::choose_translations(exporting,Some(&e.output),owner)?else{return Ok(())};
+-                if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("json")){return Err("Wymagany plik JSON".into())}
++                let txt=path.extension().is_some_and(|s|s.eq_ignore_ascii_case("txt"));
++                if !txt&&!path.extension().is_some_and(|s|s.eq_ignore_ascii_case("json")){return Err("Wymagany plik JSON lub TXT".into())}
+                 if exporting{
+                     use std::io::Write;
+                     writable_dir(e,path.parent().ok_or("Brak katalogu")?)?;
+-                    let bytes=serde_json::to_vec_pretty(&e.edit.translation_pack()?)?;
++                    let bytes=if txt{e.edit.export_tzar_text()?}else{serde_json::to_vec_pretty(&e.edit.translation_pack()?)?};
+                     fs::OpenOptions::new().create_new(true).write(true).open(&path)?.write_all(&bytes)?;
+-                    e.status="Wyeksportowano teksty. Edytuj pola translation, nie klucze ani source.".into();
++                    e.status=if txt{"Zapisano TXT Tzara. Edytuj treść bez zmieniania nagłówków @. Pełny pakiet jest dostępny w JSON."}else{"Wyeksportowano teksty. Edytuj pola translation, nie klucze ani source."}.into();
+                 }else{
+                     if fs::metadata(&path)?.len()>8*1024*1024{return Err("Pakiet tłumaczeń przekracza 8 MB".into())}
+-                    let pack=serde_json::from_slice(&fs::read(path)?)?;
+-                    let next=e.edit.propose_translation_pack(&pack)?;
++                    let bytes=fs::read(path)?;
++                    let next=if txt{
++                        let next=e.edit.import_tzar_text(&bytes)?;
++                        if !next.same_bytes(&e.edit.state)&&!file_dialog::confirm(owner,"TXT nie zawiera sumy kontrolnej mapy. Czy zastosować tłumaczenie do tej mapy?"){return Ok(())}
++                        next
++                    }else{e.edit.propose_translation_pack(&serde_json::from_slice(&bytes)?)?};
+                     if !next.same_bytes(&e.edit.state){let rendered=prepare(&e.assets,&next,&e.stem)?;e.edit.commit(next);swap_scene(w,e,rendered);e.dirty=true;}
+                     e.status="Tłumaczenie zweryfikowane i wczytane. Ctrl+Z cofa import.".into();
+                 } Ok(())
+@@ -1213,7 +1218,7 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         }
+         Action::Help|Action::ContextHelp=>{
+             let help=if matches!(a,Action::Help){
+-                "F6 lub Shift+F6 — przełącz mapę i katalog. Strzałki oraz Enter — wybór w katalogu. Alt+Enter — właściwości zaznaczenia. F2 — nazwa. Shift+F1 — pomoc kontekstowa.\n\nAlt + przeciąganie — ruch. Ctrl + przeciąganie — kopia. Ctrl+C / Ctrl+V — schowek. R lub Tab — obrót lub wariant. Ctrl+Z / Ctrl+Y — cofnij i ponów. M — kamera. Esc — zaznaczanie."
++                "F6 lub Shift+F6 — przełącz mapę i katalog. Strzałki oraz Enter — wybór w katalogu. Alt+Enter — właściwości zaznaczenia. F2 — nazwa. Shift+F1 — pomoc kontekstowa.\n\nAlt + przeciąganie — ruch. Ctrl + przeciąganie — kopia. Ctrl+C / Ctrl+V — schowek. Shift+Del lub Ctrl+X — wytnij. R lub Tab — obrót lub wariant. Ctrl+Z / Ctrl+Y — cofnij i ponów. M — kamera. Esc — zaznaczanie."
+             }else{match e.brush{
+                 Brush::Select if e.group.len()>1=>"Alt+Enter otwiera wspólne właściwości. Zaznacz pola do zmiany. Pasek graczy zmienia właściciela grupy.",
+                 Brush::Select=>"Kliknij jednostkę, księgę lub miksturę i naciśnij Alt+Enter. Przeciągnij ramkę, aby zaznaczyć grupę.",
+@@ -1255,6 +1260,32 @@ fn act(w:&mut World,e:&mut Editor,a:Action,size:Vec2){
+         }
+         Action::Delete=>{if e.group.len()>1{apply_group(w,e,None);}else if let Some(id)=e.selected{apply(w,e,Edit::Delete{id});e.brush=Brush::Select;}}
+         Action::Copy=>{copy_selection(w,e);}
++        Action::AboutEditor=>file_dialog::info(file_dialog::owner(w),"OpenTzar — Edytor map i kampanii\nMapy WMP i kampanie WCM. Pomoc pod F1."),
++        Action::ExitEditor=>{
++            if e.opening.is_none() && maybe_save_before(e,file_dialog::owner(w)){w.write_message(AppExit::Success);}
++        }
++        Action::Cut=>{
++            let result=(||->Result<_>{
++                let ids=selection_ids(e);
++                let lib=&e.opened.as_ref().ok_or("Brak sceny")?.library;
++                let next=e.edit.propose_cut(&ids,&e.selected_trees,lib)?;
++                let rendered=prepare(&e.assets,&next,&e.stem)?;
++                Ok((next,rendered))
++            })();
++            match result{
++                Err(err)=>e.status=format!("Nie wycięto. Mapa i schowek bez zmian. {err}"),
++                Ok((next,rendered))=>{
++                    // Only replace the previous clipboard after every fallible step.
++                    if copy_selection(w,e){
++                        e.edit.commit(next);
++                        swap_scene(w,e,rendered);
++                        e.group.clear();e.selected=None;e.selected_trees.clear();e.drag=None;
++                        e.dirty=true;e.status="Wycięto zaznaczenie. Ctrl+V wkleja, Ctrl+Z cofa.".into();
++                    }
++                }
++            }
++            e.ui_dirty=true;
++        }
+         Action::Paste=>begin_paste(w,e),
+         Action::DuplicateSelection=>{if copy_selection(w,e){begin_paste(w,e);}}
+         Action::Select=>{e.brush=Brush::Select;e.drag=None;e.popup=None;if matches!(e.page,Page::Players|Page::New|Page::Properties|Page::Locator){e.page=if e.category==0{Page::Terrain}else{Page::Objects};}},
+@@ -1312,9 +1343,12 @@ fn clear_clipboard(w:&mut World,e:&mut Editor){
+     for h in e.clipboard_images.drain(..){w.resource_mut::<Assets<Image>>().remove(h.id());}
+     e.clipboard=None;e.paste_preview_cell=None;
+ }
++fn selection_ids(e:&Editor)->Vec<u16>{
++    if e.group.len()>1{e.group.clone()}else{e.selected.into_iter().collect()}
++}
+ fn copy_selection(w:&mut World,e:&mut Editor)->bool{
+     let result=(||->Result<_>{
+-        let ids=if e.group.len()>1{e.group.clone()}else{e.selected.into_iter().collect::<Vec<_>>()};
++        let ids=selection_ids(e);
+         let clip=e.edit.copy_selection(&ids,&e.selected_trees)?;
+         let scene=e.opened.as_ref().ok_or("Brak sceny")?;
+         let ids=clip.objects.iter().map(|o|o.id).collect::<std::collections::BTreeSet<_>>();
+@@ -1681,7 +1715,7 @@ fn update(w:&mut World){
+         if ctrl&&keys.just_pressed(KeyCode::KeyC){a.push(Action::Copy);}
+         if ctrl&&keys.just_pressed(KeyCode::KeyV){a.push(Action::Paste);}
+         if ctrl&&keys.just_pressed(KeyCode::KeyD){a.push(Action::DuplicateSelection);}
+-        if keys.just_pressed(KeyCode::Delete){a.push(Action::Delete);}
++        if let Some(action)=delete_key(ctrl,shift,keys.just_pressed(KeyCode::Delete),keys.just_pressed(KeyCode::KeyX)){a.push(action);}
+         if !ctrl&&!shift&&keys.just_pressed(KeyCode::KeyW)&&matches!(w.resource::<Editor>().page,Page::Terrain|Page::Objects){
+             a.push(Action::Brush(Brush::Surface(0)));
+         }
+@@ -3002,3 +3036,14 @@ fn editor_test03_shortcuts(){
+     assert!(actions(KeyCode::F2,false,false,false).is_empty());
+     assert!(actions(KeyCode::Tab,false,false,false).is_empty());
+ }
++
++fn delete_key(ctrl:bool,shift:bool,del:bool,x:bool)->Option<Action>{
++    if (shift&&del)||(ctrl&&x){Some(Action::Cut)}else if del{Some(Action::Delete)}else{None}
++}
++#[test]
++fn editor_test08_cut_shortcuts(){
++    assert!(matches!(delete_key(false,true,true,false),Some(Action::Cut)));
++    assert!(matches!(delete_key(true,false,false,true),Some(Action::Cut)));
++    assert!(matches!(delete_key(false,false,true,false),Some(Action::Delete)));
++    assert!(delete_key(false,false,false,true).is_none());
++}
+diff --git a/src/frontend/editor/file_dialog.rs b/src/frontend/editor/file_dialog.rs
+index 99dfaa3..a26bff4 100644
+--- a/src/frontend/editor/file_dialog.rs
++++ b/src/frontend/editor/file_dialog.rs
+@@ -33,8 +33,8 @@ fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrai
+         if hr<0{return Err(format!("Inicjalizacja okna wyboru pliku: 0x{hr:08X}").into());}
+         Some(Apartment)
+     };
+-    let filter:Vec<u16>=if json{"Pakiet tłumaczeń (*.json)\0*.json\0\0"}else if media{"Zasoby narracji (*.bmp;*.wav;*.mid;*.midi)\0*.bmp;*.wav;*.mid;*.midi\0\0"}else if portrait{"Portret BMP (*.bmp)\0*.bmp\0\0"}else if campaign{"Kampanie Tzara (*.wcm)\0*.wcm\0\0"}else{"Mapy Tzara (*.wmp)\0*.wmp\0\0"}.encode_utf16().collect();
+-    let title:Vec<u16>=if json{if save{"Eksportuj teksty mapy\0"}else{"Importuj tłumaczenie\0"}}else if media{if save{"Eksportuj zasób narracji\0"}else{"Importuj zasób narracji\0"}}else if portrait{"Importuj portret BMP\0"}else{match (campaign,save){(true,true)=>"Zapisz kopię kampanii WCM\0",(true,false)=>"Otwórz kampanię WCM\0",(false,true)=>"Zapisz nową mapę\0",(false,false)=>"Otwórz mapę WMP\0"}}.encode_utf16().collect();
++    let filter:Vec<u16>=if json{"Pakiet JSON lub tekst Tzara (*.json, *.txt)\0*.json;*.txt\0\0"}else if media{"Zasoby narracji (*.bmp;*.wav;*.mid;*.midi)\0*.bmp;*.wav;*.mid;*.midi\0\0"}else if portrait{"Portret BMP (*.bmp)\0*.bmp\0\0"}else if campaign{"Kampanie Tzara (*.wcm)\0*.wcm\0\0"}else{"Mapy Tzara (*.wmp)\0*.wmp\0\0"}.encode_utf16().collect();
++    let title:Vec<u16>=if json{if save{"Eksportuj teksty mapy — wpisz .txt dla formatu Tzara lub .json\0"}else{"Importuj tłumaczenie\0"}}else if media{if save{"Eksportuj zasób narracji\0"}else{"Importuj zasób narracji\0"}}else if portrait{"Importuj portret BMP\0"}else{match (campaign,save){(true,true)=>"Zapisz kopię kampanii WCM\0",(true,false)=>"Otwórz kampanię WCM\0",(false,true)=>"Zapisz nową mapę\0",(false,false)=>"Otwórz mapę WMP\0"}}.encode_utf16().collect();
+     let ext:Vec<u16>=if json{"json\0"}else if media{"\0"}else if portrait{"bmp\0"}else if campaign{"wcm\0"}else{"wmp\0"}.encode_utf16().collect();
+     let directory=initial.map(|p|p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
+     let mut buffer=vec![0u16;32768];
+@@ -68,7 +68,7 @@ fn choose_type(save:bool,initial:Option<&Path>,owner:isize,campaign:bool,portrai
+ #[cfg(not(windows))]
+ fn choose_type(save:bool,_initial:Option<&Path>,_owner:isize,campaign:bool,portrait:bool,media:bool,json:bool)->retzar::Result<Option<PathBuf>>{
+     let mut cmd=std::process::Command::new("zenity");
+-    cmd.args(["--file-selection",if json{"--file-filter=Pakiet tłumaczeń | *.json"}else if media{"--file-filter=Zasoby narracji | *.bmp *.wav *.mid *.midi"}else if portrait{"--file-filter=Portret BMP | *.bmp"}else if campaign{"--file-filter=Kampanie Tzara | *.wcm"}else{"--file-filter=Mapy Tzara | *.wmp"}]);
++    cmd.args(["--file-selection",if json{"--file-filter=Pakiet tłumaczeń | *.json *.txt"}else if media{"--file-filter=Zasoby narracji | *.bmp *.wav *.mid *.midi"}else if portrait{"--file-filter=Portret BMP | *.bmp"}else if campaign{"--file-filter=Kampanie Tzara | *.wcm"}else{"--file-filter=Mapy Tzara | *.wmp"}]);
+     if save{cmd.args(["--save","--confirm-overwrite"]);}
+     let out=cmd.output()?;
+     if out.status.code()==Some(1){return Ok(None);}
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+index 6fa0c5b..3b33d4b 100644
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1091,6 +1091,24 @@ pub(super) fn campaign_combo(owner:isize,title:&str,label:&str,choices:Vec<Strin
+ }
+ #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+ enum CampaignOp{Import,Open,Save,New,Description,Export,Replace,Remove,Start,Up,Down,MissionDescription,Link,Details,HeroReport,Audit}
++fn campaign_key(key:usize,ctrl:bool,alt:bool,shift:bool,repeat:bool)->Option<usize>{
++    if !ctrl||alt||shift||repeat{return None}
++    match key{0x4e=>Some(3),0x4f=>Some(1),0x53=>Some(2),_=>None}
++}
++#[test]
++fn editor_test08_campaign_keys(){
++    for count in 0..=1{
++        let mut d=Draft::default();
++        if count==1{d.import("Start",retzar::world::editor_catalog::newmap::create(64,"grass").unwrap()).unwrap();}
++        let (_,ops)=campaign_form(&d,0);
++        for (k,op) in [(0x4e,CampaignOp::New),(0x4f,CampaignOp::Open),(0x53,CampaignOp::Save)]{
++            assert_eq!(ops[campaign_key(k,true,false,false,false).unwrap()],op);
++            for (ctrl,alt,shift,repeat) in [(false,false,false,false),(true,true,false,false),(true,false,true,false),(true,false,false,true)]{
++                assert!(campaign_key(k,ctrl,alt,shift,repeat).is_none());
++            }
++        }
++    }
++}
+ fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
+     let mut f=Form{title:"Edytor kampanii OpenTzar".into(),w:396,h:254,controls:vec![]};
+     f.label([8,8,380,14],"Misje WCM – zaznaczenie START określa dostępność od początku");
+@@ -1100,7 +1118,7 @@ fn campaign_form(d:&Draft,index:usize)->(Form,Vec<CampaignOp>){
+     for (i,m) in d.missions.iter().enumerate(){report.push_str(&format!("{:02}. {} {}\r\n",i+1,if m.start{"[START]"}else{""},m.name));}
+     f.add(6301,[8,51,380,132],"",Kind::ReadOnly(report));
+     f.label([8,192,60,10],"Operacja:");
+-    let mut choices=vec![("Importuj WMP",CampaignOp::Import),("Otwórz WCM",CampaignOp::Open),("Zapisz kopię WCM",CampaignOp::Save),("Nowa kampania",CampaignOp::New),("Opis kampanii",CampaignOp::Description)];
++    let mut choices=vec![("Importuj WMP",CampaignOp::Import),("Otwórz WCM (Ctrl+O)",CampaignOp::Open),("Zapisz kopię WCM (Ctrl+S)",CampaignOp::Save),("Nowa kampania (Ctrl+N)",CampaignOp::New),("Opis kampanii",CampaignOp::Description)];
+     if !d.missions.is_empty(){choices.extend([
+         ("Eksportuj zaznaczoną mapę",CampaignOp::Export),("Zastąp zaznaczoną misję plikiem WMP",CampaignOp::Replace),("Usuń zaznaczoną misję",CampaignOp::Remove),
+         ("Przełącz misję startową",CampaignOp::Start),("Przesuń pozycję w górę",CampaignOp::Up),("Przesuń pozycję w dół",CampaignOp::Down),
+@@ -1296,6 +1314,28 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+         fn CreateBitmap(width:i32,height:i32,planes:u32,bits:u32,data:*const c_void)->H;
+         fn DeleteObject(object:H)->i32;
+     }
++    type Subclass=unsafe extern "system" fn(H,u32,usize,isize,usize,usize)->isize;
++    #[link(name="comctl32")]
++    unsafe extern "system"{
++        fn SetWindowSubclass(window:H,proc:Subclass,id:usize,data:usize)->i32;
++        fn DefSubclassProc(window:H,msg:u32,w:usize,l:isize)->isize;
++    }
++    #[link(name="user32")]
++    unsafe extern "system"{
++        fn GetKeyState(key:i32)->i16;
++        fn PostMessageW(hwnd:H,msg:u32,w:usize,l:isize)->i32;
++    }
++    const CAMPAIGN_KEY:u32=0x8000+308;
++    // Scope the accelerator to controls owned by this modal campaign form.
++    unsafe extern "system" fn campaign_proc(child:H,msg:u32,w:usize,l:isize,_id:usize,parent:usize)->isize{
++        unsafe{
++            if msg==0x100 && let Some(index)=campaign_key(w,GetKeyState(17)<0,GetKeyState(18)<0,GetKeyState(16)<0,l&(1<<30)!=0){
++                PostMessageW(parent as H,CAMPAIGN_KEY,index,0);
++                return 0
++            }
++            DefSubclassProc(child,msg,w,l)
++        }
++    }
+     struct State{form:Form,result:Option<Vec<u32>>,pictures:Vec<H>,focus:usize}
+     fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain([0]).collect()}
+     unsafe extern "system" fn procedure(hwnd:H,msg:u32,w:usize,l:isize)->isize{
+@@ -1326,10 +1366,21 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+                         _=>{}
+                     }
+                 }
++                if state.form.controls.iter().any(|c|c.id==6302){
++                    for id in [6300,6301,6302,1,2]{
++                        if SetWindowSubclass(GetDlgItem(hwnd,id),campaign_proc,308,hwnd as usize)==0{
++                            EndDialog(hwnd,-2);return 1
++                        }
++                    }
++                }
+                 if state.form.controls.iter().any(|c|c.id==9100){EnableWindow(GetDlgItem(hwnd,9100),0);}
+                 return 1;
+             }
+             if msg==0x10{EndDialog(hwnd,2);return 1;}
++            if msg==CAMPAIGN_KEY && (1..=3).contains(&w) && !GetDlgItem(hwnd,6302).is_null(){
++                if SendDlgItemMessageW(hwnd,6302,0x14e,w,0)>=0{return procedure(hwnd,0x111,1,0)}
++                return 1
++            }
+             if msg!=0x111{return 0;}
+             let command=(w&0xffff)as u16;
+             if command==9556 && w>>16==0{
+@@ -1460,6 +1511,7 @@ fn show(owner:isize,form:Form)->Dialog<Vec<u32>>{
+         unsafe{
+             let result=procedure(hwnd,msg,w,l);
+             if msg!=0x110{return result}
++            if !GetDlgItem(hwnd,6302).is_null(){return procedure(hwnd,CAMPAIGN_KEY,2,0)}
+             if !GetDlgItem(hwnd,6100).is_null(){return procedure(hwnd,0x111,1,0)}
+             // Run inside WM_INITDIALOG, before the modal loop, without a desktop click.
+             for page in [1,2,0]{
+@@ -1488,6 +1540,13 @@ mod tests{
+     use super::*;
+     #[test]
+     #[cfg(windows)]
++    fn editor_test08_campaign_windows(){
++        let (f,ops)=campaign_form(&Draft::default(),0);
++        let Dialog::Accepted(v)=show(-1,f) else{panic!("Brak okna kampanii")};
++        assert_eq!(v,vec![0,2]);assert_eq!(ops[v[1]as usize],CampaignOp::Save);
++    }
++    #[cfg(windows)]
++    #[test]
+     fn editor_test07_story_windows_roundtrip(){
+         let text="Łąki Świętosława. ".repeat(100);
+         let Dialog::Accepted(s)=campaign_text(-1,"Próba","Narracja",&text,true) else{panic!("Brak tekstu")};
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+index a52d367..7128545 100644
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -218,10 +218,25 @@ mod tests{
+     }
+ }
+ 
++fn owner_filter(input:&str)->Result<Vec<u8>>{
++    let mut ids=Vec::new();
++    for token in input.split([',',';',' ']).filter(|t|!t.is_empty()){
++        let id=token.strip_prefix(['g','G']).unwrap_or(token).parse::<u8>()
++            .ok().filter(|n|*n<=10).ok_or("Wpisz numery 0–10, np. G2, G4")?;
++        if !ids.contains(&id){ids.push(id);}
++    }
++    if ids.is_empty(){return Err("Wybierz przynajmniej jednego właściciela".into())}
++    Ok(ids)
++}
++#[test]
++fn editor_test08_multi_filter(){
++    assert_eq!(owner_filter("G2, 4;g2 9 10 0").unwrap(),[2,4,9,10,0]);
++    for s in [""," , ","G11","2,Gx","-1"]{assert!(owner_filter(s).is_err());}
++}
+ pub fn lookup(owner:isize,w:&Workspace,lib:&retzar::world::ObjectLibrary)->Result<Option<(u16,usize)>>{
+     let mut f=Form{title:"Znajdź obiekt".into(),w:325,h:161,controls:vec![]};
+     let mut players=vec!["Wszyscy".into(),"Bez właściciela (0)".into()];
+-    players.extend((1..=8).map(|p|format!("G{p}")));players.push("Ratunek (9)".into());players.push("Natura (10)".into());
++    players.extend((1..=8).map(|p|format!("G{p}")));players.push("Ratunek (9)".into());players.push("Natura (10)".into());players.push("Wielu graczy...".into());
+     f.label([8,10,95,12],"Właściciel");
+     f.add(8210,[106,8,207,168],"",Kind::Combo(players,0));
+     f.label([8,32,95,12],"Rodzaj");
+@@ -232,12 +247,17 @@ pub fn lookup(owner:isize,w:&Workspace,lib:&retzar::world::ObjectLibrary)->Resul
+     f.buttons([199,135,50,14],[261,135,50,14]);
+     let v=ask!(show(owner,f));
+     if v.len()<4||v.len()!=4+v[2] as usize{return Err("Niepoprawny filtr".into())}
++    let owners=match v[0]{
++        0=>None,
++        12=>Some(owner_filter(&ask!(campaign_text(owner,"Wielu graczy","Numery 0–10 po przecinku. 9 Ratunek, 10 Natura.","",false)))?),
++        n=>Some(vec![(n-1)as u8]),
++    };
+     let needle=String::from_utf16(&v[3..v.len()-1].iter().map(|n|*n as u16).collect::<Vec<_>>())?.trim().to_lowercase();
+     let mut counts=std::collections::BTreeMap::new();
+     for o in &w.state.mission.objects{*counts.entry(o.id).or_insert(0usize)+=1;}
+     let mut matches=Vec::new();
+     for o in &w.state.mission.objects{
+-        if o.id==0||(!o.selectable()&&o.flags&retzar::world::FLAG_INACTIVE==0)||counts[&o.id]!=1||v[0]!=0&&o.owner as u32+1!=v[0]{continue}
++        if o.id==0||(!o.selectable()&&o.flags&retzar::world::FLAG_INACTIVE==0)||counts[&o.id]!=1||owners.as_ref().is_some_and(|ids|!ids.contains(&o.owner)){continue}
+         let kind=if o.item(){3}else if o.building(){2}else if retzar::world::class::is_unit(o.class){1}else{4};
+         if v[1]!=0&&v[1]!=kind||v.last()==Some(&1)&&o.name.trim().is_empty(){continue}
+         let class=lib.class_label(o);
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+index 9944040..ba9e6f7 100644
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -1989,6 +1989,31 @@ mod group_transaction_tests{
+         Workspace::open(next.bytes).unwrap()
+     }
+     #[test]
++    fn editor_test08_cut(){
++        let lib=ObjectLibrary{
++            icons:Default::default(),sounds:Default::default(),attributes:Default::default(),images:Default::default(),
++            locale:Default::default(),objects:Default::default(),trunks:0,shrubs:0,masks:Default::default(),
++            frames:Default::default(),footprints:Default::default(),
++        };
++        let mut w=fixture();
++        let tree=w.propose_terrain_stroke(&[Edit::Tree{cell:[28,28],image:7}],&lib).unwrap().0.unwrap();
++        w.commit(tree);
++        let before=w.state.bytes.clone();
++        let cells=[[28,28]];
++        let clip=w.copy_selection(&[1,2],&cells).unwrap();
++        assert!(w.propose_cut(&[1,1],&cells,&lib).is_err());
++        assert!(w.propose_cut(&[1],&[[29,29]],&lib).is_err());
++        assert_eq!(w.state.bytes,before);
++        let next=w.propose_cut(&[1,2],&cells,&lib).unwrap();
++        w.commit(next);
++        assert_eq!(w.state.mission.objects.len(),1);
++        assert_eq!(w.state.grid.cells[28*64+28]>>11,0);
++        let (pasted,_)=w.propose_paste(&clip,[20,20],&lib).unwrap();
++        assert_eq!(pasted.mission.objects.len(),3);
++        let prev=w.undo_preview().unwrap().unwrap();w.commit_undo(prev);
++        assert_eq!(w.state.bytes,before);
++    }
++    #[test]
+     fn editor_test06_mana_and_undo(){
+         let mut doc=fixture();
+         let original=doc.state.bytes.clone();
+@@ -3520,3 +3545,121 @@ impl Workspace{
+     for (field,v)in [(0,3u8),(1,3),(2,4)]{let n=w.propose_game_option(field,v,0).unwrap();w.commit(n)}
+     assert_eq!(w.native_game_options().unwrap(),[3,3,4]);assert_eq!(w.state.mission.game_rules.game_type,0);assert_eq!(w.state.mission.game_rules.victory,0);
+ }
++
++// TzarEdit text exchange. The legacy format carries no map identity.
++// Resolve every header against the current map before applying any changes.
++fn txt_lines(s:&str)->String{s.replace("\r\n","\n").replace('\r',"\n")}
++impl Workspace {
++    fn txt_headers(&self,p:&TranslationPack)->crate::Result<Vec<(String,usize)>>{
++        use TextKey::*;
++        let m=&self.state.mission;
++        let mut result=Vec::new();
++        let mut used=std::collections::BTreeSet::new();
++        for (i,e) in p.entries.iter().enumerate(){
++            if e.source.is_empty(){continue}
++            let h=match &e.key{
++                MapTitle=>"MAP_NAME".into(),MapAuthor=>"MAP_AUTHOR".into(),MapDescription=>"MAP_DESCRIPTION".into(),
++                KingdomName{owner}=>format!("KINGDOM{owner}"),
++                KingdomLeader{owner}=>format!("TZAR{owner}"),
++                Defeat{owner}=>format!("DEFEAT_MESSAGE{owner}"),
++                ObjectName{object}|ObjectTitle{object}=>{
++                    let o=m.objects.iter().find(|o|o.id==*object).ok_or("Brak obiektu TXT")?;
++                    let field=if matches!(e.key,ObjectName{..}){"NAME"}else{"TITLE"};
++                    format!("OBJECT_{field}({object}),POS({},{})",o.x,o.y)
++                }
++                Phrase{talk,index}=>{
++                    let phrase=m.conversations.iter().find(|c|&c.name==talk)
++                        .and_then(|c|c.phrases.iter().find(|p|p.index==*index)).ok_or("Brak frazy TXT")?;
++                    format!("CONVERSATION({talk}),PHRASE({})",phrase.name)
++                }
++                Action{action}=>{
++                    let a=m.script.actions.iter().find(|a|&a.name==action).ok_or("Brak akcji TXT")?;
++                    let k=if matches!(a.value,crate::script::Action::Chat(_)|crate::script::Action::ChatTo(..)){"MESSAGE"}else{"TEXT"};
++                    format!("ACTION_{k}({action})")
++                }
++                MessageTitle{action}=>format!("ACTION_MESSAGE_TITLE({action})"),
++                Scroll{..}=>continue, // OpenTzar extensions remain available in JSON.
++            };
++            if h.contains(['\n','\r','\0'])||!used.insert(h.clone()){
++                return Err("Niejednoznaczny nagłówek TXT. Użyj pakietu JSON.".into())
++            }
++            result.push((h,i));
++        }
++        Ok(result)
++    }
++    pub fn export_tzar_text(&self)->crate::Result<Vec<u8>>{
++        let p=self.translation_pack()?;
++        let mut out=String::new();
++        for (h,i) in self.txt_headers(&p)?{
++            let text=txt_lines(&p.entries[i].source);
++            if text.contains('\0')||text.split('\n').any(|l|l.starts_with('@')){
++                return Err("Tekst zawiera niejednoznaczny wiersz TXT. Użyj JSON.".into())
++            }
++            if !out.is_empty(){out.push('\n')}
++            out.push('@');out.push_str(&h);out.push('\n');out.push_str(&text);
++        }
++        if out.is_empty(){return Err("Brak tekstów do eksportu".into())}
++        let out=out.replace('\n',"\r\n");
++        let bytes=crate::assets::map_bytes(&out);
++        if crate::assets::map_text(&bytes)!=out{return Err("Kodowanie TXT zmieniłoby treść. Użyj JSON.".into())}
++        Ok(bytes)
++    }
++    pub fn import_tzar_text(&self,bytes:&[u8])->crate::Result<State>{
++        if bytes.len()>8*1024*1024||bytes.contains(&0){return Err("Niepoprawny plik TXT".into())}
++        let text=if let Some(b)=bytes.strip_prefix(&[239,187,191]){std::str::from_utf8(b)?.to_owned()}
++            else{crate::assets::map_text(bytes)};
++        let mut p=self.translation_pack()?;
++        let mut headers=self.txt_headers(&p)?.into_iter().collect::<BTreeMap<_,_>>();
++        let text=txt_lines(&text);
++        let mut sections:Vec<(usize,Vec<&str>)>=Vec::new();
++        for line in text.split('\n'){
++            if let Some(h)=line.strip_prefix('@'){
++                let i=headers.remove(h).ok_or("Nieznany lub powtórzony nagłówek TXT. Sprawdź mapę i położenie obiektów.")?;
++                sections.push((i,Vec::new()));
++            }else if let Some((_,lines))=sections.last_mut(){lines.push(line);}
++            else if !line.trim().is_empty(){return Err("Brak nagłówka TXT Tzara".into())}
++        }
++        if sections.is_empty(){return Err("Brak sekcji TXT".into())}
++        let last=sections.len()-1;
++        for (n,(i,lines)) in sections.into_iter().enumerate(){
++            let e=&mut p.entries[i];
++            let mut s=lines.join("\n");
++            let original=txt_lines(&e.source);
++            if n==last&&s.ends_with('\n')&&!original.ends_with('\n'){s.pop();}
++            if original==s{continue}
++            if s.trim().is_empty(){return Err("Pusta treść sekcji TXT".into())}
++            e.translation=if e.source.contains("\r\n"){s.replace('\n',"\r\n")}else{s};
++        }
++        self.propose_translation_pack(&p)
++    }
++    pub fn propose_cut(&self,ids:&[u16],trees:&[[u16;2]],lib:&ObjectLibrary)->crate::Result<State>{
++        self.clipboard_paste_allowed()?;
++        let clip=self.copy_selection(ids,trees)?;
++        let mut scratch=Workspace::open(self.state.bytes.clone())?;
++        if !ids.is_empty(){
++            scratch.state=self.propose_group(ids,None,lib)?;
++        }
++        if !trees.is_empty(){
++            let ops=trees.iter().map(|&cell|Edit::Tree{cell,image:0}).collect::<Vec<_>>();
++            let (next,skips)=scratch.propose_terrain_stroke(&ops,lib)?;
++            if skips!=0{return Err("Nie można wyciąć wszystkich drzew".into())}
++            scratch.state=next.ok_or("Brak drzew do wycięcia")?;
++        }
++        // Verify that pasting at the old location is possible before removing anything.
++        scratch.propose_paste(&clip,clip.anchor,lib)?;
++        Ok(scratch.state)
++    }
++}
++#[test]
++fn editor_test08_txt(){
++    let w=Workspace::open(super::newmap::create(64,"grass").unwrap()).unwrap();
++    let raw=w.export_tzar_text().unwrap();
++    assert!(raw.starts_with(b"@MAP_NAME\r\n"));
++    assert_eq!(w.import_tzar_text(&raw).unwrap().bytes,w.state.bytes);
++    let next=w.import_tzar_text(b"@MAP_NAME\r\nTEST08\r\n").unwrap();
++    assert_eq!(Workspace::open(next.bytes).unwrap().map_labels().unwrap().0,"TEST08");
++    for bad in ["@MAP_NAME\nx\n@MAP_NAME\ny","@MAP_NAME\nA\n@UNKNOWN\nB","@MAP_NAME\n","abc","@MAP_NAME\nA\0"]{
++        assert!(w.import_tzar_text(bad.as_bytes()).is_err());
++    }
++    assert_eq!(w.export_tzar_text().unwrap(),raw);
++}
