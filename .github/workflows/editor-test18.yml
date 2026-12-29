@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: editor-test18-1722
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   game:
     if: github.event.forced == false
@@ -168,7 +168,7 @@ jobs:
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_ -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Editor UI regressions'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar -- editor_test17_ editor_test18_ --test-threads=1 | Tee-Object -FilePath windows18.log
-          if ($LASTEXITCODE -or !(Select-String -Path windows18.log -SimpleMatch 'test result: ok. 4 passed; 0 failed' -Quiet)) {throw 'TEST17-18 Windows'}
+          if ($LASTEXITCODE -or !(Select-String -Path windows18.log -SimpleMatch 'test result: ok. 5 passed; 0 failed' -Quiet)) {throw 'TEST17-18 Windows'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_test08_ -- --test-threads=1 | Tee-Object -FilePath tests08.log
           if ($LASTEXITCODE -or !(Select-String -Path tests08.log -SimpleMatch '4 passed' -Quiet)) {throw 'TEST08 Win32 regressions'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_test12_ -- --test-threads=1 | Tee-Object -FilePath tests12.log

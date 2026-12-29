@@ -31,10 +31,19 @@ index 37a1840..ecf1777 100644
 +    assert_eq!(kingdom_panel(-1,&w),Some(4));
 +}
 diff --git a/src/frontend/editor/script_editor.rs b/src/frontend/editor/script_editor.rs
-index 5b86730..3f0cfb7 100644
+index 5b86730..1cf5d6c 100644
 --- a/src/frontend/editor/script_editor.rs
 +++ b/src/frontend/editor/script_editor.rs
-@@ -393,6 +393,17 @@ mod test12 {
+@@ -360,7 +360,7 @@ pub fn scroll(owner:isize,w:&Workspace,id:Option<u16>)->Result<Option<State>>{
+ pub fn sound(owner:isize,w:&Workspace,rect:Option<[u16;4]>,selected:Option<u16>)->Result<Option<State>>{
+     let z=Wizard{flow:None,owner,title:"Edycja źródeł dźwięku",w,rect,selected:&[]};let mut list=Vec::new();for i in 0..w.state.mission.sounds.len(){let s=w.sound_settings(i)?;list.push(format!("{} • {},{}",s.name,s.cell[0],s.cell[1]));}let i=get!(z.pick("Istniejące źródło — nowe dodaj w menu Misja i multimedia",list));let old=w.sound_settings(i)?;if get!(z.choice("Operacja",&["Edytuj/przenieś źródło","Usuń źródło"]))==1{if !super::super::super::file_dialog::confirm(owner,"Usunąć źródło dźwięku (plik WAV zostanie w mapie)?"){return Ok(None)}return Ok(Some(w.propose_sound_edit(i,None)?))}
+     let name=get!(z.asset("Dźwięk WAV",1,&old.name));let loc=get!(z.choice_at("Położenie",&["Pole mapy","Przypięte do obiektu"],old.attached.is_some() as usize));let (attached,cell)=if loc==0{let a=if old.attached.is_none(){old.cell}else{rect.map(|r|[(r[0]+r[2])/2,(r[1]+r[3])/2]).unwrap_or(old.cell)};let x=get!(z.number("X",a[0]));let y=get!(z.number("Y",a[1]));(None,[x,y])}else{(Some(get!(z.number("ID obiektu",old.attached.or(selected).unwrap_or(0)))),old.cell)};
+-    let mode=get!(z.choice_at("Odtwarzanie",&["Raz lub cyklicznie","Pętla","Losowy odstęp"],old.mode as usize))as u8;let delayed=get!(z.flag("Opóźnij pierwszy dźwięk",old.delayed));let times=match mode{0=>[get!(z.number("Okres w sekundach (0 = raz)",old.times[0])),0,0],1=>[0;3],_=>[0,get!(z.number("Min. sekund",old.times[1].max(1))),get!(z.number("Maks. sekund",old.times[2].max(2)))]};let mut times=times;if mode==old.mode{if mode!=0{times[0]=old.times[0]}if mode!=2{times[1..].copy_from_slice(&old.times[1..])}}let v=retzar::world::editor_catalog::workspace::SoundSettings{name,attached,cell,mode,delayed,times};if v==old{return Ok(None)}Ok(Some(w.propose_sound_edit(i,Some(&v))?))
++    let mode=get!(z.choice_at("Odtwarzanie",&["Raz lub cyklicznie","Pętla","Losowy odstęp"],old.mode as usize))as u8;let delayed=get!(z.flag("Opóźnij pierwszy dźwięk",old.delayed));let times=match mode{0=>[get!(z.number("Okres w sekundach (0 = raz)",old.times[0])),0,0],1=>[0;3],_=>[0,get!(z.number("Min. sekund",if old.mode==2{old.times[1]}else{old.times[1].max(1)})),get!(z.number("Maks. sekund",if old.mode==2{old.times[2]}else{old.times[2].max(2)}))]};let mut times=times;if mode==old.mode{if mode!=0{times[0]=old.times[0]}if mode!=2{times[1..].copy_from_slice(&old.times[1..])}}let v=retzar::world::editor_catalog::workspace::SoundSettings{name,attached,cell,mode,delayed,times};if v==old{return Ok(None)}Ok(Some(w.propose_sound_edit(i,Some(&v))?))
+ }
+ 
+ pub fn music(owner:isize,w:&Workspace)->Result<Option<State>>{
+@@ -393,6 +393,27 @@ mod test12 {
          Workspace::open(retzar::world::editor_catalog::newmap::create(64, "grass").unwrap()).unwrap()
      }
      #[test]
@@ -49,10 +58,20 @@ index 5b86730..3f0cfb7 100644
 +        assert_eq!(z.media("TEST18",vec!["".into(),"icon.bmp".into()],1).unwrap().as_deref(),Some("icon.bmp"));
 +    }
 +    #[test]
++    fn editor_test18_windows_preserve_sound(){
++        let mut w=workspace();
++        let mut wav=vec![0;44];
++        wav[..4].copy_from_slice(b"RIFF");wav[8..12].copy_from_slice(b"WAVE");
++        w.commit(w.propose_story_asset("wav",wav).unwrap());
++        let asset=w.story_assets().unwrap()[1][1].clone();
++        w.commit(w.propose_sound(&asset,None,[10,10],2,false,[0,1,1]).unwrap());
++        assert!(sound(-1,&w,Some([21,21,25,25]),None).unwrap().is_none());
++    }
++    #[test]
      fn editor_test12_windows_defaults() {
          let w = workspace();
          let z = Wizard { owner: -1, w: &w, title: "TEST12", flow: None, rect: None, selected: &[] };
-@@ -438,3 +449,17 @@ mod test12 {
+@@ -438,3 +459,17 @@ mod test12 {
          assert_eq!(w.state.mission.script, initial);
      }
  }
