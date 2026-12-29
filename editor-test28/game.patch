@@ -1,0 +1,570 @@
+diff --git a/src/world.rs b/src/world.rs
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -1246,7 +1246,17 @@
+     pub fn read_original(c: &Container, grid: &MapGrid) -> Result<Self> {
+         wmp_compat::Requirements::read(c, mod_objects::active())?;
+         let header = c.get(&format!("{}.header", grid.name))?;
+-        let data = c.get(&format!("{}.objects", grid.name))?;
++        // TzarEdit omits the entire member on a newly saved empty map.
++        // Never mask a damaged existing member, or a nonzero object count.
++        let name = format!("{}.objects", grid.name);
++        let data = if header.len() == 1570 && header.starts_with(b"2mzt")
++            && u32_at(&header, 8)? == 0
++            && !c.entries.iter().any(|e| e.name.eq_ignore_ascii_case(&name))
++        {
++            Vec::new()
++        } else {
++            c.get(&name)?
++        };
+         let mut result = Self {
+             game_rules: GameRules::from_header(&header),
+             ..Self::default()
+diff --git a/src/world/editor_catalog/hpfs.rs b/src/world/editor_catalog/hpfs.rs
+--- a/src/world/editor_catalog/hpfs.rs
++++ b/src/world/editor_catalog/hpfs.rs
+@@ -257,7 +257,12 @@
+     let stem=header_key.strip_suffix(b".header").ok_or("invalid mission header key")?;
+     if !old.files.contains_key(header_key){return Err("missing mission header");}
+     let allowed=[b".events".as_slice(),b".actions",b".rules",b".forbidden.buildings",b".forbidden.units",b".forbidden.researches",b".forbidden.upgrades",b".initial.researches",b".objext",b".conv",b".otinventory",b".sounds",b".otplayers",b".otpolicy"].map(|suffix|[stem,suffix].concat());
+-    if additions.keys().any(|k|!allowed.contains(k)||old.names.contains(k)){
++    // Only the empty list omitted by TzarEdit may be synthesized here.
++    let objects = [stem, b".objects"].concat();
++    let header = &old.files[header_key].data;
++    let empty = header.len() == 1570 && header.starts_with(b"2mzt")
++        && u32_at(header, 8) == 0 && additions.get(&objects).is_some_and(Vec::is_empty);
++    if additions.keys().any(|k|(!allowed.contains(k) && !(empty && k == &objects)) || old.names.contains(k)){
+         return Err("invalid or conflicting script member");
+     }
+     let parts:Vec<_>=header_key.split(|&v|v==b'/').collect();
+diff --git a/src/world/editor_catalog/newmap.rs b/src/world/editor_catalog/newmap.rs
+--- a/src/world/editor_catalog/newmap.rs
++++ b/src/world/editor_catalog/newmap.rs
+@@ -1,6 +1,4 @@
+-//! Fresh WMP maps: minimal native headers using only documented fields.
+-//! This is an OpenTzar-generated format; compatibility with the closed 1999
+-//! editor's allocator has not been established.
++//! Single-map WMP creation. Imported maps and campaign containers keep their headers.
+ use super::hpfs;
+ use std::collections::BTreeMap;
+ 
+@@ -12,6 +10,8 @@
+     }
+     let mut h=vec![0;1570];
+     h[..4].copy_from_slice(b"2mzt");
++    // TzarEdit rejects the same mission with a zero at this offset.
++    h[0x132] = 7;
+     h[6..8].copy_from_slice(&(side as u16).to_le_bytes());
+     h[0x4c]=2;h[0x4d]=2;h[0x50]=1;
+     h[0x56..0x56+13].copy_from_slice(b"OpenTzar mapa");
+@@ -49,7 +49,12 @@
+     ]{files.insert(format!("opentzar.{k}"),v);}
+     files.insert("maps.ini".into(),b"[MAPS]\r\nopentzar=yes\r\n".to_vec());
+     files.insert("midis.ini".into(),b"[MUSIC]\r\nSONGSNUMBER=0\r\n".to_vec());
+-    let raw=hpfs::create_maps(&files)?;
++    let mut raw=hpfs::create_maps(&files)?;
++    // Native single-map HPFS prologue. Do not mark generic archives or WCMs.
++    raw[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
++    raw[20..24].copy_from_slice(b"[MAP");
++    raw[24..28].copy_from_slice(&8u32.to_le_bytes());
++    raw[28..32].copy_from_slice(&1u32.to_le_bytes());
+     let c=crate::hpfs::Container::from_bytes(raw.clone())?;
+     let g=crate::map::MapGrid::read(&c,"MAPS/opentzar.header")?;
+     let m=crate::world::MissionWorld::read_original(&c,&g)?;
+diff --git a/src/world/editor_catalog/workspace.rs b/src/world/editor_catalog/workspace.rs
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -42,6 +42,14 @@
+     let grid=MapGrid::read(&c,&h)?;
+     let biome=crate::terrain::biome_of(&c.get(&h)?)?;
+     let mission=MissionWorld::read_original(&c,&grid)?;
++    // MissionWorld has already validated the zero count. Materialize the
++    // missing list in the working copy only, so placement, undo and save use
++    // the same code as for normal maps.
++    let object_name = format!("{}.objects", grid.name);
++    let bytes = if !c.entries.iter().any(|e| e.name.eq_ignore_ascii_case(&object_name)) {
++        hpfs::add_script_members(&bytes, &key(&grid,"header"),
++            &BTreeMap::from([(key(&grid,"objects"), Vec::new())]))?
++    } else { bytes };
+     super::scene::SceneSession::open(&bytes,mission.clone(),&grid)?;
+     let team_mask=c.get(&format!("{}.otplayers",grid.name)).ok()
+         .filter(|m|m.len()==6 && m.starts_with(b"OTP1")).map_or(0,|m|m[5]);
+@@ -399,6 +407,8 @@
+ pub struct Proposal{ pub state:State, pub selected:Option<u16> }
+ pub struct Workspace{
+     original:Vec<u8>,
++    // Preserve the on-disk bytes for conflict detection and saves after undo.
++    empty_source:Option<Vec<u8>>,
+     pub state:State,
+     undo:Vec<Vec<u8>>,
+     redo:Vec<Vec<u8>>,
+@@ -409,7 +419,10 @@
+ impl Workspace{
+     pub fn open(raw:Vec<u8>)->crate::Result<Self>{
+         let state=decode(raw.clone())?;
+-        Ok(Self{original:raw,state,undo:Vec::new(),redo:Vec::new()})
++        let (original,empty_source) = if state.bytes != raw {
++            (state.bytes.clone(), Some(raw))
++        } else { (raw, None) };
++        Ok(Self{original,empty_source,state,undo:Vec::new(),redo:Vec::new()})
+     }
+     /// Re-decode the working bytes, including unsaved edits, after late language detection.
+     pub fn refresh_encoding(&mut self)->crate::Result<bool>{
+@@ -547,7 +560,7 @@
+             changes.iter().any(|(k,v)|written.files.get(k).map(|r|&r.data)!=Some(v)){
+             return Err("Niezgodność danych po edycji mapy".into());
+         }
+-        let next = decode(bytes)?;
++        let next = decode_as(bytes, self.state.polish)?;
+         // Preserve old maps and allow incremental repairs in either order.
+         let risks = Self::equipment_overflows(&next.mission);
+         if !risks.is_empty() {
+@@ -843,7 +856,7 @@
+             if !crate::gameplay::editor_can_move(&s.grid,&expected,lib,i,cell){return Err(format!("Mur: pole {},{} zajęte lub nieodpowiednie; nic nie zmieniono",cell[0],cell[1]).into());}
+             recs.push(r);added+=1;
+         }
+-        if added==0{return decode(s.bytes.clone());}
++        if added==0{return decode_as(s.bytes.clone(),s.polish);}
+         refresh_sounds(s,&a,&mut expected,added)?;
+         let mut old=s.mission.clone();old.refresh_walls(lib,s.grid.side);
+         let mut refreshed=expected.clone();refreshed.refresh_walls(lib,s.grid.side);
+@@ -880,7 +893,7 @@
+         let before=data(&archive,&kn)?;
+         let bytes=super::ai_settings::patch(before,&s.mission,player,value)?;
+         let (mask,value_bytes)=self.player_overrides(&archive,player,false)?;
+-        if bytes==before && archive.files.get(&mask).is_some_and(|x|x.data==value_bytes){return decode(s.bytes.clone());}
++        if bytes==before && archive.files.get(&mask).is_some_and(|x|x.data==value_bytes){return decode_as(s.bytes.clone(),s.polish);}
+         let next=self.rewrite(&archive,BTreeMap::from([(kn.clone(),bytes.clone()),(mask.clone(),value_bytes)]))?;
+         let checked=hpfs::read(&next.bytes)?;
+         if data(&checked,&kn)?!=bytes.as_slice()||
+@@ -903,7 +916,7 @@
+         if !(1..=8).contains(&player)||!self.state.mission.kingdoms.get(player as usize-1).is_some_and(|k|k.active){return Err("Wybierz aktywne królestwo".into());}
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         let changes=super::technology::changes(&archive,&s.grid,&s.mission,player,lists)?;
+-        if changes.is_empty(){return decode(s.bytes.clone());}
++        if changes.is_empty(){return decode_as(s.bytes.clone(),s.polish);}
+         let next=self.rewrite(&archive,changes.clone())?;
+         let check=hpfs::read(&next.bytes)?;
+         if next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+@@ -1042,6 +1055,9 @@
+         Ok(lists)
+     }
+     pub fn propose_dialogue_edit(&self,name:&str,index:u16,change:&super::conversations::PhraseEdit)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_dialogue_edit_in_document(name, index, change))
++    }
++    fn propose_dialogue_edit_in_document(&self,name:&str,index:u16,change:&super::conversations::PhraseEdit)->crate::Result<State>{
+         use super::conversations::PhraseEdit;
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;let k=key(&s.grid,"conv");
+         if s.mission.conversation_error.is_some(){return Err("Nie można zmieniać uszkodzonych rozmów".into());}
+@@ -1069,6 +1085,9 @@
+         Ok(next)
+     }
+     pub fn propose_conversation(&self,name:&str,lines:&[super::conversations::Line])->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_conversation_in_document(name, lines))
++    }
++    fn propose_conversation_in_document(&self,name:&str,lines:&[super::conversations::Line])->crate::Result<State>{
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;let k=key(&s.grid,"conv");
+         if s.mission.conversation_error.is_some(){return Err("Nie można zmieniać uszkodzonych rozmów".into());}
+         for line in lines{
+@@ -1184,6 +1203,9 @@
+         Ok(())
+     }
+     pub fn propose_trigger(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_trigger_in_document(trigger))
++    }
++    fn propose_trigger_in_document(&self,trigger:&super::triggers::Trigger)->crate::Result<State>{
+         self.validate_trigger(trigger)?;
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         use super::triggers;
+@@ -1209,6 +1231,9 @@
+         super::triggers::chain_choices(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+     }
+     pub fn propose_append_trigger_action(&self,rule:&str,action:&super::triggers::TriggerAction)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_append_trigger_action_in_document(rule, action))
++    }
++    fn propose_append_trigger_action_in_document(&self,rule:&str,action:&super::triggers::TriggerAction)->crate::Result<State>{
+         self.validate_trigger(&super::triggers::Trigger{when:super::triggers::TriggerWhen::Start,action:action.clone()})?;
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+@@ -1232,11 +1257,17 @@
+         super::triggers::quest_choices(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+     }
+     pub fn editable_trigger_messages(&self)->crate::Result<Vec<(String,String)>>{
++        crate::assets::with_map_encoding(self.state.polish, || self.editable_trigger_messages_in_document())
++    }
++    fn editable_trigger_messages_in_document(&self)->crate::Result<Vec<(String,String)>>{
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+         super::triggers::editable_messages(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"))
+     }
+     pub fn propose_trigger_message(&self,name:&str,message:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_trigger_message_in_document(name, message))
++    }
++    fn propose_trigger_message_in_document(&self,name:&str,message:&str)->crate::Result<State>{
+         let s=&self.state;let archive=hpfs::read(&s.bytes)?;
+         let member=|suffix:&str|archive.files.get(&key(&s.grid,suffix)).map(|m|m.data.as_slice()).unwrap_or(&[]);
+         let result=super::triggers::edit_message(data(&archive,&key(&s.grid,"header"))?,member("events"),member("actions"),member("rules"),name,message)?;
+@@ -1685,6 +1716,9 @@
+         Ok(names)
+     }
+     pub fn object_identity(&self,id:u16)->crate::Result<super::hero::Identity>{
++        crate::assets::with_map_encoding(self.state.polish, || self.object_identity_in_document(id))
++    }
++    fn object_identity_in_document(&self,id:u16)->crate::Result<super::hero::Identity>{
+         let s=&self.state;let o=&s.mission.objects[object_pos(s,id)?];
+         if !(class::is_unit(o.class)||o.building()||o.item()||o.class==class::RESITEM)||o.flags&(world::FLAG_DYING|world::FLAG_DEAD)!=0{return Err("Wskaż jednostkę, budynek lub przedmiot".into());}
+         let a=hpfs::read(&s.bytes)?;let k=key(&s.grid,"objext");
+@@ -1711,6 +1745,9 @@
+         Ok(())
+     }
+     pub fn propose_identity(&self,id:u16,value:&super::hero::Identity)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_identity_in_document(id, value))
++    }
++    fn propose_identity_in_document(&self,id:u16,value:&super::hero::Identity)->crate::Result<State>{
+         let old=self.object_identity(id)?;
+         if old.name!=value.name && self.state.mission.objects[object_pos(&self.state,id)?].flags&world::FLAG_CARRIED!=0{
+             self.validate_carried_names(&[id],Some(&value.name))?;
+@@ -1941,7 +1978,7 @@
+         }
+         Ok(next)
+     }
+-    pub fn loaded_hash(&self)->blake3::Hash{blake3::hash(&self.original)}
++    pub fn loaded_hash(&self)->blake3::Hash{blake3::hash(self.empty_source.as_ref().unwrap_or(&self.original))}
+     pub fn save_as(&self,path:&Path)->crate::Result<()>{self.save_document(path,None).map(|_|())}
+     pub fn save_document(&self,path:&Path,replace:Option<blake3::Hash>)->crate::Result<blake3::Hash>{
+         let expected=&self.state;
+@@ -1957,7 +1994,8 @@
+         // Do not gratuitously add OpenTzar-only metadata to a native map.
+         // Existing manifests and actual mod dependencies remain preserved.
+         let bytes = if classic && empty.is_empty() && !already {
+-            expected.bytes.clone()
++            self.empty_source.as_ref().filter(|_| expected.bytes == self.original)
++                .unwrap_or(&expected.bytes).clone()
+         } else { hpfs::set_root_member(&expected.bytes, world::wmp_compat::MEMBER, manifest)? };
+         let verify=|b:&[u8]|{
+             let checked=decode_as(b.to_vec(),expected.polish).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e.to_string()))?;
+@@ -3040,6 +3078,11 @@
+         let paths=c.entries.iter().map(|e|normalized(&e.name)).collect::<std::collections::BTreeSet<_>>();
+         let mut ids=std::collections::BTreeSet::new();
+         let mut out=vec![];
++        if m.objects.iter().any(|o| o.civilization > 3)
++            || m.kingdoms.iter().any(|k| k.active && k.civilization > 3)
++            || m.script.actions.iter().any(|a| matches!(&a.value, crate::script::Action::Spawn{civilization,..} if *civilization > 3)) {
++            out.push("Mapa zawiera nację spoza trzech oryginalnych. Użyj edytora OpenTzara. Oryginalny TzarEdit może przerwać wczytywanie lub uszkodzić zapis.".to_owned());
++        }
+         for (key, sum) in Self::equipment_overflows(m) {
+             out.push(Self::overflow_message(key, sum));
+         }
+@@ -3165,6 +3208,9 @@
+         out.sort();out.dedup();Ok(out)
+     }
+     pub fn propose_advanced(&self,name:&str,condition:&str,steps:Option<&[super::triggers::advanced::Step]>)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_advanced_in_document(name, condition, steps))
++    }
++    fn propose_advanced_in_document(&self,name:&str,condition:&str,steps:Option<&[super::triggers::advanced::Step]>)->crate::Result<State>{
+         use super::triggers::{Members,advanced::{self,Step}};
+         let s=&self.state;
+         for step in steps.unwrap_or_default(){
+@@ -3222,6 +3268,9 @@
+ 
+ impl Workspace{
+     pub fn map_labels(&self)->crate::Result<(String,String)>{
++        crate::assets::with_map_encoding(self.state.polish, || self.map_labels_in_document())
++    }
++    fn map_labels_in_document(&self)->crate::Result<(String,String)>{
+         use crate::assets::map_text;
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;
+         let h=data(&a,&key(&s.grid,"header"))?;
+@@ -3230,6 +3279,9 @@
+         Ok((map_text(title.split(|&v|v==0).next().unwrap()).trim().to_owned(),map_text(d).trim_end_matches('\0').to_string()))
+     }
+     pub fn propose_labels(&self,player:Option<u8>,first:&str,second:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_labels_in_document(player,first,second))
++    }
++    fn propose_labels_in_document(&self,player:Option<u8>,first:&str,second:&str)->crate::Result<State>{
+         fn encode(v:&str,max:usize)->crate::Result<Vec<u8>>{
+             let mut b=crate::assets::map_bytes(v);
+             if v.contains('\0')||b.len()>max||crate::assets::map_text(&b)!=v{return Err(format!("Nieobsługiwane znaki lub przekroczono limit {max} bajtów").into())}
+@@ -3479,6 +3531,9 @@
+         self.rewrite_trigger(&a,super::triggers::full_edit::edit_event(self.parts(&a),name,v,&ids,self.state.grid.side)?)
+     }
+     pub fn propose_full_action(&self,name:&str,v:crate::script::Action)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_full_action_in_document(name, v))
++    }
++    fn propose_full_action_in_document(&self,name:&str,v:crate::script::Action)->crate::Result<State>{
+         let a=hpfs::read(&self.state.bytes)?;
+         let ids=self.state.mission.objects.iter().map(|o|o.id).collect();
+         if let crate::script::Action::Conversation(n)=&v && !self.state.mission.conversations.iter().any(|c|c.name.eq_ignore_ascii_case(n)){return Err("Brak rozmowy na mapie".into())}
+@@ -3508,11 +3563,17 @@
+ pub struct ScrollSettings{pub text:String,pub image:String,pub sound:String,pub music:String,pub time:Option<u32>,pub close:bool}
+ impl Workspace {
+     pub fn scroll_settings(&self,id:u16)->crate::Result<ScrollSettings>{
++        crate::assets::with_map_encoding(self.state.polish, || self.scroll_settings_in_document(id))
++    }
++    fn scroll_settings_in_document(&self,id:u16)->crate::Result<ScrollSettings>{
+         let o=&self.state.mission.objects[object_pos(&self.state,id)?];if o.class!=class::ITEM_SCROLL||o.data.len()<0x528{return Err("Wybierz zwój z kompletnym rekordem".into())}
+         let string=|from:usize,to:usize|crate::assets::map_text(o.data[from..to].split(|b|*b==0).next().unwrap_or(&[]));
+         Ok(ScrollSettings{text:string(0x60,0x460),image:string(0x460,0x4a0),sound:string(0x4a0,0x4e0),music:string(0x4e0,0x520),time:if o.dword(0x520)==u32::MAX{None}else{Some(o.dword(0x520))},close:o.dword(0x524)!=0})
+     }
+     pub fn propose_scroll(&self,id:u16,v:&ScrollSettings)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_scroll_in_document(id, v))
++    }
++    fn propose_scroll_in_document(&self,id:u16,v:&ScrollSettings)->crate::Result<State>{
+         self.scroll_settings(id)?;let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"objects");let h=data(&a,&key(&self.state.grid,"header"))?;let mut records=records::decode(data(&a,&k)?,h)?;
+         let idx=object_pos(&self.state,id)?;let rec=records.get_mut(idx).ok_or("Brak rekordu zwoju")?;if rec.id()?!=id||rec.class()?!=class::ITEM_SCROLL||rec.payload.len()<0x528{return Err("Niezgodny rekord zwoju".into())};
+         let assets=self.story_assets()?;for (n,l) in [(&v.image,&assets[0]),(&v.sound,&assets[1]),(&v.music,&assets[2])]{if !n.is_empty()&&!l.contains(n){return Err("Brak zasobu w mapie".into())}}
+@@ -3559,6 +3620,9 @@
+ pub struct TranslationPack{pub version:u32,pub entries:Vec<TextEntry>}
+ impl Workspace{
+     pub fn translation_pack(&self)->crate::Result<TranslationPack>{
++        crate::assets::with_map_encoding(self.state.polish, || self.translation_pack_in_document())
++    }
++    fn translation_pack_in_document(&self)->crate::Result<TranslationPack>{
+         use crate::script::Action;let mut entries=Vec::new();let mut push=|key,source:String|entries.push(TextEntry{key,translation:source.clone(),source});
+         let (title,desc)=self.map_labels()?;push(TextKey::MapTitle,title);push(TextKey::MapDescription,desc);push(TextKey::MapAuthor,self.map_author()?);
+         let a=hpfs::read(&self.state.bytes)?;let member=key(&self.state.grid,"defeat.messages");if let Some(raw)=a.files.get(&member){for (i,(_,text)) in defeat_ranges(&raw.data)?.into_iter().enumerate(){push(TextKey::Defeat{owner:i as u8+1},text);}}
+@@ -3578,6 +3642,9 @@
+         Ok(TranslationPack{version:1,entries})
+     }
+     pub fn propose_translation_pack(&self,p:&TranslationPack)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_translation_pack_in_document(p))
++    }
++    fn propose_translation_pack_in_document(&self,p:&TranslationPack)->crate::Result<State>{
+         let current=self.translation_pack()?;if p.version!=1||p.entries.len()!=current.entries.len(){return Err("Pakiet tłumaczeń nie pasuje do tej wersji mapy".into())}
+         let mut changes=BTreeMap::new();for entry in &p.entries{if changes.insert(entry.key.clone(),entry).is_some(){return Err("Powtórzony klucz tłumaczenia".into())}}
+         for e in &current.entries{if !changes.get(&e.key).is_some_and(|n|n.source==e.source){return Err("Zmieniony tekst źródłowy, nieznany klucz lub inna mapa".into())}}
+@@ -3601,8 +3668,14 @@
+ impl Workspace{
+     /// Original e1misja.wmp header stores "Autor nieznany" at 0x96, between
+     /// the documented title and terrain-name fields. Fixed 64-byte slot.
+-    pub fn map_author(&self)->crate::Result<String>{let a=hpfs::read(&self.state.bytes)?;let h=data(&a,&key(&self.state.grid,"header"))?;let field=h.get(0x96..0xd6).ok_or("Brak pola autora mapy")?;Ok(crate::assets::map_text(field.split(|b|*b==0).next().unwrap_or(&[])))}
++    pub fn map_author(&self)->crate::Result<String>{
++        crate::assets::with_map_encoding(self.state.polish, || self.map_author_in_document())
++    }
++    fn map_author_in_document(&self)->crate::Result<String>{let a=hpfs::read(&self.state.bytes)?;let h=data(&a,&key(&self.state.grid,"header"))?;let field=h.get(0x96..0xd6).ok_or("Brak pola autora mapy")?;Ok(crate::assets::map_text(field.split(|b|*b==0).next().unwrap_or(&[])))}
+     pub fn propose_map_author(&self,name:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_map_author_in_document(name))
++    }
++    fn propose_map_author_in_document(&self,name:&str)->crate::Result<State>{
+         let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"header");let mut h=data(&a,&k)?.to_vec();let b=crate::assets::map_bytes(name);
+         if b.len()>63||name.contains('\0')||crate::assets::map_text(&b)!=name{return Err("Autor: do 63 bajtów w kodowaniu Tzara".into())}
+         let field=h.get_mut(0x96..0xd6).ok_or("Brak pola autora mapy")?;field.fill(0);field[..b.len()].copy_from_slice(&b);self.rewrite(&a,BTreeMap::from([(k,h)]))
+@@ -3821,10 +3894,16 @@
+ }
+ impl Workspace{
+     pub fn propose_defeat_message(&self,owner:u8,value:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_defeat_message_in_document(owner, value))
++    }
++    fn propose_defeat_message_in_document(&self,owner:u8,value:&str)->crate::Result<State>{
+         if !(1..=8).contains(&owner)||value.len()>1000||value.contains('\0'){return Err("Nieprawidłowy tekst porażki".into())}
+         let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"defeat.messages");let mut raw=data(&a,&k)?.to_vec();let fields=defeat_ranges(&raw)?;let b=crate::assets::map_bytes(value);if crate::assets::map_text(&b)!=value{return Err("Tekst poza kodowaniem gry".into())}raw.splice(fields[owner as usize-1].0.clone(),b);let next=self.rewrite(&a,BTreeMap::from([(k,raw)]))?;if next.mission.script.defeat[owner as usize-1].as_deref().unwrap_or("")!=value{return Err("Niezgodność komunikatu porażki".into())}Ok(next)
+     }
+     pub fn propose_scroll_text(&self,id:u16,value:&str)->crate::Result<State>{
++        crate::assets::with_map_encoding(self.state.polish, || self.propose_scroll_text_in_document(id, value))
++    }
++    fn propose_scroll_text_in_document(&self,id:u16,value:&str)->crate::Result<State>{
+         self.scroll_settings(id)?;let a=hpfs::read(&self.state.bytes)?;let k=key(&self.state.grid,"objects");let h=data(&a,&key(&self.state.grid,"header"))?;let mut recs=records::decode(data(&a,&k)?,h)?;
+         let idx=object_pos(&self.state,id)?;let r=&mut recs[idx];let b=crate::assets::map_bytes(value);if value.contains('\0')||b.len()>=1024||crate::assets::map_text(&b)!=value{return Err("Tekst zwoju do 1023 bajtów w kodowaniu gry".into())}r.payload[0x60..0x460].fill(0);r.payload[0x60..0x60+b.len()].copy_from_slice(&b);let(raw,header)=records::encode(&recs,h)?;if header!=h{return Err("Zmiana nagłówka".into())}self.rewrite(&a,BTreeMap::from([(k,raw)]))
+     }
+@@ -4336,3 +4415,201 @@
+         });
+     }
+ }
++
++#[cfg(test)]
++mod editor_test27 {
++    use super::*;
++    #[test]
++    fn edit_uses_open_document_language() {
++        use crate::assets::{polish_map, with_map_encoding};
++        let mut w = with_map_encoding(true, || {
++            let raw = super::super::newmap::create(64, "grass").unwrap();
++            let mut w = Workspace::open(raw).unwrap();
++            let chat = crate::script::Action::Chat("Łódź i Żółw".into());
++            w.commit(w.propose_full_action("ot_test27", chat).unwrap());
++            w
++        });
++        with_map_encoding(false, || {
++            let next = w.propose_labels(None, "TEST027", "").unwrap();
++            assert_eq!(next.mission.script, w.state.mission.script);
++            w.commit(next);
++            w.commit(w.propose_labels(None, "Łąka", "Żółw").unwrap());
++            assert_eq!(w.map_labels().unwrap(), ("Łąka".into(), "Żółw".into()));
++            w.commit(w.propose_labels(Some(1), "Śląsk", "Łukasz").unwrap());
++            assert_eq!(w.state.mission.kingdoms[0].name, "Śląsk");
++            assert!(!polish_map());
++        });
++    }
++    fn without_objects(count:u32)->Vec<u8> {
++        let map=super::super::newmap::create(128,"grass").unwrap();
++        let mut files=BTreeMap::new();
++        for (key,member) in hpfs::read(&map).unwrap().files {
++            let name=String::from_utf8(key[5..].to_vec()).unwrap();
++            if !name.ends_with(".objects"){files.insert(name,member.data);}
++        }
++        files.get_mut("opentzar.header").unwrap()[8..12].copy_from_slice(&count.to_le_bytes());
++        hpfs::create_maps(&files).unwrap()
++    }
++    #[test]
++    fn omitted_empty_list_roundtrip() {
++        let raw=without_objects(0);
++        let mut w=Workspace::open(raw.clone()).unwrap();
++        assert_eq!(w.loaded_hash(),blake3::hash(&raw));
++        assert!(w.state.mission.objects.is_empty());
++        let next=w.propose_labels(None,"Test 27","").unwrap();
++        w.commit(next);
++        w.commit_undo(w.undo_preview().unwrap().unwrap());
++        let dir=std::env::temp_dir().join(format!("ot27-{}",std::process::id()));
++        std::fs::create_dir(&dir).unwrap();
++        let file=dir.join("empty.wmp");
++        w.save_as(&file).unwrap();
++        assert_eq!(std::fs::read(&file).unwrap(),raw);
++        assert!(w.save_document(&file,Some(blake3::hash(b"changed"))).is_err());
++        assert_eq!(std::fs::read(&file).unwrap(),raw);
++        std::fs::remove_file(file).unwrap();
++        std::fs::remove_dir(dir).unwrap();
++    }
++    #[test]
++    fn missing_nonempty_list_still_fails() {
++        assert!(Workspace::open(without_objects(1)).is_err());
++        let bad=BTreeMap::from([(b"maps/opentzar.objects".to_vec(),vec![1])]);
++        assert!(hpfs::add_script_members(&without_objects(0),b"maps/opentzar.header",&bad).is_err());
++    }
++    #[test]
++    fn native_prologue_and_script_survive_save() {
++        use super::super::triggers::{Trigger,TriggerAction,TriggerWhen};
++        for side in super::super::newmap::SIZES {
++            let input=super::super::newmap::create(side,"grass").unwrap();
++            let w=Workspace::open(input).unwrap();
++            let next=w.propose_trigger(&Trigger{when:TriggerWhen::Start,action:TriggerAction::AddQuest("Test".into())}).unwrap();
++            assert_eq!(&next.bytes[12..32],b"\xff\xff\xff\xff\0\0\0\0[MAP\x08\0\0\0\x01\0\0\0");
++            let a=hpfs::read(&next.bytes).unwrap();
++            assert_eq!(a.files[b"maps/opentzar.header".as_slice()].data[306],7);
++            assert_eq!(next.mission.script.rules.len(),1);
++        }
++    }
++    #[test]
++    fn legacy_mod_warning_keeps_source() {
++        let raw=include_bytes!("fixtures/legacy-scenario-v0.wmp");
++        let w=Workspace::open(raw.to_vec()).unwrap();
++        assert!(w.audit_editor(None).unwrap().iter().any(|x|x.contains("oryginalnych")));
++        assert_eq!(&w.state.bytes[..],&raw[..]);
++    }
++}
++
++#[cfg(test)]
++mod editor_test28 {
++    use super::*;
++    use crate::assets::with_map_encoding;
++    use super::super::{newmap, triggers::{Trigger, TriggerAction, TriggerWhen}};
++
++    fn document() -> Workspace {
++        Workspace::open(newmap::create(64, "grass").unwrap()).unwrap()
++    }
++
++    #[test]
++    fn author_uses_document_codepage() {
++        let mut w = with_map_encoding(true, document);
++        let expected = with_map_encoding(true, || w.propose_map_author("Łucja Żółć").unwrap());
++        with_map_encoding(false, || {
++            w.commit(w.propose_map_author("Łucja Żółć").unwrap());
++            assert_eq!(w.map_author().unwrap(), "Łucja Żółć");
++        });
++        assert!(w.state.bytes == expected.bytes, "incorrect author encoding");
++        assert_eq!(with_map_encoding(false, || w.map_author().unwrap()), "Łucja Żółć");
++    }
++
++    #[test]
++    fn identity_uses_document_codepage() {
++        let raw = include_bytes!("fixtures/legacy-scenario-v0.wmp");
++        let mut w = with_map_encoding(true, || Workspace::open(raw.to_vec()).unwrap());
++        let id = w.state.mission.objects[0].id;
++        let mut hero = with_map_encoding(true, || w.object_identity(id).unwrap());
++        hero.name = "Żółw".into();
++        with_map_encoding(true, || w.commit(w.propose_identity(id, &hero).unwrap()));
++        assert_eq!(with_map_encoding(false, || w.object_identity(id).unwrap()), hero);
++        hero.name = "Łowca".into();
++        hero.subtitle = "Świt nad Łyną".into();
++        with_map_encoding(false, || {
++            w.commit(w.propose_identity(id, &hero).unwrap());
++            assert_eq!(w.object_identity(id).unwrap(), hero);
++        });
++        assert_eq!(w.staged().unwrap().state.mission.objects[0].name, hero.name);
++    }
++
++    #[test]
++    fn quest_uses_document_codepage() {
++        let mut w = with_map_encoding(true, document);
++        let quest = Trigger {when: TriggerWhen::Start, action: TriggerAction::AddQuest("Znajdź łódź".into())};
++        let expected = with_map_encoding(true, || w.propose_trigger(&quest).unwrap());
++        with_map_encoding(false, || w.commit(w.propose_trigger(&quest).unwrap()));
++        assert!(w.state.bytes == expected.bytes, "incorrect quest encoding");
++        assert!(matches!(&w.staged().unwrap().state.mission.script.actions[0].value,
++            crate::script::Action::AddQuest{text, ..} if text=="Znajdź łódź"));
++    }
++
++    #[test]
++    fn victory_limits_survive_editor_and_loader() {
++        use crate::world::GameRules;
++        let mut w = document();
++        for (kind, step, count) in [(2, 30, 6), (3, 200, 10)] {
++            for i in 1..=count {
++                let limit = step * i;
++                w.commit(w.propose_game_option(2, kind, limit).unwrap());
++                let reopened = w.staged().unwrap();
++                let a = hpfs::read(&reopened.state.bytes).unwrap();
++                let h = data(&a, &key(&w.state.grid, "header")).unwrap();
++                let opts = GameRules::from_header(h);
++                let mut m = reopened.mission();
++                let setup = world::GameSetup {human:Some(0), options:Some(opts), ..Default::default()};
++                crate::game::apply_saved_setup(&mut m, &setup, &[]);
++                assert_eq!((m.game_rules.victory, m.game_rules.victory_limit), (kind as usize, limit));
++            }
++        }
++        let prior = w.state.bytes.clone();
++        for (kind, limit) in [(2, 0), (2, 17), (2, 210), (3, 1), (3, 2200)] {
++            assert!(w.propose_game_option(2, kind, limit).is_err());
++        }
++        assert_eq!(w.state.bytes, prior);
++    }
++
++    #[test]
++    fn kingdom_settings_reach_map_defaults() {
++        with_map_encoding(true, || {
++            let mut w = document();
++            let quantities = std::array::from_fn(|p| [101 + p as u32, 205, 309, 407]);
++            w.commit(w.propose_resources(quantities).unwrap());
++            w.commit(w.propose_labels(Some(1), "Żuławy", "Łucja").unwrap());
++            let mut ai = w.ai_settings(2).unwrap();
++            ai.computer = true;
++            ai.mode = 1;
++            ai.script = "random.ais".into();
++            w.commit(w.propose_ai(2, &ai).unwrap());
++            let mut lists = w.technology_lists().unwrap();
++            lists[1][0].push("peon".into());
++            w.commit(w.propose_technology(1, &lists).unwrap());
++            let mut settings = w.scenario_settings().unwrap();
++            settings.population = 347;
++            settings.no_fog = true;
++            settings.explored = true;
++            w.commit(w.propose_scenario_settings(settings).unwrap());
++            let w = w.staged().unwrap();
++            let c = Container::from_bytes(w.state.bytes.clone()).unwrap();
++            let mask = c.get(&format!("{}.otplayers", w.state.grid.name)).unwrap();
++            let mut m = MissionWorld::read_original(&c, &w.state.grid).unwrap();
++            let setup = world::GameSetup {human:Some(0), options:Some(m.game_rules.clone()), ..Default::default()};
++            crate::game::apply_saved_setup(&mut m, &setup, &mask);
++            m.apply_loader_rules();
++            assert_eq!(m.kingdoms[0].name, "Żuławy");
++            assert_eq!(m.kingdoms[0].leader, "Łucja");
++            assert_eq!(m.kingdoms[1].ai_mode, 1);
++            assert_eq!(m.kingdoms[1].ai_script, "random.ais");
++            assert!(m.game_rules.no_fog && m.game_rules.explored);
++            assert_eq!(m.game_rules.population, 347);
++            assert!(crate::gameplay::forbidden(&m.rules[0], "peon"));
++            for (p, k) in m.kingdoms.iter().enumerate() {
++                assert_eq!(k.resources, quantities[p]);
++            }
++        });
++    }
++}
