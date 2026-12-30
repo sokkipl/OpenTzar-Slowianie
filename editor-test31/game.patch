@@ -1,0 +1,140 @@
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -567,4 +567,8 @@
+     #[serde(default)]
+     pub campaign: bool,
++    /// Used only when a newly opened mission receives incoming heroes.
++    /// Loading an existing save never repeats the transition.
++    #[serde(skip)]
++    pub campaign_v101: bool,
+     /// Housing set by `@setpoplimit` (kingdom +0x60), and the housing of the
+     /// completed buildings at that moment: later ones add and take from it.
+--- a/src/scenario.rs
++++ b/src/scenario.rs
+@@ -248,4 +248,23 @@
+         }
+     }
++    /// Recognize the Polish 1.01 campaign by its two small manifests.
++    /// The name alone also identifies unrelated editions and custom WCMs.
++    /// A renamed copy or one with an edited mission retains this profile.
++    pub(crate) fn for_game(&self) -> Result<(Container, bool)> {
++        let Some(nested) = &self.nested else {
++            return self.container().map(|map| (map, false));
++        };
++        let outer = Container::open(&self.file)?;
++        let matches = |name: &str, size: usize, crc: u32| {
++            outer.entries.iter().any(|e| {
++                e.size == size && e.name.replace('\\', "/").eq_ignore_ascii_case(name)
++                    && outer.read(e.inode).is_ok_and(|b| crc32fast::hash(&b) == crc)
++            })
++        };
++        let classic = matches("maps/maps.ini", 197, 0x45a0_e994)
++            && matches("maps/campaign description.ini", 195, 0x9ff4_fd60);
++        Ok((outer.open_nested(nested)?, classic))
++    }
++
+     pub fn grid(&self) -> Result<MapGrid> {
+         MapGrid::read(&self.container()?, &self.header)
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -72,7 +72,8 @@
+     match (selection, scenario) {
+         (Selection::Scenario { .. }, Some(m)) => {
+-            let c = m.container()?;
++            let (c, classic) = m.for_game()?;
+             let grid = MapGrid::read(&c, &m.header)?;
+             let mut mission = MissionWorld::read(&c, &grid)?;
++            mission.campaign_v101 = classic;
+             correct_installed_map(&mut mission, &m.id, m.nested.as_deref(), &grid.name);
+             let (no_fog, explored) = (mission.game_rules.no_fog, mission.game_rules.explored);
+--- a/src/gameplay/scripting.rs
++++ b/src/gameplay/scripting.rs
+@@ -1808,6 +1808,16 @@
+         o.name.clone_from(&hero.name);
+         o.subtitle.clone_from(&hero.subtitle);
+-        o.max_health = hero.max_health.max(1);
+-        o.health = hero.health.clamp(1, o.max_health);
++        if m.campaign && m.campaign_v101 {
++            // Polish 1.01: the active object's destination limit is kept.
++            // 0x501a5a scales its health, 0x43fd50 then heals up to 9999.
++            let cap = o.max_health.max(1);
++            let scaled = u32::from(cap) * u32::from(hero.health)
++                / u32::from(hero.max_health.max(1));
++            o.max_health = cap;
++            o.health = (scaled + 9999).min(u32::from(cap)) as u16;
++        } else {
++            o.max_health = hero.max_health.max(1);
++            o.health = hero.health.clamp(1, o.max_health);
++        }
+         if hero.promoted {
+             // vt+0x12c (0x506d60) on an object that has its name.
+--- a/src/gameplay/formation_drill_tests.rs
++++ b/src/gameplay/formation_drill_tests.rs
+@@ -590,2 +590,25 @@
+     }
+ }
++
++#[test]
++fn editor_test31_v101_active_hero_keeps_destination_cap_only_in_campaign() {
++    for (campaign, classic, cap, expected) in [
++        (false, true, 150, (77, 333)),
++        (true, false, 150, (77, 333)),
++        (true, true, 150, (150, 150)),
++        (true, true, 20000, (14623, 20000)),
++    ] {
++        let (_,lib,mut m,_,mut sim) = magic165_fixture(3,class::MAGE);
++        m.campaign = campaign;
++        m.campaign_v101 = classic;
++        m.objects[0].flags |= world::FLAG_CARRIED;
++        m.objects[0].name = "Łowca".into();
++        m.objects[0].max_health = cap;
++        let h = Hero {name:"łowca".into(), subtitle:"Straż".into(), health:77,
++            max_health:333, level:2, promoted:false};
++        restore_heroes(&mut sim, &mut m, &lib, &[h]);
++        assert_eq!((m.objects[0].health,m.objects[0].max_health), expected);
++        assert_eq!(m.objects[0].subtitle,"Straż");
++        assert_eq!((sim.objects[0].level,sim.objects[0].xp),(2,0));
++    }
++}
+--- a/src/lang/missions.rs
++++ b/src/lang/missions.rs
+@@ -314,4 +314,23 @@
+ 
+     #[test]
++    fn editor_test31_matew_survives_load_resume_and_language_changes() {
++        let mut world = MissionWorld::default();
++        let mut woodcutter = crate::world::MapObject::default();
++        woodcutter.name = "Matew".into();
++        world.objects.push(woodcutter);
++        for (lang, expected) in [
++            (Language::Polish, "Matew"),
++            (Language::Polish, "Matew"),
++            (Language::English, "Matthew"),
++            (Language::Polish, "Matew"),
++            (Language::Italian, "Matteo"),
++            (Language::Polish, "Matew"),
++        ] {
++            localize_mission(&mut world, lang);
++            assert_eq!(world.objects[0].name, expected);
++        }
++    }
++
++    #[test]
+     fn a_hero_of_the_game_keeps_the_name_heroes_ini_gave() {
+         // «Lancelot» is Arthur's knight in the Italian campaign and also the
+--- a/languages/pl/missions/burden_of_the_crown.txt
++++ b/languages/pl/missions/burden_of_the_crown.txt
+@@ -960,5 +960,5 @@
+ 
+ it: Matteo
+-pl: Matthew
++pl: Matew
+ 
+ it: Il Male è sempre esistito. E non si è mai stancato di tentare di impadronirsi del mondo degli uomini. Invisibile e insidioso, ha conquistato il cuore degli uomini, trasformando i più coraggiosi in codardi. E i giusti in tiranni. Durante una delle ultime guerre, durata centinaia di anni, la forza disumana fu sul punto di vincere. Poi, quando tutto sembrava perduto, nacque un grande mago. Con l'aiuto del suo immenso potere l'uomo riuscì a salvare il suo mondo, sacrificando molte vite lungo il cammino.\nMa il Grande Mago era già vecchio e i suoi giorni in questo mondo erano contati. Mise tutto il potere che gli restava nella creazione di una sfera di cristallo. Poi affidò la Sfera ai re di Keanor, perché con il suo aiuto potessero tenere il Male lontano dal mondo degli uomini.\nPassarono migliaia di anni e nacque un altro grande mago. Il suo cuore, però, era marcio. Rubò la Sfera dal castello di Keanor, sperando di servirsene per conquistare il mondo. I maghi fedeli al re non erano abbastanza forti per recuperare la Sfera, ma riuscirono a maledire il mago malvagio: si sarebbe tramutato in pietra nel momento stesso in cui avesse tentato di usare i poteri della Sfera. Né del mago né della Sfera si seppe più nulla.\nCiò significava, però, che non restava più nulla a impedire al Male di entrare nel mondo. Molti morirono cercando la Sfera perduta. Ma non la cercavano solo gli uomini buoni. Lo stesso Signore del Male mandò i suoi messia a trovare la Sfera e a portargliela. Seguirono guerre, una più terribile dell'altra. Non passò molto tempo prima che il mondo fosse conquistato da tiranni e da sovrani senza onore. Il loro cuore e la loro mente erano schiavi del Male, e ne erano i servi più fedeli.\nDopo anni di guerre devastanti, la terra di Keana si sottomise infine agli eserciti di Borgh, il più spietato dei sovrani che avesse mai calcato la terra. In una delle ultime battaglie, la battaglia di Keanor, cadde lo stesso re Roan. Ma il re aveva un figlio, ancora in fasce. L'ultimo mago superstite del re, il vecchio Ghiron, riuscì a fuggire di nascosto dalle rovine di Keanor con l'erede. Dopo un faticoso viaggio di molti giorni, Ghiron giunse in un villaggio isolato. Lasciò il piccolo Sartor sulla soglia della casa di un povero contadino. Poi se ne andò...
+@@ -1035,5 +1035,5 @@
+ 
+ it: Ciao, Matteo. Che cosa ci fai qui? Credevo che stessi aiutando tuo padre a riparare il tetto della fattoria.
+-pl: Cześć, Matthew. Co tu robisz? Myślałem, że pomagasz ojcu naprawiać dach w gospodarstwie.
++pl: Cześć, Matew. Co tu robisz? Myślałem, że pomagasz ojcu naprawiać dach w gospodarstwie.
+ 
+ it: Sartor, sbrigati! Mi manda tuo zio Brian. Voleva parlarti. Devi andare.
