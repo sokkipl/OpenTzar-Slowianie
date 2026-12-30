@@ -1,0 +1,16 @@
+{
+  "src/hud.rs": "348f39230e1a5e7ac0e688047d0bad2d24320a1fc438e6e4d5569a3bf4f62aae",
+  "src/world.rs": "5df0ed3c95193c01d02fe9e26db4ba2aa1f50a34ce02726c4657eb72bf32c180",
+  "src/assets.rs": "4ea60893997edac92bde04e2cdc458a85a77163f7ba5656ba7334ba30fed1e8d",
+  "src/lib.rs": "9d3dd31960b1684f9803452f0f103ac43f854e7f94e97a91c6d2ae4f24eb7809",
+  "src/simulation.rs": "e0732fdd210431201b4af921bd33a7a7ca4f9e010edb87d1344961c8343e2424",
+  "src/selection.rs": "c169ac76d1bbf437e8a5770cba0b05aed84d0e9373c364645d22fe542f4a88d7",
+  "src/gameplay.rs": "8e982895ece5533e02090b4f8aee33928764cc30fdac03a5f6791ec90349e452",
+  "src/siege.rs": "74900a459bdfb46513caba8a00167bb39a18df402e4bcd9ee719457d79f1fdb3",
+  "src/frontend/effects.rs": "abd03f06f26ab643439cf63586ec19e0ae1bf14ae1fbd99a49662fdcae40dc8d",
+  "src/frontend/scene.rs": "7d0994ab4f0487e0f0a1b07dace8c5b9947b8d9f3faef5b983889eae2d28a657",
+  "src/gameplay/siege_ext.rs": "f96024b5b3d2d3820df3c92b4c8e4f07dc751d84732392ef05958d49d65f1564",
+  "src/gameplay/combat.rs": "92f03da5adca5cd76f85e525807d102514365921d520277f9ca1d0e1454506ef",
+  "src/world/editor_catalog/templates.rs": "0b7ed2c04130257effb31d27dc6000e357a47254b119e0c0f45d54dd9012969f",
+  "src/fleet.rs": null
+}
