@@ -1,0 +1,318 @@
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -45,14 +45,12 @@
+     text
+ }
+ pub(super) fn campaign(d:&Draft)->String{
+-    let mut text=format!("Kontrola zapisu WCM — {}\n",d.validate().err().map(|e|e.to_string()).unwrap_or("OK".into()));
++    let mut text=match d.check_copy(){
++        Err(err)=>format!("Zapis zablokowany — {err}\n"),
++        Ok(w) if !w.is_empty()=>format!("Można zapisać kopię z zachowaniem istniejących przerw w kampanii.\n{}\n",w.join("\n")),
++        Ok(_)=>String::from("Kontrola zapisu WCM — OK\n"),
++    };
+     let targets=d.missions.iter().map(|m|format!("maps/{}.wmp",m.name.to_ascii_lowercase())).collect::<BTreeSet<_>>();
+-    if let Ok(links)=d.links(){
+-        let mut queue=d.missions.iter().enumerate().filter_map(|(i,m)|m.start.then_some(i)).collect::<Vec<_>>();
+-        let mut visited=BTreeSet::new();
+-        while let Some(i)=queue.pop(){if visited.insert(i){queue.extend(links[i].iter().copied())}}
+-        for (i,m) in d.missions.iter().enumerate(){if !visited.contains(&i){let _=writeln!(text,"Brak drogi od startu do misji {}",m.name);}}
+-    }
+     for (i,m) in d.missions.iter().enumerate(){
+         let _=writeln!(text,"\n{}. {}",i+1,m.name);
+         match Workspace::open(m.raw.clone()){
+diff --git a/src/frontend/editor/native_dialog.rs b/src/frontend/editor/native_dialog.rs
+--- a/src/frontend/editor/native_dialog.rs
++++ b/src/frontend/editor/native_dialog.rs
+@@ -1203,11 +1203,17 @@
+                     if dirty&&!super::file_dialog::confirm(owner,"Odrzucić niezapisane zmiany kampanii?"){return Ok(());}
+                     let Some(path)=campaign_file(owner,&folder,false,true)? else{return Ok(());};
+                     require_extension(&path,"wcm")?;
+-                    let next=Draft::open_file(&path)?;d=next;index=0;dirty=false;
++                    let next=Draft::open_file(&path)?;
++                    let warnings=next.route_warnings()?;
++                    if !warnings.is_empty(){
++                        super::file_dialog::info(owner,&format!("Wczytano kampanię z przerwami w przejściach. Sprawdź raport kampanii.\n{}",warnings[0]));
++                    }
++                    d=next;index=0;dirty=false;
+                     if let Some(p)=path.parent(){folder=p.to_path_buf();}
+                 }
+                 CampaignOp::Save=>{
+-                    d.validate()?;
++                    let warnings=d.check_copy()?;
++                    if !warnings.is_empty()&&!super::file_dialog::confirm(owner,&format!("Kopia zachowa przerwy w przejściach z oryginalnego pliku.\n{}\nZapisać kopię?",warnings[0])){return Ok(());}
+                     let Some(path)=campaign_file(owner,&folder,true,true)? else{return Ok(());};
+                     require_extension(&path,"wcm")?;d.save_as(&path)?;dirty=false;
+                     if let Some(p)=path.parent(){folder=p.to_path_buf();}
+diff --git a/src/gameplay/scripting.rs b/src/gameplay/scripting.rs
+--- a/src/gameplay/scripting.rs
++++ b/src/gameplay/scripting.rs
+@@ -746,7 +746,9 @@
+                 let local = self.m.player() as usize;
+                 self.st.kingdoms[local].won = true;
+                 self.end();
+-                self.st.next_map = Some(path);
++                // An empty legacy target still awards victory, but there is
++                // no destination for the Continue button. Keep the script intact.
++                self.st.next_map = (!path.trim().is_empty()).then_some(path);
+             }
+             Action::LockView(time, a) => {
+                 // 0x4bba60: the area's first cell, its object followed
+diff --git a/src/gameplay/scripting_tests.rs b/src/gameplay/scripting_tests.rs
+--- a/src/gameplay/scripting_tests.rs
++++ b/src/gameplay/scripting_tests.rs
+@@ -1038,3 +1038,23 @@
+     ctx.sim.objects[1].holder=None;
+     assert!(!ctx.evaluate(&Event::Entered(item,Holder{by_class:true,class,..Default::default()})));
+ }
++
++#[test]
++#[ignore = "Requires installed original archives"]
++fn legacy_load_map_without_destination_wins_without_continue() {
++    for name in ["", "  ", "MAPS\\Next.wmp"] {
++        let (c, lib, mut m, mut g, mut sim) = setup(1);
++        m.script = Script {
++            actions: vec![named("win", Action::LoadMap(name.into()))],
++            rules: vec![rule("finish", "1", &["win"])],
++            ..Default::default()
++        };
++        let expected = (!name.trim().is_empty()).then_some(name);
++        assert_eq!(crate::gameplay::cheats::next_map(&m), expected);
++        run_ticks(&mut sim, &mut m, &mut g, &lib, &c, 20);
++        let st = &sim.gameplay.script;
++        assert_eq!(st.over.map(|o| o.0), Some(true));
++        assert_eq!(st.next_map.as_deref(), expected);
++        assert!(st.kingdoms[1].won);
++    }
++}
+diff --git a/src/gameplay/cheats.rs b/src/gameplay/cheats.rs
+--- a/src/gameplay/cheats.rs
++++ b/src/gameplay/cheats.rs
+@@ -132,7 +132,7 @@
+ /// The map «next» opens: the first `LoadMap` of the scripts (0x424b7d).
+ pub fn next_map(m: &MissionWorld) -> Option<&str> {
+     m.script.actions.iter().find_map(|a| match &a.value {
+-        crate::script::Action::LoadMap(path) => Some(path.as_str()),
++        crate::script::Action::LoadMap(path) if !path.trim().is_empty() => Some(path.as_str()),
+         _ => None,
+     })
+ }
+diff --git a/src/world/editor_catalog/campaign.rs b/src/world/editor_catalog/campaign.rs
+--- a/src/world/editor_catalog/campaign.rs
++++ b/src/world/editor_catalog/campaign.rs
+@@ -105,27 +105,44 @@
+         inspect(&next)?;
+         m.raw=next;Ok(())
+     }
+-    pub fn links(&self)->Result<Vec<Vec<usize>>>{
++    /// Keep a partial graph for diagnosis. A missing edge must not hide
++    /// valid routes or make unrelated missions impossible to inspect.
++    fn routes(&self)->Result<(Vec<Vec<usize>>,Vec<String>)>{
+         let mut result=Vec::new();
++        let mut warnings=Vec::new();
+         for m in &self.missions{
+             let (_,_,_,links)=m.details()?;
+             let mut found=Vec::new();
+             for link in links{
+                 let target=normalize(&link);
+-                let index=self.missions.iter().position(|m|mission_path(&m.name)==target).ok_or_else(||format!("Misja {}: brak celu przejścia {link}",m.name))?;
+-                if !found.contains(&index){found.push(index);}
++                if let Some(index)=self.missions.iter().position(|m|mission_path(&m.name)==target){
++                    if !found.contains(&index){found.push(index);}
++                }else if link.trim().is_empty(){
++                    warnings.push(format!("Misja {} ma pusty cel przejścia LoadMap.",m.name));
++                }else{
++                    warnings.push(format!("W misji {} brakuje mapy docelowej „{link}”.",m.name));
++                }
+             }
+             result.push(found);
+         }
+-        Ok(result)
+-    }
++        let mut reached=self.missions.iter().enumerate().filter_map(|(i,m)|m.start.then_some(i)).collect::<BTreeSet<_>>();
++        let mut queue=reached.iter().copied().collect::<Vec<_>>();
++        while let Some(i)=queue.pop(){for &j in &result[i]{if reached.insert(j){queue.push(j);}}}
++        for (i,m) in self.missions.iter().enumerate(){
++            if !reached.contains(&i){warnings.push(format!("Brak drogi od startu do misji {}.",m.name));}
++        }
++        Ok((result,warnings))
++    }
++    pub fn route_warnings(&self)->Result<Vec<String>>{Ok(self.routes()?.1)}
++    pub fn links(&self)->Result<Vec<Vec<usize>>>{Ok(self.routes()?.0)}
+     /// Carry-over uses case-insensitive names, not object IDs. Missing
+     /// heroes are warnings: a story can deliberately retire a character.
+     pub fn hero_report(&self)->Result<String>{
+         use std::fmt::Write as _;
+-        let links=self.links()?;
++        let (links,warnings)=self.routes()?;
+         let mut maps=Vec::new();
+         let mut report=String::from("Bohaterowie przenoszeni między misjami\n");
++        for warning in warnings{let _=writeln!(report,"Uwaga! {warning}");}
+         for mission in &self.missions{
+             let w=Workspace::open(mission.raw.clone())?;
+             let mut names:BTreeMap<String,Vec<String>>=BTreeMap::new();
+@@ -156,23 +173,45 @@
+         }
+         Ok(report)
+     }
+-    pub fn validate(&self)->Result<()>{
++    fn validate_structure(&self)->Result<()>{
+         if self.description.trim().is_empty(){return Err("Wpisz tytuł kampanii w pierwszej linii opisu".into());}
+         encoded(&self.description,500)?;
+         if self.missions.is_empty()||self.missions.len()>MAX_MISSIONS||!self.missions.iter().any(|m|m.start){return Err("Wybierz przynajmniej jedną misję początkową".into());}
+         let mut names=BTreeSet::new();
+         if self.missions.iter().any(|m|!triggers::valid_mission_name(&m.name)||!names.insert(m.name.to_ascii_lowercase())){return Err("Powtórzona lub błędna nazwa misji".into());}
+         if self.missions.iter().try_fold(0usize,|n,m|n.checked_add(m.raw.len())).is_none_or(|n|n>MAX_BYTES){return Err("Za duża kampania".into());}
+-        let links=self.links()?;
+-        let mut reached=self.missions.iter().enumerate().filter_map(|(i,m)|m.start.then_some(i)).collect::<BTreeSet<_>>();
+-        let mut queue=reached.iter().copied().collect::<Vec<_>>();
+-        while let Some(i)=queue.pop(){for &j in &links[i]{if reached.insert(j){queue.push(j);}}}
+-        if reached.len()!=self.missions.len(){return Err("Kampania zawiera nieosiągalne misje. Dodaj przejście LoadMap lub zaznacz je jako początkowe.".into());}
+         Ok(())
++    }
++    pub fn validate(&self)->Result<()>{
++        self.validate_structure()?;
++        let warnings=self.route_warnings()?;
++        if !warnings.is_empty(){return Err(warnings.join("\n").into());}
++        Ok(())
++    }
++    /// A legacy archive may already have broken links. Only preserve them
++    /// when the original index, start flags and scripts remain intact.
++    /// New campaigns and changes to progression still require a valid graph.
++    pub fn check_copy(&self)->Result<Vec<String>>{
++        self.validate_structure()?;
++        let warnings=self.route_warnings()?;
++        if warnings.is_empty(){return Ok(warnings)}
++        if let Some(raw)=&self.original{
++            let old=Self::open(raw)?;
++            let mut same=old.missions.len()==self.missions.len();
++            for (a,b) in old.missions.iter().zip(&self.missions){
++                if a.name!=b.name || a.start!=b.start ||
++                    (a.raw!=b.raw && inspect(&a.raw)?.3!=inspect(&b.raw)?.3){
++                    same=false;
++                    break;
++                }
++            }
++            if same{return Ok(warnings)}
++        }
++        Err(warnings.join("\n").into())
+     }
+     /// Exact native MAPS/maps.ini and nested .wmp files, not a JSON substitute.
+     pub fn build(&self)->Result<Vec<u8>>{
+-        self.validate()?;
++        self.check_copy()?;
+         let mut files=BTreeMap::new();
+         let mut ini=String::from("[MAPS]\r\n");
+         for m in &self.missions{
+@@ -193,6 +232,7 @@
+                     if key==b"maps/campaign description.ini"&&prior.description==self.description{continue}
+                     if old.data!=*v{changes.insert(key,v.clone());}
+                 }
++                if changes.is_empty(){return Ok(original.clone());}
+                 let raw=hpfs::rewrite(original,&changes)?;let actual=hpfs::read(&raw)?;
+                 if actual.files.len()!=archive.files.len()||archive.files.iter().any(|(k,m)|actual.files.get(k).map(|v|&v.data)!=Some(changes.get(k).unwrap_or(&m.data))){return Err("Naruszono oryginalną zawartość WCM".into())}raw
+             }else if extra{return Err("Kampania ma dodatkowe dane. Zmiana listy misji jest zablokowana, aby zachować nieznane zależności; możesz edytować istniejące misje, opisy i kolejność.".into())}
+@@ -234,7 +274,7 @@
+             result.missions.last_mut().unwrap().start=available.eq_ignore_ascii_case("yes");
+         }
+         result.original=Some(raw.to_vec());
+-        result.validate()?;
++        result.validate_structure()?;
+         Ok(result)
+     }
+     pub fn open_file(path:&Path)->Result<Self>{
+@@ -326,3 +366,94 @@
+ fn editor20_campaign_preserves_extra_members(){
+     let raw=super::newmap::create(64,"grass").unwrap();let wcm=hpfs::create_maps(&BTreeMap::from([("maps.ini".into(),b"[MAPS]\r\nOne=yes\r\n".to_vec()),("campaign description.ini".into(),b"Demo\0".to_vec()),("One.wmp".into(),raw.clone()),("unknown.bin".into(),vec![1,2,3,4])])).unwrap();let mut d=Draft::open(&wcm).unwrap();d.description="Edited".into();let saved=d.build().unwrap();let a=hpfs::read(&saved).unwrap();assert_eq!(a.files[b"maps/unknown.bin".as_slice()].data,[1,2,3,4]);assert_eq!(a.files[b"maps/one.wmp".as_slice()].data,raw);d.import("Two",raw).unwrap();d.missions[1].start=true;assert!(d.build().is_err());
+ }
++
++#[cfg(test)]
++mod editor_test29 {
++    use super::*;
++    use super::super::{newmap, triggers::{Trigger, TriggerAction, TriggerWhen}};
++
++    fn archive(kind: Option<bool>) -> Vec<u8> {
++        let map = newmap::create(64, "grass").unwrap();
++        let mut first = map.clone();
++        if let Some(empty) = kind {
++            let a = hpfs::read(&map).unwrap();
++            let header = b"maps/opentzar.header";
++            let mut x = triggers::append(&a.files[&header[..]].data, &[], &[], &[], &Trigger {
++                when: TriggerWhen::After(5),
++                action: TriggerAction::LoadMap("Missing".into()),
++            }).unwrap();
++            if empty {
++                let at = x.actions.windows(5).position(|w| w == b"MAPS\\").unwrap();
++                x.actions[at] = 0;
++            }
++            first = hpfs::rewrite(&map, &BTreeMap::from([(header.to_vec(), x.header)])).unwrap();
++            first = hpfs::add_script_members(&first, header, &BTreeMap::from([
++                (b"maps/opentzar.events".to_vec(), x.events),
++                (b"maps/opentzar.actions".to_vec(), x.actions),
++                (b"maps/opentzar.rules".to_vec(), x.rules),
++            ])).unwrap();
++        }
++        hpfs::create_maps(&BTreeMap::from([
++            ("campaign description.ini".into(), b"Example\0".to_vec()),
++            ("maps.ini".into(), b"[maps]\r\nOne=yes\r\nTwo=no\r\n".to_vec()),
++            ("One.wmp".into(), first),
++            ("Two.wmp".into(), map),
++        ])).unwrap()
++    }
++
++    #[test]
++    fn open_preserves_incomplete_archives_and_reports_gaps() {
++        for kind in [None, Some(false), Some(true)] {
++            let raw = archive(kind);
++            let d = Draft::open(&raw).unwrap();
++            let warnings = d.check_copy().unwrap();
++            assert!(d.validate().is_err());
++            assert_eq!(warnings.len(), 1 + usize::from(kind.is_some()));
++            assert!(warnings.last().unwrap().contains("Two"));
++            assert!(d.hero_report().unwrap().contains("Two"));
++            if kind == Some(true) { assert!(warnings[0].contains("pusty")); }
++            assert_eq!(d.build().unwrap(), raw);
++        }
++    }
++
++    #[test]
++    fn copy_can_change_description_without_rewriting_broken_links() {
++        let mut d = Draft::open(&archive(Some(true))).unwrap();
++        let other = d.missions[1].raw.clone();
++        let warnings = d.route_warnings().unwrap();
++        d.missions[0].set_description("Title", "Summary").unwrap();
++        let copy = Draft::open(&d.build().unwrap()).unwrap();
++        assert_eq!(copy.route_warnings().unwrap(), warnings);
++        assert_eq!(copy.missions[0].details().unwrap().0, "Title");
++        assert_eq!(copy.missions[1].raw, other);
++    }
++
++    #[test]
++    fn new_gaps_or_changed_scripts_are_blocked() {
++        let mut d = Draft::open(&archive(Some(false))).unwrap();
++        let mut fresh = d.clone();
++        fresh.original = None;
++        assert!(fresh.build().is_err());
++        let mut changed = d.clone();
++        changed.missions[1].start = true;
++        assert!(changed.build().is_err());
++        let mut renamed = d.clone();
++        renamed.missions[1].name = "Another".into();
++        assert!(renamed.build().is_err());
++        d.missions[0].raw = Draft::open(&archive(Some(true))).unwrap().missions.remove(0).raw;
++        assert!(d.build().is_err());
++        d.missions[0].raw = d.missions[1].raw.clone();
++        d.missions[1].start = true;
++        assert!(d.build().is_ok());
++    }
++
++    #[test]
++    fn structural_errors_still_fail_at_open() {
++        let raw = archive(None);
++        for ini in ["[maps]\nOne=no\nTwo=no\n", "[maps]\nOne=yes\nBad=yes\n",
++                    "[maps]\nOne=yes\nOne=no\n", "[maps]\nOne=yes\nTwo=maybe\n"] {
++            let bad = hpfs::rewrite(&raw,&BTreeMap::from([(b"maps/maps.ini".to_vec(),ini.as_bytes().to_vec())])).unwrap();
++            assert!(Draft::open(&bad).is_err());
++        }
++    }
++}
