@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: editor-test28-1722
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   game:
     if: github.event.forced == false
@@ -161,7 +161,7 @@ jobs:
         run: |
           cd build-editor/src
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test28 -- --test-threads=1 | Tee-Object -FilePath tests28.log
-          if ($LASTEXITCODE -or !(Select-String -Path tests28.log -SimpleMatch 'test result: ok. 5 passed; 0 failed' -Quiet)) {throw 'TEST28 map defaults'}
+          if ($LASTEXITCODE -or !(Select-String -Path tests28.log -SimpleMatch 'test result: ok. 6 passed; 0 failed' -Quiet)) {throw 'TEST28 map defaults'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test13_ -- --test-threads=1 | Tee-Object -FilePath tests13.log
           if ($LASTEXITCODE -or !(Select-String -Path tests13.log -SimpleMatch 'test result: ok. 4 passed; 0 failed' -Quiet)) {throw 'TEST13 colours'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib -- editor_test15_ editor_test16_ editor_test17_ editor_test18_ --test-threads=1 | Tee-Object -FilePath data18.log

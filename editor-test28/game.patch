@@ -1,3 +1,59 @@
+diff --git a/src/script/audit.rs b/src/script/audit.rs
+--- a/src/script/audit.rs
++++ b/src/script/audit.rs
+@@ -463,6 +463,37 @@
+     }
+ 
+     #[test]
++    fn editor_test28_audit_follows_standalone_load_map() {
++        use crate::world::editor_catalog::{
++            newmap, triggers::{Trigger, TriggerAction, TriggerWhen}, workspace::Workspace,
++        };
++        let root = std::env::temp_dir().join(format!(
++            "ot-audit28-{}-{}", std::process::id(),
++            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
++        ));
++        std::fs::create_dir(&root).unwrap();
++        let maps = root.join("Maps");
++        std::fs::create_dir(&maps).unwrap();
++        let raw = newmap::create(64, "grass").unwrap();
++        let mut w = Workspace::open(raw.clone()).unwrap();
++        w.commit(w.propose_trigger(&Trigger {
++            when: TriggerWhen::After(10),
++            action: TriggerAction::LoadMap("Second".into()),
++        }).unwrap());
++        w.save_as(&maps.join("first.wmp")).unwrap();
++        let missing = audit_catalog(&root).unwrap();
++        assert_eq!(missing.len(), 1);
++        assert!(missing[0].found.iter().any(|e| e.contains("Second.wmp")));
++        std::fs::write(maps.join("sECond.WMP"), raw).unwrap();
++        let complete = audit_catalog(&root).unwrap();
++        std::fs::remove_dir_all(&root).unwrap();
++        assert_eq!(complete.len(), 2);
++        for mission in complete {
++            assert!(mission.found.is_empty(), "{} {:?}", mission.id, mission.found);
++        }
++    }
++
++    #[test]
+     fn symbols_and_assignments_follow_the_native_operands() {
+         assert_eq!(
+             symbols("@food(1) >= 100 && $x == #kept || Arrived"),
+@@ -505,10 +536,10 @@
+             .map(|e| e.name.replace('\\', "/").to_ascii_lowercase())
+             .collect();
+         let has_file = |name: &str| entries.contains(&name.replace('\\', "/").to_ascii_lowercase());
+-        let has_map = |path: &str| {
+-            campaign.is_some_and(|k| {
+-                crate::scenario::find_mission(&catalog.campaigns[k].missions, path).is_some()
+-            })
++        // Match the runtime resolver. A campaign never falls back to loose WMPs.
++        let has_map = |path: &str| match campaign {
++            Some(k) => crate::scenario::find_mission(&catalog.campaigns[k].missions, path).is_some(),
++            None => crate::scenario::find_standalone(&catalog.missions, path).is_some(),
+         };
+         let cx = Context {
+             ids: &ids,
 diff --git a/src/world.rs b/src/world.rs
 --- a/src/world.rs
 +++ b/src/world.rs
