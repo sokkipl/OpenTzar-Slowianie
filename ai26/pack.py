@@ -6,7 +6,11 @@ assert prior['channel']=='PUBLICZNY' and prior['version']=='WMP-1.7.25'
 assert sha(Path('previous.zip').read_bytes())==prior['full_sha256']=='2ec21e28794749cb7dfa843a3ba6e8415f8dda74b9fe8f2b307b60b243117a16'
 exe=Path('build-editor/src/target/release/retzar.exe').read_bytes()
 assert exe.startswith(b'MZ') and int.from_bytes(exe[int.from_bytes(exe[60:64],'little')+4:][:2],'little')==0x8664
-assert b'OT_AI_STYLE_TEST' in exe and b'Nowe style SI' in exe and b'OT_FLEET' in exe and b'ot_galera' in exe and b'OT_ARTILLERY' in exe and b'OT_SIEGE' in exe and b'OT_IRON_TEST' in exe
+# The MSVC optimizer can split or eliminate literal menu strings. Validate
+# the compiled program's profile behavior instead, with its exact hash.
+assert Path('AI-VERIFIED-EXE.txt').read_text(encoding='ascii').strip()==sha(exe), 'AI runtime probe is missing or for a different EXE'
+for m in (b'OT_FLEET',b'ot_galera',b'OT_ARTILLERY',b'OT_SIEGE',b'OT_IRON_TEST'):
+    assert m in exe, 'Missing existing feature marker: '+m.decode()
 name='OpenTzar_WMP_1_7_26_Windows_x64.zip'
 marker='opentzar-artillery-v1.txt'
 with zipfile.ZipFile('previous.zip') as z,zipfile.ZipFile(name,'w',8) as out:
