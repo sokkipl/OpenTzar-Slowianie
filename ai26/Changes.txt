@@ -1,0 +1,12 @@
+OpenTzar WMP-1.7.26 – Nowe style SI
+
+W losowej potyczce kliknij złotą ikonę komputera obok nazwy przeciwnika, wybierz „Nowe style SI”, a następnie strategię i specjalizację.
+• Strategie: defensywna, agresywna, zrównoważona (lub losowa).
+• Specjalizacje: gospodarcza, technologiczna, magiczna, religijna, oblężnicza, morska (lub losowa).
+• 18 kombinacji, każda SI ustawiana osobno. SI reaguje na zagrożenia niezależnie od stylu.
+• Nowe style dążą do budowy kolejnych pierścieni kamiennych murów, bram i baszt; tempo zależy od zasobów i terenu.
+• W oblężeniu piechota osłania machiny, a po wyłomie rusza do ataku; oddziały mogą się wycofywać.
+• Poprawione okno wyboru; zachowana opcja oryginalnej SI i niezmienione skrypty kampanii/map autorskich.
+• Zachowana flota z WMP-1.7.25 i wcześniejsze mody. Machiny i żelazo pozostają opcjonalne.
+
+Launcher 0.25 pozostaje bez zmian. Prosimy o rozgrywki testowe i zgłaszanie błędów z wybraną strategią i specjalizacją.

@@ -1,0 +1,101 @@
+{
+  "base": "WMP-1.7.25",
+  "files": {
+    "src/gameplay/ai/breach.rs": {
+      "before": "34c3d2bd0ad6fb528bfe5e143d30157ec0ea60d6b75fb451737dd4040c94d804",
+      "after": "8fe02f6e4c6d2e6f73f91fe9ad0e38a7897a0a5d9b96d3408e97203c0db7bd61"
+    },
+    "src/gameplay/ai/build.rs": {
+      "before": "aa6e046cc894a7405030d218283da7e189c0b26f14cb849e95540190d7be1aa7",
+      "after": "660c4a5445ccb258af909ff3aa4833e18062cbea12fa4d47ae845f15e3e04fa3"
+    },
+    "src/gameplay/ai/defence.rs": {
+      "before": "106c672c0829fe12e66a7412a08041f2345a170f6c0fd11e6ca73fdc74873d1e",
+      "after": "f030c54f521b9deabbf292e46df334aa9700362191474d3c9f0760313bcdff6f"
+    },
+    "src/gameplay/ai/fortifications.rs": {
+      "before": null,
+      "after": "f6fa566ae67c51c05eac7b538dfed50fe37048fc24dbbf0fc52456391ffc26d3"
+    },
+    "src/gameplay/ai/guild_develop.rs": {
+      "before": null,
+      "after": "ad5ecbb554635874590a18bc6f9017be690a245ff70f6de822f1f8a6b369f840"
+    },
+    "src/gameplay/ai/harvest.rs": {
+      "before": "16bd81087aa298764c7b58cfdae7a9955d9432fdd75d84d93df0904f37086b20",
+      "after": "30e411f4f2560f1bf8021be123da9658b5bef196fea3401fe386c1d6e8cc2563"
+    },
+    "src/gameplay/ai/idle.rs": {
+      "before": "3a856d50f491f40bd3571c08c090e1b92c32fdecbecc528d914ea57f20b0270d",
+      "after": "48b25cbcced5a2dd2df76ba14b8053ee2a628c1e818f4e4b56dc6ed15cb077cf"
+    },
+    "src/gameplay/ai/navy.rs": {
+      "before": "06a5b42b028ef53d0b1f7703baa627c132ec578571465f069083d0371fb93677",
+      "after": "c26575bcb529cee2b78de3dbaf58175dc2ec5b06efdaff1aa10d5d270528f8b0"
+    },
+    "src/gameplay/ai/profiles.rs": {
+      "before": null,
+      "after": "856d51c2e6aef93c9e9632cb6d2278383fdf52e10b3dd7329ab98106ca87b806"
+    },
+    "src/gameplay/ai/rules.rs": {
+      "before": "85137429fbb36142429baba3e15023f12cd633402948998fff8a9110458b148c",
+      "after": "9a7971955847f39305b3daba513e2697c054bde88f505b1b4648fd19ed0ce3bf"
+    },
+    "src/gameplay/ai/siege_develop.rs": {
+      "before": null,
+      "after": "3a6a2d14e9e428a85148bdf8cb337f95a3314330b4087c3aea9cd73150914e9c"
+    },
+    "src/gameplay/ai/slavic.rs": {
+      "before": "3e782789b0f2ae5711fd16f65059f7209be97a565b01046554b75889234ca68c",
+      "after": "8c4ac603d6683ee3e3d90201736577fd039b1ee918a652272797daeec6a77ae4"
+    },
+    "src/gameplay/ai/think.rs": {
+      "before": "57e39637838bf99fd9b686e8756d3cc665bdde61084c583a8dea3069300b1f93",
+      "after": "3fdb4468a83fb745f8faf789539dc916829d900c9a1d55521772bf58ab9ecc22"
+    },
+    "src/gameplay/ai.rs": {
+      "before": "2183ae85743390412efb8d3be8c530b07ecfe53e4dc2aac1096bc49d53533848",
+      "after": "72438e11b290f05decfba4b31bb07b79ad134d061b6ac0fea211f30a26229c6e"
+    },
+    "src/gameplay/combat.rs": {
+      "before": "a301c33185ebcc59400e219deca3adb588999c9579e5b5a759482436de8ff922",
+      "after": "880ae8a6249d6017f05955a3f1152b715a5ac7d4908394da420558592777b057"
+    },
+    "src/gameplay/movement.rs": {
+      "before": "6d95c169cfc36f203db9df041bffbfc786657ba1b19f7d0bdbabd32c9784bdd2",
+      "after": "1a7e78ee7a32b5dce891e8ab45f95c86fded94280e927a4f54fdccf4d89f1301"
+    },
+    "src/gameplay/pathing.rs": {
+      "before": "6062560272a38ea14c58f1d964142815ddd95f7d192131c6e714025627217b5d",
+      "after": "8c6b70455d8585b66a4b480f2569b2f65eb45e4b5eb105b9869c82f6a9f0a0fb"
+    },
+    "src/gameplay/siege_ext.rs": {
+      "before": "0f24e90711f8d983d70ae5a439547d2582d8e79e1e751f8fde92e3ccab56514b",
+      "after": "8581545472671d8b27c23ca7b71f0e645eaa0c6fa60d65c91557ea360fbdc13d"
+    },
+    "src/gameplay.rs": {
+      "before": "e80f76bb30567df268d3d8a4805eb5722b8cdb5b3f2fa829377ffc020d94913d",
+      "after": "b697dc47b3651bc8cdec06d6c58b1853c37061478538215f8e685cc8c26873a5"
+    },
+    "src/hud.rs": {
+      "before": "26e3ba6ad7cc65bbc17643aab0ad9e56877ed6364bc75266453c4a20f5ec8bc0",
+      "after": "f81d3928cb8bd46fe86067206c0c7b718286181d90d54bc81bab5b2f944dc728"
+    },
+    "src/menu.rs": {
+      "before": "00b2e6976c03711431cff7e5527d13f586f9b2dce33bfe799d7f7851e509248a",
+      "after": "51d2d4bb0c1ca3568454ff5bd260deb66732d3577bc09241241310d4c3879835"
+    },
+    "src/random_map.rs": {
+      "before": "26e21fa12af54cbf207e155c829b80f327e15409233cd0f77eb9c06bde4a8d83",
+      "after": "88301388faede61854102251e408ea987255992dd98b09c3b67aa313cfc54d94"
+    },
+    "src/siege.rs": {
+      "before": "6452b0fc5fce9be171a8b9dd4a39370b366d71ab922cc10014d86d18a2c0e1b4",
+      "after": "3b3f9ae6fade65254957446f2912f3d10f46846b11c94b192acdc99bd6e692dc"
+    },
+    "src/world.rs": {
+      "before": "1b33ed0833fef1ea777475970cca5aea29e1acb9f472963f190179dc19e59fe5",
+      "after": "f9e8b35882620fc8ad4c817bff44d9f4555b24a30e34dcda5b05d3d275fc830e"
+    }
+  }
+}
