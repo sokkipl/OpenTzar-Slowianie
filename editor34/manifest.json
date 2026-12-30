@@ -1,0 +1,167 @@
+[
+  {
+    "path": "languages/pl/missions/burden_of_the_crown.txt",
+    "before": "b414b5cd69a2b9b4511be7608f83ca9e33c9b3df32e19b3a1b222dce607ee291",
+    "after": "91523593fb59a03ceb5b9618aa5786cec4c3c3804433f4a5bacdc761b94f075a"
+  },
+  {
+    "path": "src/assets.rs",
+    "before": "3e82d11fe13bb6e6c7949ebfb38a769b7224148a48fad4472b33ab0a79c79fbf",
+    "after": "2b7bb127ae90468888295220c28838823fe684cc23f1686e091bc16534885527"
+  },
+  {
+    "path": "src/frontend/editor/file_dialog.rs",
+    "before": "941decd711dc2bcbb4a0b871f1960ea3478301c38e0acf9fc46949044031f6b9",
+    "after": "36751ccbc68b1bcc22979dc51b62916c56e18654bc0378c73dcc7527f12cb1d4"
+  },
+  {
+    "path": "src/frontend/editor/native_dialog.rs",
+    "before": "be151aa946e3aa776cb8cffa10596be6016fd386ae33205ccd224bd1703afafd",
+    "after": "137eb7f5ef38d0c227055e84b31de49d3da9f14df8f0831ef58c082a27b65da2"
+  },
+  {
+    "path": "src/frontend/editor/placement_ghost.rs",
+    "before": "80ad3f4d7e4be0f04d109016df67067b8ad15f831f28d1a7b538d090c5bd4892",
+    "after": "d6d81bca1017c92e27093cd79eac338b22a9c2c0f43624dc0f09ddfa604cd1c1"
+  },
+  {
+    "path": "src/frontend/editor/script_editor.rs",
+    "before": "ec9753bd8a023a9f619c2f81298869af7e37e2ebe1eabcb8a70fe1469c90528a",
+    "after": "a795ae54bb87140ab2191ecb5ed78c26c6dd46563ace2499f38b71acf7f23a82"
+  },
+  {
+    "path": "src/frontend/editor/workbench.rs",
+    "before": "7dcf6fca63864a5aa2689e81c9b106ee566395e505ae9a02b5a429cc1a91a4ef",
+    "after": "607360e6954c0ee7e2c58433f30e65868f37a3862493d27ee1cffd64c5ca6fcb"
+  },
+  {
+    "path": "src/frontend/editor.rs",
+    "before": "8c3b2d19f0980d264be8de1d738ba1fbae2b8f66120371b9f560237ea5882ec7",
+    "after": "f52b99599779e914ea0e7ededcc1006e31cdc0bd3dd41c9f282316bcc2e2a360"
+  },
+  {
+    "path": "src/frontend/gameplay.rs",
+    "before": "7046599d058aa94f9af8fb675d0bc5f419f5234f77818198b400661ff8a107c7",
+    "after": "8711770644c8fdc6a4eef321f45ff8ca2386575824a61028b9b313597be9c843"
+  },
+  {
+    "path": "src/frontend/menu_ui.rs",
+    "before": "a306a015f17eaaf69b65b99d20b1437cbd8fae009ab134b8bf7e12d358e21f3d",
+    "after": "2efba51a27b566a6a929ae1b4ce14926b43c0c0e50f95cd72d5e39b28bd933fc"
+  },
+  {
+    "path": "src/game.rs",
+    "before": "531863038a61996c176a4cb9fc95a74437983be05b04afb81ddd4de1f8ddb882",
+    "after": "0e22b92d60dc138768a2fd21882a5334817933b96a18823adb1e68966db7de07"
+  },
+  {
+    "path": "src/gameplay/cheats.rs",
+    "before": "7ed06328695b925c1d237e467011c7bfbb14f4c4c9cde52155ce07d1f1b26aea",
+    "after": "adcc2e903b403caba82568870c77ef7d0daeb9b6dd06b06ea1ad18c71e38bc81"
+  },
+  {
+    "path": "src/gameplay/formation_drill_tests.rs",
+    "before": "f9de37537b6fafc300faeaad86abd2f1ccbea2efec6f60ec01718471a682215a",
+    "after": "cf4232f4c07ace92f7405c1317574331c54eb4a24a6356af2a4db0ac2f222a33"
+  },
+  {
+    "path": "src/gameplay/production_tests.rs",
+    "before": "6c92bbcee8d54e30b64ee49ae2ddad796c1eebcd8ad229cf887e3fea4c1602fa",
+    "after": "7f124c4784cc79e5425a5a0cdbe2dd774bcf0896e54c5c56f5b59f37d5e0cf9b"
+  },
+  {
+    "path": "src/gameplay/scripting.rs",
+    "before": "997dea3b540baccbfdadcf41109e9fb046b7c11f4040d6c950450af9f6a8d4ab",
+    "after": "b0114c5a6f77c7b345aa80b77a713cafd7223c43dd737cfb19661ce2fce79128"
+  },
+  {
+    "path": "src/gameplay/scripting_tests.rs",
+    "before": "3fe62c2a03412714a144d2dca8b446af59a5ba19a057363e0351d67acd0896b9",
+    "after": "f3e8ec47e3a5596dd7d87f3ea377719288ece8744208237d8b703c91c1540a59"
+  },
+  {
+    "path": "src/gameplay/technology_tests.rs",
+    "before": "660c2e0456b97cbba6bc662e2be226d4ca6b7878aedcc46f7ff34ed7618ee038",
+    "after": "9e70464a981e923f7ea8cb69e6da2a8905c3e028d9eecfae86be6af002aec06c"
+  },
+  {
+    "path": "src/hud.rs",
+    "before": "f81d3928cb8bd46fe86067206c0c7b718286181d90d54bc81bab5b2f944dc728",
+    "after": "d4d803fb05a5071d228feb89226eefdc4f1f4733d6660658095998c8213e74aa"
+  },
+  {
+    "path": "src/lang/missions.rs",
+    "before": "98e387e0bb36234e4f9fbd00adab6c724da2463978cab7e4e4d782c13fd4716b",
+    "after": "52c626564a8d8d504563caa152ed5c9795c7f31e396a81d08a57e3a6d8df152a"
+  },
+  {
+    "path": "src/menu.rs",
+    "before": "51d2d4bb0c1ca3568454ff5bd260deb66732d3577bc09241241310d4c3879835",
+    "after": "e7ba5085d350bc38263bce72e241e91ac228f1cee2ffb63a5a5156b6c45b70c0"
+  },
+  {
+    "path": "src/scenario.rs",
+    "before": "86e1cbff1e70400b441127eb81bf3c74fc2516a92f9301511cbc673bb27b2bab",
+    "after": "a96ad6e896e3f9e0eea338fbe507dae31e461495ff1880d02af161816d1ee807"
+  },
+  {
+    "path": "src/script/audit.rs",
+    "before": "563bae1ee913edd6e694ddd6ba635a08945c23622d7416666b252dd09db32a62",
+    "after": "ec4fc8b0eb785ed4c2142653b9f5ee45f21b7794fe999d973de6b5d96703af02"
+  },
+  {
+    "path": "src/script.rs",
+    "before": "6926a601596e5def7a4c1ee81231396410c7197da743c402d4a2acc0abd91e91",
+    "after": "db319b6b11aaae89caa4790758276b1f98a0929e8a2c9d686223f0266b5a15d6"
+  },
+  {
+    "path": "src/simulation.rs",
+    "before": "440d6402de9cad1a2184f0adf3689a9f6077c7471f44ae21d767efc1541c19ee",
+    "after": "ecb49da433c968210b5878ef62595ebce1b79819a33f2e9058a8f2810f43043b"
+  },
+  {
+    "path": "src/world/editor_catalog/advanced.rs",
+    "before": "a572d8b6ff9dc59bc5bea24a9184975322e97e5a3a44588e4116a3bcaa5733f7",
+    "after": "4f70a472a5f53e515fdb9ae01dfabf7f43338311898837fc8d861360faec3942"
+  },
+  {
+    "path": "src/world/editor_catalog/campaign.rs",
+    "before": "3c6d9310775e1841fb193ca1cbe206dd15111eddc4ca0808d55f37f9da9c3df9",
+    "after": "d0f55a635540e93ed024aad362353eac24786b56c1fd4702b9aff3b0465e7e70"
+  },
+  {
+    "path": "src/world/editor_catalog/conversations.rs",
+    "before": "ee730b3bde917febe3975f508ff2ba9bfa971932707c3add35f0e12ae8e94f2f",
+    "after": "8687bc26f5d66f1bd20712772271722cf618b5b9fc47392b5e2816bb05e8e75b"
+  },
+  {
+    "path": "src/world/editor_catalog/full_edit.rs",
+    "before": "e20924586bcf479edc49e8bf10ecb2b60816851173cb27bd36edd878f23c752b",
+    "after": "374144d2772266a0e6c9cfc8c418102c18e4b98394d602330f23cda89069342c"
+  },
+  {
+    "path": "src/world/editor_catalog/hpfs.rs",
+    "before": "7333376360c4589fae3248136226be3f433a43ed5c7ab72ca171135eded991cb",
+    "after": "0bf3e21444a433968fb1b2fc58c0499157edd46fc701f413468dd00a61633c76"
+  },
+  {
+    "path": "src/world/editor_catalog/newmap.rs",
+    "before": "3265cbff135367883a8fa9e75bcced776a93d1859fda5700191f5650f705180b",
+    "after": "f6e043bde75de8ef1fb390c2c2ccb005521442e8188f4a0ff9caf8e281af183b"
+  },
+  {
+    "path": "src/world/editor_catalog/templates.rs",
+    "before": "b16f84139ce3060475f57cf67ba8f221c877cebc0332e1e3fda3d516537f88f7",
+    "after": "76e1ca3d0d2df95c66d384a3adb19429491f8249ada9348f9601a9988ab95129"
+  },
+  {
+    "path": "src/world/editor_catalog/workspace.rs",
+    "before": "54d0e5120419d1b24b875570f979c18ef809abfcfabd0ba5d4abae540c4319c2",
+    "after": "4aefa36ca689a3cd44efe80e4eb6dd4f4e584b9f525fb2359bd5cd888c7d38cf"
+  },
+  {
+    "path": "src/world.rs",
+    "before": "f9e8b35882620fc8ad4c817bff44d9f4555b24a30e34dcda5b05d3d275fc830e",
+    "after": "dc3535fec9deebe7a2d55a9ceab86c43a507c57453ae234cd47b5fa6383f1e5a"
+  }
+]
