@@ -1,3 +1,20 @@
+diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
+--- a/src/frontend/editor/workbench.rs
++++ b/src/frontend/editor/workbench.rs
+@@ -535,10 +535,10 @@
+     let field=ask!(choices(owner,t,"Ustawienia WMP. Kampania może narzucić własne reguły.",&["Trudność","Typ gry","Warunek zwycięstwa","Zmień nazwę reguły","Zasoby i źródła dźwięku — raport","Dodaj źródło dźwięku WAV"]));
+     let mut limit=0;
+     let v=match field{
+-        0=>ask!(choices_at(owner,t,&format!("Bieżąca trudność — {}",native[0]),&["0 — łatwa","1 — normalna","2 — trudna","3 — nieokreślona (wybór przy starcie)"],native[0] as usize)),
+-        1=>ask!(choices_at(owner,t,&format!("Bieżący typ gry — {}",native[1]),&["0 — standardowa","1 — król wzgórza","2 — przejęcie flagi (wymaga flagi)","3 — nieokreślony (wybór przy starcie)"],native[1] as usize)),
++        0=>ask!(choices_at(owner,t,&format!("Bieżąca trudność — {}",native[0]),&["0 — łatwa","1 — normalna","2 — trudna","3 — nieokreślona (domyślnie łatwa)"],native[0] as usize)),
++        1=>ask!(choices_at(owner,t,&format!("Bieżący typ gry — {}",native[1]),&["0 — standardowa","1 — król wzgórza","2 — przejęcie flagi (wymaga flagi)","3 — nieokreślony (domyślnie standardowa)"],native[1] as usize)),
+         2=>{
+-            let mode=ask!(choices_at(owner,t,&format!("Obecny wariant — {}. Wartość limitu — {}",native[2],r.victory_limit),&["0 — standardowy","1 — utrata zamku oznacza klęskę","2 — najwyższy wynik po czasie","3 — limit punktów","4 — nieokreślony (wybór przy starcie)"],native[2] as usize));
++            let mode=ask!(choices_at(owner,t,&format!("Obecny wariant — {}. Wartość limitu — {}",native[2],r.victory_limit),&["0 — standardowy","1 — utrata zamku oznacza klęskę","2 — najwyższy wynik po czasie","3 — limit punktów","4 — nieokreślony (domyślnie standardowy)"],native[2] as usize));
+             if mode==2||mode==3{
+                 let (step,count,label)=if mode==2{(30,6,"Minuty")}else{(200,10,"Punkty")};
+                 let mut values=(1..=count).map(|i|i*step).collect::<Vec<u32>>();
 diff --git a/src/script/audit.rs b/src/script/audit.rs
 --- a/src/script/audit.rs
 +++ b/src/script/audit.rs
