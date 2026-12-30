@@ -163,7 +163,7 @@ jobs:
         run: |
           cd build-editor/src
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test29 -- --test-threads=1 | Tee-Object -FilePath tests29.log
-          if ($LASTEXITCODE -or !(Select-String -Path tests29.log -SimpleMatch 'test result: ok. 4 passed; 0 failed' -Quiet)) {throw 'TEST29 campaign regression'}
+          if ($LASTEXITCODE -or !(Select-String -Path tests29.log -SimpleMatch 'test result: ok. 5 passed; 0 failed' -Quiet)) {throw 'TEST29 campaign regression'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test28 -- --test-threads=1 | Tee-Object -FilePath tests28.log
           if ($LASTEXITCODE -or !(Select-String -Path tests28.log -SimpleMatch 'test result: ok. 6 passed; 0 failed' -Quiet)) {throw 'TEST28 map defaults'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib editor_test13_ -- --test-threads=1 | Tee-Object -FilePath tests13.log

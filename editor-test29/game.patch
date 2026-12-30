@@ -1,3 +1,55 @@
+diff --git a/src/game.rs b/src/game.rs
+--- a/src/game.rs
++++ b/src/game.rs
+@@ -29,6 +29,39 @@
+     pub container: Option<Container>,
+ }
+ 
++// A saved copy retains the original internal map name. Only the installed
++// MP4 scenario should receive the legacy tower correction. Editor scenarios
++// have their own ID namespace, even when saved under the same filename.
++fn correct_installed_map(mission: &mut MissionWorld, id: &str, nested: Option<&str>, grid: &str) {
++    if nested.is_none() && id.eq_ignore_ascii_case("mp4.wmp::maps/mp4") {
++        mission.correct_map_errors(grid);
++    }
++}
++
++#[test]
++fn editor_test29_mp4_tower_preserves_authored_owner_in_copies() {
++    use crate::world::{MapObject, class};
++    for (id, nested, expected) in [
++        ("MP4.wmp::maps/mp4", None, 5),
++        ("editor::mp4.wmp::maps/mp4", None, 10),
++        ("copy.wmp::maps/mp4", None, 10),
++        ("mp4.wmp::maps/mp4", Some("MAPS/MP4.wmp"), 10),
++    ] {
++        let mut m = MissionWorld::default();
++        let mut tower = MapObject::default();
++        tower.id = 1100;
++        tower.class = class::TOWER_STONE;
++        tower.owner = 10;
++        tower.x = 155;
++        tower.y = 76;
++        tower.data = vec![0; 56];
++        tower.data[12] = tower.owner;
++        m.objects.push(tower);
++        correct_installed_map(&mut m, id, nested, "maps/mp4");
++        assert_eq!((m.objects[0].owner, m.objects[0].data[12]), (expected, expected));
++    }
++}
++
+ /// Read the scenario of `selection`, or generate its random map.
+ pub fn open(
+     assets: &GameAssets,
+@@ -41,7 +74,7 @@
+             let c = m.container()?;
+             let grid = MapGrid::read(&c, &m.header)?;
+             let mut mission = MissionWorld::read(&c, &grid)?;
+-            mission.correct_map_errors(&grid.name);
++            correct_installed_map(&mut mission, &m.id, m.nested.as_deref(), &grid.name);
+             let (no_fog, explored) = (mission.game_rules.no_fog, mission.game_rules.explored);
+             let overrides=c.get(&format!("{}.otplayers",grid.name)).unwrap_or_default();
+             if let Some(setup) = setup {
 diff --git a/src/frontend/editor/workbench.rs b/src/frontend/editor/workbench.rs
 --- a/src/frontend/editor/workbench.rs
 +++ b/src/frontend/editor/workbench.rs
