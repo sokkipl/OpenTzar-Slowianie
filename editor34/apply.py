@@ -21,3 +21,12 @@ for flags in (["--check"],[]):
 for r in records:
     assert sha((root/r["path"]).read_bytes())==r["after"],r["path"]
 print(f"Verified {len(records)} editor changes on public WMP-1.7.26")
+# The TEST03 property-sheet module is a newly added source file, not a patch
+# to an existing public version file. Verify it and install it exactly once.
+properties=here/"properties03.rs"
+module=root/"src/frontend/editor/properties03.rs"
+data=properties.read_bytes().replace(b"\r\n",b"\n")
+assert sha(data)=="39c36bd5a3c47cc5818ae96fb6aa1bd0ff561498bf7c007552a13b30e86d81ab"
+assert not module.exists()
+module.write_bytes(data)
+print("Verified and installed new editor property-sheet source")
