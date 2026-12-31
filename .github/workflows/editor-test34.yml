@@ -1,12 +1,12 @@
-name: OpenTzar editor TEST34 - merged candidate (no publication)
+name: OpenTzar editor TEST36 - editor RC (no publication)
 on:
   push:
-    branches: [dev/editor-test34-1726]
+    branches: [dev/editor-test36-1726]
     paths: ['editor34/**', '.github/workflows/editor-test34.yml']
 permissions:
   contents: read
 concurrency:
-  group: editor-test34-1726
+  group: editor-test36-1726
   cancel-in-progress: false
 jobs:
   game:
@@ -131,7 +131,8 @@ jobs:
           cd build-editor/src
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib -- --test-threads=2 | Tee-Object -FilePath tests-all.log
           if ($LASTEXITCODE -or !(Select-String -Path tests-all.log -SimpleMatch 'test result: ok.' -Quiet)) {throw 'Library regressions'}
-          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_ -- --test-threads=1
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar editor_ -- --test-threads=1 | Tee-Object -FilePath tests-editor.log
+          if ($LASTEXITCODE -or !(Select-String -Path tests-editor.log -Pattern 'test result: ok[.] [1-9][0-9]* passed' -Quiet)) {throw 'Empty or failed editor test set'}
           if ($LASTEXITCODE) {throw 'Editor UI regressions'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar coast_window::tests -- --test-threads=1
           if ($LASTEXITCODE) {throw 'Coast regressions'}
@@ -150,3 +151,30 @@ jobs:
           cargo +1.99.0-x86_64-pc-windows-msvc build --locked --release --bin retzar
           if ($LASTEXITCODE) {throw 'Windows build failed'}
           Get-FileHash target/release/retzar.exe -Algorithm SHA256 | Format-List
+
+      - name: Record candidate and source checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item build-editor/src/target/release/retzar.exe candidate/
+          Copy-Item build-editor/src/tests-all.log,build-editor/src/tests-editor.log candidate/
+          $hash=(Get-FileHash candidate/retzar.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  retzar.exe" | Set-Content -Encoding ascii candidate/SHA256SUMS.txt
+          $env:GITHUB_SHA | Set-Content -Encoding ascii candidate/commit.txt
+          Push-Location build-editor/src
+          try {
+            python -c "import pathlib,hashlib; root=pathlib.Path('src'); print(''.join(hashlib.sha256(p.read_bytes().replace(b'\r\n',b'\n')).hexdigest()+'  '+p.as_posix()+'\n' for p in sorted(root.rglob('*.rs'))),end='')" | Set-Content -Encoding ascii ../../candidate/source.sha256
+            if ($LASTEXITCODE) {throw 'Failed hashing Rust files'}
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenTzar-Editor-WMP-1726-TEST36-x64
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenTzar-Editor-TEST36-Rust
+          path: build-editor/src/src/**/*.rs
+          if-no-files-found: error
+          retention-days: 1
