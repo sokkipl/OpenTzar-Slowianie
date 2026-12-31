@@ -1,0 +1,42 @@
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -3190,6 +3190,13 @@
+         // expressions, selectors, players, rectangles, timer names and text.
+         // Re-use exactly the editor's typed validators without mutating data.
+         for ev in &script.events{
++            // The loss counter sums over the selected kingdoms. With none
++            // selected the sum is zero, so the literal minimum 0 is met.
++            if let crate::script::Event::Destroyed(sel) = &ev.value {
++                if sel.by_class && sel.kingdoms == 0 && !sel.at_most && sel.count.trim() == "0" {
++                    out.push(format!("Zdarzenie „{}” jest zawsze spełnione w OpenTzarze. Nie wybrano królestw, a wymagane minimum strat wynosi 0. Sprawdź reguły korzystające z tego zdarzenia.", ev.name));
++                }
++            }
+             if let Err(e)=super::triggers::full_edit::check_event(&ev.value,&script,&ids,s.grid.side){out.push(format!("Zdarzenie „{}”: {e}",ev.name))}
+         }
+         for a in &script.actions{
+@@ -3889,6 +3896,25 @@
+         let e=Workspace::open(raw).unwrap();assert!(e.state.grid.cells.iter().any(|&v|v&0x3f0==0));assert_eq!(e.state.mission.kingdoms.iter().enumerate().filter(|(_,k)|k.active).map(|(i,_)|i+1).collect::<Vec<_>>(),[2,7]);assert!(e.state.mission.objects.iter().any(|o|o.class==class::CASTLE&&o.owner==7));
+ 
+     }
++    #[test]
++    fn editor40_empty_loss_filter_warns_without_touching_data() {
++        use crate::script::{Event, Selector, any};
++        let raw = super::super::newmap::create(64, "grass").unwrap();
++        for (kingdoms, at_most, count, warn) in [(0,false,"0",true), (1,false,"1",false),
++                (0,false,"1",false), (1,true,"0",false), (0,true,"0",false)] {
++            let mut w = Workspace::open(raw.clone()).unwrap();
++            let sel = Selector { by_class:true, class:any::OBJECT, kingdoms, at_most,
++                count:count.into(), ..Default::default() };
++            let next = w.propose_full_event("loss",Event::Destroyed(sel)).unwrap();
++            w.commit(next);
++            let before = w.state.bytes.clone();
++            let issues = w.audit_editor(None).unwrap();
++            assert_eq!(issues.iter().any(|i|i.contains("„loss” jest zawsze")),warn);
++            assert_eq!(w.state.bytes,before);
++            let copy = Workspace::open(before).unwrap();
++            assert_eq!(copy.state.mission.script,w.state.mission.script);
++        }
++    }
+     #[test]fn editor_rc3_diagnostics_reserved_order_and_missing_sound(){
+         use crate::script::{Action,Area,Selector};
+         let base=Workspace::open(super::super::newmap::create(64,"grass").unwrap()).unwrap();
