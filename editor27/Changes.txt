@@ -1,0 +1,9 @@
+OpenTzar WMP-1.7.27 – poprawki edytora map i kampanii
+
+• Rozszerzona zgodność ze starszymi mapami i kampaniami.
+• Poprawki zapisu i odczytu właściwości obiektów, nazw, bohaterów, królestw oraz zdarzeń.
+• Poprawki przenoszenia bohaterów i identyfikacji misji między mapami kampanii.
+• Dodatkowe ostrzeżenie o warunku strat z pustym wyborem królestwa i progiem zero, bez automatycznego zmieniania autorskich scenariuszy.
+• Zachowane poprzednie mody, nowe style SI i flota.
+
+Automatyczne testy Windows kandydata TEST40: 457 testów silnika oraz 59 edytora zaliczonych. Pełny ręczny test edytora i kampanii pozostaje do weryfikacji. Prosimy o zgłaszanie błędów, najlepiej z mapą lub zapisem gry i opisem kroków. Launcher 0.25 bez zmian.
