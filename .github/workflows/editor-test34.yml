@@ -1,12 +1,12 @@
-name: OpenTzar editor TEST36 - editor RC (no publication)
+name: OpenTzar editor TEST39 - Windows audit (no launcher release)
 on:
   push:
-    branches: [dev/editor-test36-1726]
+    branches: [dev/editor-test39-1726]
     paths: ['editor34/**', '.github/workflows/editor-test34.yml']
 permissions:
   contents: read
 concurrency:
-  group: editor-test36-1726
+  group: editor-test39-1726
   cancel-in-progress: false
 jobs:
   game:
@@ -89,6 +89,8 @@ jobs:
           if ($LASTEXITCODE) {throw 'AI runtime probe source mismatch'}
           python editor34/apply.py
           if ($LASTEXITCODE) {throw 'Editor candidate source overlay mismatch'}
+          python editor34/verify39.py
+          if ($LASTEXITCODE) {throw 'TEST39 patch mismatch'}
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -168,13 +170,7 @@ jobs:
           } finally { Pop-Location }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: OpenTzar-Editor-WMP-1726-TEST36-x64
+          name: OpenTzar-Editor-WMP-1726-TEST39-x64
           path: candidate/
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: OpenTzar-Editor-TEST36-Rust
-          path: build-editor/src/src/**/*.rs
           if-no-files-found: error
           retention-days: 1

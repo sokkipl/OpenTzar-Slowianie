@@ -1,0 +1,189 @@
+--- a/src/world/editor_catalog/campaign.rs
++++ b/src/world/editor_catalog/campaign.rs
+@@ -19,6 +19,25 @@
+     pub missions:Vec<Mission>,
+     pub original:Option<Vec<u8>>,
+ }
++// Set the native WCM prologue only when creating a campaign.
++// Tzar 1.01 otherwise cannot locate MAPS/Maps.ini in the archive.
++fn new_campaign_archive(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
++    let mut raw = hpfs::create_maps(files)?;
++    raw[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
++    raw[24..28].copy_from_slice(&8u32.to_le_bytes());
++    raw[28..32].copy_from_slice(&1u32.to_le_bytes());
++    Ok(raw)
++}
++
++#[test]
++fn editor_test38_new_campaign_has_native_index() {
++    let index = b"[MAPS]\r\nOne=yes\r\n";
++    let bytes = new_campaign_archive(&BTreeMap::from([("maps.ini".into(), index.to_vec())])).unwrap();
++    assert_eq!(&bytes[12..16], &u32::MAX.to_le_bytes());
++    assert_eq!(&bytes[24..32], &[8,0,0,0,1,0,0,0]);
++    assert_eq!(&hpfs::read(&bytes).unwrap().files[b"maps/maps.ini".as_slice()].data, index);
++}
++
+ impl PartialEq for Draft{fn eq(&self,other:&Self)->bool{self.description==other.description&&self.missions==other.missions}}
+ impl Eq for Draft{}
+ fn normalize(path:&str)->String{path.replace('\\',"/").to_ascii_lowercase()}
+@@ -220,6 +239,13 @@
+         }
+         let mut desc=encoded(&self.description,500)?;desc.push(0);
+         files.insert("campaign description.ini".into(),desc);
++        let native_hp = if let Some(raw) = &self.original {
++            crate::scenario::hero_hp_101(&hpfs::read(raw)?.files.get(b"maps/maps.ini".as_slice()).ok_or("Brak maps.ini")?.data)
++        } else { true };
++        if native_hp {
++            ini.push_str(crate::scenario::HERO_HP_101);
++            ini.push_str("\r\n");
++        }
+         files.insert("maps.ini".into(),ini.into_bytes());
+         let raw=if let Some(original)=&self.original{
+             let archive=hpfs::read(original)?;let prior=Self::open(original)?;
+@@ -236,8 +262,8 @@
+                 let raw=hpfs::rewrite(original,&changes)?;let actual=hpfs::read(&raw)?;
+                 if actual.files.len()!=archive.files.len()||archive.files.iter().any(|(k,m)|actual.files.get(k).map(|v|&v.data)!=Some(changes.get(k).unwrap_or(&m.data))){return Err("Naruszono oryginalną zawartość WCM".into())}raw
+             }else if extra{return Err("Kampania ma dodatkowe dane. Zmiana listy misji jest zablokowana, aby zachować nieznane zależności; możesz edytować istniejące misje, opisy i kolejność.".into())}
+-            else{hpfs::create_maps(&files)?}
+-        }else{hpfs::create_maps(&files)?};
++            else{new_campaign_archive(&files)?}
++        }else{new_campaign_archive(&files)?};
+         let check=Self::open(&raw)?;
+         if check!=*self{return Err("Kontrola zapisu WCM nieudana".into());}
+         Ok(raw)
+--- a/src/scenario.rs
++++ b/src/scenario.rs
+@@ -237,6 +237,12 @@
+         map_preview_art:scenario_bitmap(c,"minimap.bmp"),
+     })
+ }
++// New campaigns opt in explicitly. Historical custom WCMs keep their own rules.
++pub(crate) const HERO_HP_101: &str = ";OpenTzar hero HP 1.01";
++pub(crate) fn hero_hp_101(index: &[u8]) -> bool {
++    index.split(|&b| b == b'\n').any(|line| line.trim_ascii() == HERO_HP_101.as_bytes())
++}
++
+ impl Scenario {
+     /// Opens only the blocks of this scenario, even inside a large campaign.
+     pub fn container(&self) -> Result<Container> {
+@@ -276,7 +282,8 @@
+                 })
+             })
+         };
+-        let classic = matches(&outer, "maps/maps.ini", 197, 0x45a0_e994)
++        let classic = outer.get("maps/maps.ini").is_ok_and(|ini| hero_hp_101(&ini))
++            || matches(&outer, "maps/maps.ini", 197, 0x45a0_e994)
+             && (matches(&outer, "maps/campaign description.ini", 195, 0x9ff4_fd60)
+                 || anchors());
+         Ok((outer.open_nested(nested)?, classic))
+@@ -388,6 +395,21 @@
+                 )?;
+                 next.push(next_maps(&map, &mission.header));
+                 campaign.missions.push(mission);
++            }
++            // Several WMPs created from one template can share their internal
++            // grid name. Keep the first legacy ID for existing saves.
++            let mut used = std::collections::BTreeSet::new();
++            for mission in &mut campaign.missions {
++                if !used.insert(mission.id.clone()) {
++                    let path = map_key(mission.nested.as_deref().unwrap_or_default());
++                    let prefix = format!("{}::nested::{path}", mission.id);
++                    mission.id = prefix.clone();
++                    let mut n = 1u32;
++                    while !used.insert(mission.id.clone()) {
++                        mission.id = format!("{prefix}::{n}");
++                        n += 1;
++                    }
++                }
+             }
+             // The expansion's directory order includes ending branches first.
+             // Numbered scenario names are its stable story order.
+--- a/src/world/editor_catalog/workspace.rs
++++ b/src/world/editor_catalog/workspace.rs
+@@ -518,6 +518,18 @@
+     fn overflow_message((id, i): (u16, usize), sum: u64) -> String {
+         let stat = ["atak", "obrona"][i];
+         format!("Jednostka #{id}, {stat} z wyposażeniem wynosi co najmniej {sum}. Przekroczenie 65535 grozi wyzerowaniem lub obniżeniem statystyki. Zmniejsz wartość lub premię.")
++    }
++    // Tzar 1.01 reads this byte count before it opens .objext.
++    // Only an explicit edit of object identities should touch it.
++    fn sync_identity_size(&self, a: &hpfs::Archive, changes: &mut BTreeMap<Vec<u8>, Vec<u8>>) -> crate::Result<()> {
++        let grid = &self.state.grid;
++        if let Some(ext) = changes.get(&key(grid, "objext")) {
++            let len = u32::try_from(ext.len())?;
++            let k = key(grid, "header");
++            let h = changes.entry(k.clone()).or_insert(data(a, &k)?.to_vec());
++            h.get_mut(22..26).ok_or("Niepełny nagłówek WMP")?.copy_from_slice(&len.to_le_bytes());
++        }
++        Ok(())
+     }
+     fn rewrite(&self,a:&hpfs::Archive,changes:BTreeMap<Vec<u8>,Vec<u8>>)->crate::Result<State>{
+         let original=hpfs::read(&self.original)?;
+@@ -1546,7 +1558,7 @@
+             }
+             ext=super::hero::patch(&ext,id,&identity)?;
+         }
+-        if ext!=original_ext{changes.insert(ek,ext);}
++        if ext!=original_ext{changes.insert(ek,ext);self.sync_identity_size(&a, &mut changes)?;}
+         if !clip.inventory.is_empty(){
+             let remap=clip.objects.iter().zip(&ids).map(|(o,id)|(o.id,*id)).collect::<BTreeMap<_,_>>();
+             for [h,j] in &clip.inventory{
+@@ -1682,13 +1694,15 @@
+         let k=key(&s.grid,"objext");
+         let raw=archive.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+         let ext=super::hero::patch(raw,id,&identity)?;
+-        let next=self.rewrite(&archive,BTreeMap::from([(k.clone(),ext.clone())]))?;
++        let mut changes = BTreeMap::from([(k.clone(),ext.clone())]);
++        self.sync_identity_size(&archive, &mut changes)?;
++        let next=self.rewrite(&archive,changes.clone())?;
+         let next=decode(hpfs::set_root_member(&next.bytes,&name,bytes.clone())?)?;
+         let check=hpfs::read(&next.bytes)?;
+         if data(&check,&k)?!=ext.as_slice()||data(&check,name.as_bytes())?!=bytes.as_slice()||
+             next.mission.script!=s.mission.script||next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+             next.mission.objects.len()!=s.mission.objects.len()||
+-            archive.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
++            archive.files.iter().any(|(n,m)|!changes.contains_key(n)&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+             return Err("Import portretu naruszył dane mapy".into());
+         }
+         let i=object_pos(s,id)?;
+@@ -1760,12 +1774,14 @@
+         let s=&self.state;let a=hpfs::read(&s.bytes)?;let k=key(&s.grid,"objext");
+         let raw=a.files.get(&k).map(|m|m.data.as_slice()).unwrap_or(&[]);
+         let bytes=super::hero::patch(raw,id,value)?;
+-        let next=self.rewrite(&a,BTreeMap::from([(k.clone(),bytes.clone())]))?;
++        let mut changes = BTreeMap::from([(k.clone(),bytes.clone())]);
++        self.sync_identity_size(&a, &mut changes)?;
++        let next=self.rewrite(&a,changes.clone())?;
+         let check=hpfs::read(&next.bytes)?;
+         if data(&check,&k)?!=bytes.as_slice()||next.mission.script!=s.mission.script||
+             next.grid.cells!=s.grid.cells||next.grid.side!=s.grid.side||next.biome!=s.biome||
+             next.mission.objects.len()!=s.mission.objects.len()||
+-            a.files.iter().any(|(n,m)|n!=&k&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
++            a.files.iter().any(|(n,m)|!changes.contains_key(n)&&check.files.get(n).map(|v|&v.data)!=Some(&m.data)){
+             return Err("Zmiana opisu naruszyła dane mapy".into());
+         }
+         let i=object_pos(s,id)?;
+@@ -2860,6 +2876,23 @@
+             let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);
+             assert_eq!(doc.state.bytes,original);
+         }
++    }
++    #[test]
++    fn editor_test38_identity_size_tracks_native_records(){
++        let mut doc=fixture();
++        let initial=doc.state.bytes.clone();
++        for (id,name) in [(1,"Łukasz"),(3,"Lidia"),(1,"Strażnik")] {
++            let mut identity=doc.object_identity(id).unwrap();
++            identity.name=name.into();
++            doc.commit(doc.propose_identity(id,&identity).unwrap());
++            let a=hpfs::read(&doc.state.bytes).unwrap();
++            let header=data(&a,&key(&doc.state.grid,"header")).unwrap();
++            let ext=data(&a,&key(&doc.state.grid,"objext")).unwrap();
++            assert_eq!(u32::from_le_bytes(header[22..26].try_into().unwrap()) as usize,ext.len());
++            assert_eq!(Workspace::open(doc.state.bytes.clone()).unwrap().object_identity(id).unwrap(),identity);
++        }
++        for _ in 0..3 {let undo=doc.undo_preview().unwrap().unwrap();doc.commit_undo(undo);}
++        assert_eq!(doc.state.bytes, initial);
+     }
+     #[test]
+     fn editor_fix20_rotation_and_name(){
