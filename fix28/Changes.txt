@@ -1,0 +1,20 @@
+OpenTzar WMP-1.7.28 – zbiorcza poprawka rozgrywki FIX12/B/C
+
+SI i gospodarka:
+• SI Słowian rekrutuje własne jednostki zamiast europejskich odpowiedników.
+• Wydobycie żelaza przez SI i naturalne złoża żelaza poza zamkami.
+• SI korzysta z nowych okrętów i machin oblężniczych.
+• Lepszy podział pracowników, zbieranie jajek i ścinanie drzew.
+• Domykanie murów, priorytetowe wycinanie przeszkadzających drzew i ulepszanie fortyfikacji (także palisady i stołpy).
+
+Magia i Mitologiczne Wrota:
+• Grupowe przywoływanie Leszych i sadzenie drzew na kolejnych wolnych polach, z kontrolą kosztów.
+• Oryginalne okręty mogą atakować Jaszczuroczłeki w wodzie i na lądzie.
+• Aktywne umiejętności jednostek Wrót dostępne przy zaznaczeniu grupowym, w tym start i lądowanie Gargulców. Brak many lub odnowienie u jednej jednostki nie blokuje pozostałych.
+• Dopasowanie ramek zaznaczenia Leszego, Wołchwa, Taraski i Gargulca (również w locie).
+
+Interfejs i stabilność:
+• Obracanie bram i mostów z zachowaniem wybranej orientacji.
+• Naprawione zakończenie przegranej rozgrywki i przejście do statystyk.
+
+Zachowano poprawki edytora z WMP-1.7.27, istniejące mody i zapis graczy. Launcher bez zmian; aktualizacja przez zakładkę Aktualizacje. Wcześniejszy FIX12C: 392 testy rdzenia i 20 dodatkowych zaliczone. Najnowsze grupowe umiejętności, ramki i okręty kontra Jaszczuroczłeki prosimy jeszcze sprawdzić w rozgrywce.
