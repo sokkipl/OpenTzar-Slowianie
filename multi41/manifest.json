@@ -1,0 +1,102 @@
+[
+  {
+    "path": "src/bin/ot-probe.rs",
+    "before": null,
+    "after": "67f4c635a10e31497afc6173f72eb580c8a9b66950ca7b51fb3d63340c40ef66"
+  },
+  {
+    "path": "src/bin/verify13.rs",
+    "before": null,
+    "after": "b9833b76c3707c113fdfbea149f0ccc390a51f7e94164b9ed90e1ef67b4bf6d7"
+  },
+  {
+    "path": "src/frontend/gameplay.rs",
+    "before": "5b50dd084aa61c4b5f4313590d719b08a5fc6aae09c66ba9f3c503c23ddabf16",
+    "after": "beb5d38eaccd28c9ab96d9c4937d32e509329f626146dd80d6ef3972e5ea6bfb"
+  },
+  {
+    "path": "src/frontend/menu_ui.rs",
+    "before": "2efba51a27b566a6a929ae1b4ce14926b43c0c0e50f95cd72d5e39b28bd933fc",
+    "after": "63d3d7766130723de9e8152b8009b58895429af6899d720d1bef9514f6c6a56b"
+  },
+  {
+    "path": "src/frontend/mission.rs",
+    "before": "e6668eaf4cd893dacc2dc2bacb2042f8bb0a0856b9fd7a50ea1937bc438d6de6",
+    "after": "d798b9d4cde13af406fdca65a86e875ba82c686674100f24de1c29725e229b09"
+  },
+  {
+    "path": "src/frontend/mod.rs",
+    "before": "fa53d86b8f0cc425b79275817424205d6a707dfc80bbd1f67b0ada2ebcc14cc0",
+    "after": "5c29e69fa7448115f0f599916e930d8b26e192a745a271b377a1db823bdab6c0"
+  },
+  {
+    "path": "src/frontend/scene.rs",
+    "before": "460f804b598f579139329b7fda044bc65817dc42cbb850fe278aef589759edd8",
+    "after": "127150b59302441c6705ea37c4025f094e11a754a167a833689a48b1f62f00b6"
+  },
+  {
+    "path": "src/gameplay/combat.rs",
+    "before": "a2f9233d1b35f746bc243a57dfa7d00add8ca306e1e1eaef4133a80ffe678685",
+    "after": "edf854c3a131ecceb387c1b9aefb29dd34ca6c7f52a4c1113a9117be8cbae429"
+  },
+  {
+    "path": "src/gameplay/formation_drill_tests.rs",
+    "before": "cf4232f4c07ace92f7405c1317574331c54eb4a24a6356af2a4db0ac2f222a33",
+    "after": "95c3f72c682723fa5020ff3a37c7e1ffd09e756a11cbd4b3fb128a2a5436b792"
+  },
+  {
+    "path": "src/gameplay/formations.rs",
+    "before": "bd5eab6ffd8d92c49a810b5ceef2db2fbcd0e7c7604c29a6e1b1aa2e29435253",
+    "after": "95ed272b10e43ccbd303e560a417b003ef8868a14789104ed34f658a64b5ede6"
+  },
+  {
+    "path": "src/gameplay/movement.rs",
+    "before": "f2252d34b25cd102ea94b3ddb417d601977a623a9c8c23972bafde11d4bedde9",
+    "after": "2094c89b9e5edf053315fa42592de267c56a6e988735c0aa9b244faea88f4e3f"
+  },
+  {
+    "path": "src/gameplay.rs",
+    "before": "365757cb614444dd93fa2a5a8531720de5a0352411c7dbfe056bdf537522c2e5",
+    "after": "9357c5824494fdef4fc6847d089d61dff31e762b41b5a7c373129d7adf1994a9"
+  },
+  {
+    "path": "src/hud.rs",
+    "before": "139877f117b6a10802db90430ca1f1aca835ed93b2f1191882c1e8b802c09fba",
+    "after": "a55dd9f0796214d7f33e8662a04c2f99e50afeb0c9af342414d79d31715506af"
+  },
+  {
+    "path": "src/lib.rs",
+    "before": "c009acfdb5a5061e46a90e656e69adf4ddcd237273773e83cb0cf51c14945146",
+    "after": "0af6a0df3b200104efd8348c15b5d5d61442f9f2fcc6ffb4c740b9aef0939fd9"
+  },
+  {
+    "path": "src/menu.rs",
+    "before": "e7ba5085d350bc38263bce72e241e91ac228f1cee2ffb63a5a5156b6c45b70c0",
+    "after": "b97eb3a8b656049f52d5b46acf23d8ed23c53d4ccbc2aba9322217c7650d27b7"
+  },
+  {
+    "path": "src/online.rs",
+    "before": null,
+    "after": "89decffaebbe2d4823b99ffd98efc61ae5db9f0e9f0a459d880d75d58e7baf58"
+  },
+  {
+    "path": "src/panel11.rs",
+    "before": null,
+    "after": "40a4473804e074d23a22c5ab73df11c63d5ce8ff8eb92f6d6880cf6b3802dea8"
+  },
+  {
+    "path": "src/record13.rs",
+    "before": null,
+    "after": "9a26025c2294410651b3ea92a68aa128d324520f4fa2adc44018b22d36059671"
+  },
+  {
+    "path": "src/replay13.rs",
+    "before": null,
+    "after": "0d169951d5f9008fc0b5eccad0ab18dc1bfc08caaa192caee48f3e5e9b60631f"
+  },
+  {
+    "path": "src/simulation.rs",
+    "before": "ecb49da433c968210b5878ef62595ebce1b79819a33f2e9058a8f2810f43043b",
+    "after": "b32049ba65b51ea214fae7f30efea494bb6be05f84aca22b4bc7a384de09baf7"
+  }
+]
