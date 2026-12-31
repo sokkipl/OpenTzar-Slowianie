@@ -27,7 +27,7 @@ jobs:
           if ($LASTEXITCODE) {throw 'Unexpected baseline'}
           $changes = @(git diff --name-only 9d887785768713e5461f4d77ef00d2abe9d7c3a7 HEAD)
           if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/launcher26-pending[.]yml|launcher26/(Launcher[.]cs|READY|publish[.]sh))$'}).Count -gt 0) {throw 'Unexpected scope'}
-          if((Get-Content launcher26/READY -Raw).Trim() -ne 'PUBLISH-LAUNCHER-026-NO-DISCORD'){throw 'Missing release marker'}
+          if((Get-Content launcher26/READY -Raw).Trim() -ne 'PUBLISH-LAUNCHER-026-NO-DISCORD-SCAN-RETRY'){throw 'Missing release marker'}
           gh release download launcher-self-channel -p launcher.json -O previous-launcher.json
           if($LASTEXITCODE){throw 'Could not verify old launcher channel'}
           if((Get-FileHash previous-launcher.json -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8dbe3750c8c34c0289cf4e9e2acb447d7684479112664a69002f0b412ec250fe'){throw 'Public launcher channel changed'}
@@ -139,7 +139,18 @@ jobs:
           $since=Get-Date
           $auditLog='Microsoft-Windows-Windows Defender/Operational'
           if(!(Get-WinEvent -ListLog $auditLog -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
-          foreach($item in @((Resolve-Path output/OpenTzarLauncher.exe).Path,(Resolve-Path OpenTzar_Launcher_0.26.zip).Path)){
+          # Hosted runners may exclude the D: checkout from Defender scanning.
+          # Scan byte-identical copies in a fresh C: directory, without modifying any Defender exclusions.
+          $scanRoot=Join-Path $env:SystemDrive ("OTScan-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $scanRoot -ErrorAction Stop | Out-Null
+          $scanTargets=@()
+          foreach($original in @((Resolve-Path output/OpenTzarLauncher.exe).Path,(Resolve-Path OpenTzar_Launcher_0.26.zip).Path)){
+            $target=Join-Path $scanRoot (Split-Path $original -Leaf)
+            Copy-Item -LiteralPath $original -Destination $target -ErrorAction Stop
+            if((Get-FileHash $target -Algorithm SHA256).Hash -ne (Get-FileHash $original -Algorithm SHA256).Hash){throw 'Scan copy differs from original'}
+            $scanTargets+=$target
+          }
+          foreach($item in $scanTargets){
             # Bookmark EventRecordID before the command, not wall-clock milliseconds.
             $beforeId=(Get-WinEvent -LogName $auditLog -MaxEvents 1 -ErrorAction Stop).RecordId
             & $scan -Scan -ScanType 3 -File $item
@@ -163,6 +174,11 @@ jobs:
             Write-Host "Defender audited successful scan for $item"
           }
           if(@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since}).Count){throw 'Defender detection'}
+          for($n=0;$n -lt $scanTargets.Count;$n++){
+            $original=if($n -eq 0){'output/OpenTzarLauncher.exe'}else{'OpenTzar_Launcher_0.26.zip'}
+            if((Get-FileHash $scanTargets[$n]).Hash -ne (Get-FileHash $original).Hash){throw 'Scanned file changed'}
+          }
+          Remove-Item -LiteralPath $scanRoot -Recurse -Force
           $lm=Get-Content launcher.json -Raw | ConvertFrom-Json
           if((Get-FileHash OpenTzar_Launcher_0.26.zip).Hash.ToLowerInvariant() -ne $lm.sha256){throw 'Launcher ZIP changed'}
           $lm.sha256 | Set-Content -Encoding ascii DEFENDER-APPROVED-LAUNCHER.txt
