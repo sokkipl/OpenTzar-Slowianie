@@ -1,0 +1,122 @@
+name: OpenTzar TEST36 - Windows executable verification
+on:
+  push:
+    branches: [dev/editor-test36-smoke-1726]
+    paths: ['.github/workflows/editor-test36-smoke.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5cd91b8719fdae8c003c2d6d5b7d78710b86e14e
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact public 1.7.26 ancestry and scope
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor 9290b5abbe3f0ea7a54fc668d6fc90e04e8f15df HEAD
+          if ($LASTEXITCODE) {throw 'Unexpected base'}
+          $changes = @(git diff --name-only 9290b5abbe3f0ea7a54fc668d6fc90e04e8f15df HEAD)
+          if ($LASTEXITCODE -or @($changes | Where-Object {$_ -notmatch '^([.]github/workflows/editor-test34[.]yml|editor34/[^/]+)$'}).Count -gt 0) {throw 'Unexpected scope'}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Read the approved 1.7.6 game package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download wmp-public-1-7-6 -p OpenTzar_WMP_1_7_6_Windows_x64.zip -O previous.zip
+          if ($LASTEXITCODE) {throw 'Could not fetch previous ZIP'}
+      - name: Validate baseline and integrate Mitologiczne Wrota
+        shell: pwsh
+        run: |
+          python wrota/prepare.py
+          if ($LASTEXITCODE) {throw 'Invalid inputs'}
+          python p0/apply_sources.py
+          if ($LASTEXITCODE) {throw 'Source overlay does not match verified baseline'}
+          python p0/verify_sources.py
+          if ($LASTEXITCODE) {throw 'Engine patch differs from tested candidate'}
+          python forest/apply.py
+          if ($LASTEXITCODE) {throw 'Forest patch mismatch'}
+          python wmp1711/apply.py
+          if ($LASTEXITCODE) {throw 'WMP-1.7.11 patch mismatch'}
+          python wmp1712/apply.py
+          if ($LASTEXITCODE) {throw 'Campaign pathfinding patch mismatch'}
+          python wmp1713/apply.py
+          if ($LASTEXITCODE) {throw 'Approved FIX6 source overlay mismatch'}
+          python campaign_guard/apply.py
+          if ($LASTEXITCODE) {throw 'Guard patch mismatch'}
+          python campaign_guard/apply_items.py
+          if ($LASTEXITCODE) {throw 'Item catalogue patch mismatch'}
+          python modes/apply.py
+          if ($LASTEXITCODE) {throw 'Modes source mismatch'}
+          python baszta/apply.py build-editor/src
+          if ($LASTEXITCODE) {throw 'Artillery source patch'}
+          python fix/apply.py game
+          if ($LASTEXITCODE) {throw 'Graphics, map and stats patch'}
+          python salwa/apply.py game
+          if ($LASTEXITCODE) {throw 'Rocket patch mismatch'}
+          python stats19/apply.py
+          if ($LASTEXITCODE) {throw 'Statistics patch mismatch'}
+          python editor20/apply.py
+          if ($LASTEXITCODE) {throw '1.7.20 mismatch'}
+          python editor21/apply.py
+          if ($LASTEXITCODE) {throw '1.7.21 mismatch'}
+          python editor22/apply.py
+          if ($LASTEXITCODE) {throw 'Editor patch mismatch'}
+          python siege23/apply.py
+          if ($LASTEXITCODE) {throw '1.7.24 source mismatch'}
+          python perf24/apply.py
+          if ($LASTEXITCODE) {throw '1.7.24 mismatch'}
+          python fleet25/apply.py
+          if ($LASTEXITCODE) {throw 'Fleet overlay mismatch'}
+          python ai26/apply.py
+          if ($LASTEXITCODE) {throw 'AI overlay mismatch'}
+          python ai26/release_probe.py
+          if ($LASTEXITCODE) {throw 'AI runtime probe source mismatch'}
+          python editor34/apply.py
+          if ($LASTEXITCODE) {throw 'Editor candidate source overlay mismatch'}
+      - name: Fetch and verify the exact non-release candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52874239078 --repo sokkipl/OpenTzar-Slowianie --name OpenTzar-Editor-WMP-1726-TEST36-x64 --dir candidate
+          if ($LASTEXITCODE) {throw 'Cannot download candidate'}
+          if ((Get-Content candidate/commit.txt).Trim() -ne '5cd91b8719fdae8c003c2d6d5b7d78710b86e14e') {throw 'Unexpected build'}
+          $hash=(Get-FileHash candidate/retzar.exe -Algorithm SHA256).Hash
+          if ($hash -ne '8cb63ac6bd161ddb287d0ff209acf2b9b50cf636e1dd4065b7d57273e7ecd832') {throw 'Unexpected executable'}
+          Copy-Item candidate/retzar.exe build-editor/retzar.exe
+          Write-Host "Verified $hash"
+      - name: Launch the candidate on Windows with and without gateways
+        shell: pwsh
+        run: |
+          function Check-Process([string]$flag, [int]$expected) {
+            $p=Start-Process -FilePath "$PWD/build-editor/retzar.exe" -ArgumentList $flag -WorkingDirectory "$PWD/build-editor" -PassThru
+            if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Timeout $flag" }
+            Write-Host "$flag exit=$($p.ExitCode) expected=$expected"
+            if ($p.ExitCode -ne $expected) {
+              if (Test-Path build-editor/runtime-art-v1.error) { Get-Content build-editor/runtime-art-v1.error }
+              throw "Unexpected exit code $flag"
+            }
+          }
+          Check-Process '--help' 0
+          $env:OT_AI_STYLE_TEST='1'
+          Check-Process '--ot-check-ai-profiles-on' 0
+          Check-Process '--ot-check-ai-profiles-off' 2
+          $env:OT_AI_STYLE_TEST='0'
+          Check-Process '--ot-check-ai-profiles-off' 0
+          Check-Process '--ot-check-ai-profiles-on' 2
+          foreach ($gate in @('0', "$PWD/Mods/MagiczneWrota")) {
+            $env:OT_MAGIC_GATEWAYS=$gate
+            Check-Process '--ot-check-assets' 0
+            $count=@(Get-Content build-editor/runtime-art-v1.ok).Count
+            Write-Host "Runtime files $count gateways=$gate"
+            if ($count -lt 1) {throw 'No assets checked'}
+          }
