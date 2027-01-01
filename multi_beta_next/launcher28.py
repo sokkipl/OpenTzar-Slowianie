@@ -77,5 +77,7 @@ edit('''       var pending=form.MultiplayerPendingBounds();
        if(!form.L(400,494,846,855-494).Contains(pending)||multi.r!=pending||form.hits.Any(h=>h!=multi&&h.r.IntersectsWith(pending)))
         throw new IOException("Multiplayer action overlaps another control or is missing");
        ReadBeta();''')
+edit('  bool restarting=args.Length==1&&args[0]=="--restart-after-update";','''  if(args.Length==1&&args[0]=="--selftest-installed-beta"){try{var m=ReadBeta();if(!VerifiedBeta(Path.Combine(Root,"MultiBeta",m.payloadId),m))Environment.Exit(7);return;}catch{Environment.Exit(7);return;}}
+  bool restarting=args.Length==1&&args[0]=="--restart-after-update";''')
 assert "multi-beta-public-channel" not in s and "OpenTzar_MULTI_BETA_20270101_Windows_x64.zip" not in s
 Path('Launcher28.cs').write_text(s,encoding='utf-8-sig')
