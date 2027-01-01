@@ -1,0 +1,120 @@
+name: Publish independently checked standalone Multiplayer Beta 0.28 (no Discord)
+on:
+  push:
+    branches: [review/multi-beta-client-install]
+    paths: ['.github/workflows/multi-beta-direct-028-publish.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: opentzar-multi-direct-028-public
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the exact successful QA run, live TLS check and artifact
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = sokkipl/OpenTzar-Slowianie
+          gh api "repos/$GH_REPO/actions/runs/53208023299" > qa.json
+          jq -e '.conclusion=="success" and .head_sha=="b8665b73fc99a511d064649935ea2189f9aefd08"' qa.json
+          gh api "repos/$GH_REPO/actions/runs/53211576090" > live.json
+          jq -e '.conclusion=="success" and .head_sha=="73e95262d4c07048c13940b9ffad1393ed97d168" and .run_attempt>=2' live.json
+          gh api "repos/$GH_REPO/actions/artifacts/18429882901" > artifact.json
+          jq -e '.id==18429882901 and .expired==false and .digest=="sha256:c7e3a9cefc15c7755279e85cdc7be8162541ea53f30b4f448d78be540a6e1e63" and .workflow_run.id==53208023299' artifact.json
+          gh api "repos/$GH_REPO/actions/artifacts/18429882901/zip" > reviewed.zip
+          echo 'c7e3a9cefc15c7755279e85cdc7be8162541ea53f30b4f448d78be540a6e1e63  reviewed.zip' | sha256sum -c
+          python - <<'PY'
+          import zipfile,pathlib,json,hashlib,re
+          with zipfile.ZipFile("reviewed.zip") as z:
+              assert set(z.namelist())=={"Candidate.msi","client-review-files.json","Candidate.payload.json"}
+              assert z.testzip() is None
+              a=json.loads(z.read("Candidate.payload.json"))
+              b=json.loads(z.read("client-review-files.json"))
+              assert a["files"]==b["files"] and len(a["files"])==1292
+              assert a["files"]["Game/OpenTzar.exe"]=="967fbe6eabf8f2a3708a449cc50999966403340234a7cc68ae01d3e35304e284"
+              assert all(not re.search(r"(?i)(^|/)(server\.exe|verify13\.exe|accounts11\.json|smoke-accounts\.json|known_hosts|ready\.json)$|\.(wdt|wdk|pem|key|pfx|p12|ps1|cmd|bat|vbs|py)$",n) for n in a["files"])
+              assert "OpenTzar-FINAL-RC1.exe" in a["files"] and "opentzar_direct_transport.dll" in a["files"]
+              assert re.fullmatch(r"[a-f0-9]{64}",a["payloadId"])
+              canonical="".join(h+" "+n+"\n" for n,h in sorted(a["files"].items())).encode()
+              assert hashlib.sha256(canonical).hexdigest()==a["payloadId"]
+              msi=z.read("Candidate.msi")
+              assert msi[:8]==bytes.fromhex("d0cf11e0a1b11ae1")
+              name="OpenTzar_Multiplayer_Beta_0.28_Windows_x64.msi"
+              pathlib.Path(name).write_bytes(msi)
+              pathlib.Path("SHA256.txt").write_text(hashlib.sha256(msi).hexdigest()+"  "+name+"\n")
+              pathlib.Path("payload-id.txt").write_text(a["payloadId"])
+          print("Exact tested MSI and payload manifest verified.")
+          PY
+      - name: Draft release and opt out of Discord before publication
+        run: |
+          set -euo pipefail
+          tag=multi-beta-v0.28-direct
+          msi=OpenTzar_Multiplayer_Beta_0.28_Windows_x64.msi
+          test "$(gh api "repos/$GH_REPO" --jq .private)" = false
+          if gh release view "$tag" >/dev/null 2>&1; then echo 'Release exists; stop instead of overwriting'; exit 1;fi
+          cat > notes.md <<'NOTES'
+          ## Multiplayer Beta 0.28 – osobny instalator Windows x64
+          - Bez lokalnego procesu server.exe ani verify13.exe; klient łączy się bezpośrednio z VPS przez TLS 1.3.
+          - Standardowy instalator MSI, bez zmiany ochrony Windows i bez automatycznego pobierania przez stary launcher.
+          - Wymaga oryginalnego Tzara i istniejącego konta testowego. Zwykła gra, edytor, mody i publiczny kanał WMP pozostają bez zmian.
+          - Wersja beta jest jeszcze bez podpisu cyfrowego; Windows może poinformować o nieznanym wydawcy. Nie wyłączaj Defendera ani nie dodawaj wyjątków; w razie wykrycia zagrożenia przerwij instalację.
+          - Zainstalowany klient jest odizolowany od dotychczasowej gry. Po instalacji uruchom plik:
+          NOTES
+          printf '\n`%%LOCALAPPDATA%%\\OpenTzar\\Player\\MultiBeta\\%s\\OpenTzar-FINAL-RC1.exe`\n' "$(cat payload-id.txt)" >> notes.md
+          cat >> notes.md <<'NOTES'
+
+          Weryfikacja: 470 testów silnika oraz test znacznika rozkazu; kompilacja, skan aktywnym Defenderem, instalacja, kontrola plików i odinstalowanie na Windows. Zweryfikowane bezpośrednie połączenie TLS z VPS po aktualizacji certyfikatu. Rozgrywka dwóch użytkowników na nowym kliencie nadal do potwierdzenia.
+
+          **Nie używaj starej paczki multiplayer z launchera 0.27.** Ten instalator zastępuje ją jako osobna publiczna beta.
+          NOTES
+          gh release create "$tag" "$msi" SHA256.txt --target b8665b73fc99a511d064649935ea2189f9aefd08 --draft --prerelease --latest=false --title 'OpenTzar Multiplayer Beta 0.28 - review' --notes-file notes.md
+          rid=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          echo "$rid" > release-id.txt
+          for i in 1 2 3 4 5; do
+            gh api "repos/$GH_REPO/contents/discord-announced.json?ref=discord-notify-state" > notify-current.json
+            python - <<'PY'
+          import base64,json
+          r=json.load(open("notify-current.json"))
+          data=json.loads(base64.b64decode(r["content"]))
+          data["release_ids"]=sorted(set(data["release_ids"])|{int(open("release-id.txt").read())})
+          out={"message":"Skip Discord announcement for requested direct beta 0.28","branch":"discord-notify-state","sha":r["sha"],"content":base64.b64encode(json.dumps(data,indent=2).encode()).decode()}
+          json.dump(out,open("notify-update.json","w"))
+          PY
+            if gh api -X PUT "repos/$GH_REPO/contents/discord-announced.json" --input notify-update.json >/dev/null; then break; fi
+            sleep 2
+          done
+          gh api "repos/$GH_REPO/contents/discord-announced.json?ref=discord-notify-state" > notify-confirmed.json
+          python - <<'PY'
+          import base64,json
+          r=json.load(open("notify-confirmed.json"))
+          assert int(open("release-id.txt").read()) in json.loads(base64.b64decode(r["content"]))["release_ids"]
+          PY
+          # Before the release is visible, verify the uploaded assets.
+          for f in "$msi" SHA256.txt; do
+            got=$(gh api "repos/$GH_REPO/releases/$(cat release-id.txt)" --jq ".assets[] | select(.name==\"$f\") | .digest")
+            test "$got" = "sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+          done
+      - name: Publish new beta and check public direct download
+        run: |
+          set -euo pipefail
+          tag=multi-beta-v0.28-direct
+          msi=OpenTzar_Multiplayer_Beta_0.28_Windows_x64.msi
+          gh release edit "$tag" --draft=false --latest=false
+          public="https://github.com/$GH_REPO/releases/download/$tag/$msi"
+          curl --fail --location --retry 3 "$public" -o public.msi
+          test "$(sha256sum public.msi | cut -d' ' -f1)" = "$(sha256sum "$msi" | cut -d' ' -f1)"
+          echo "PUBLIC URL: $public"
+          cat SHA256.txt
+          echo "INSTALL PAYLOAD ID: $(cat payload-id.txt)"
+          # Mark the previous beta's release description superseded without moving
+          # stable channels or deleting/replacing any previously published asset.
+          gh release view multi-beta-public-channel --json body --jq .body > old-notes.md
+          { printf '**UWAGA: stara paczka multiplayer 0.27 jest zastapiona nowym osobnym instalatorem 0.28. Nie pobieraj starego klienta.**\n\n[Nowa beta 0.28](%s)\n\n' "$public"; cat old-notes.md; } > superseded.md
+          gh release edit multi-beta-public-channel --notes-file superseded.md
+          echo 'Old beta marked superseded; stable launcher and game channels unchanged.'
