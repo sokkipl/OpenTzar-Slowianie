@@ -1,0 +1,93 @@
+name: Audit exact published multiplayer beta (no publication)
+on:
+  push:
+    branches: [review/multi-beta-defender-027]
+    paths: ['.github/workflows/multi-beta-defender-review.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify exact publicly distributed ZIP and scan its extracted files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $since=Get-Date
+          $ready=$false
+          for($i=0;$i -lt 6;$i++){
+            try{
+              Update-MpSignature -ErrorAction Stop
+              $s=Get-MpComputerStatus -ErrorAction Stop
+              if(!$s.AntivirusEnabled -or !$s.AMServiceEnabled -or $s.AMRunningMode -ne 'Normal' -or !$s.RealTimeProtectionEnabled -or $s.DefenderSignaturesOutOfDate -or $s.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready'}
+              Write-Host "Defender signature $($s.AntivirusSignatureVersion); realtime $($s.RealTimeProtectionEnabled)"
+              $ready=$true;break
+            }catch{Write-Warning $_.Exception.Message;Start-Sleep -Seconds 20}
+          }
+          if(!$ready){throw 'No active up-to-date Defender'}
+          $root=Join-Path $env:SystemDrive ("OTBetaAudit-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $zip=Join-Path $root 'OpenTzar_MULTI_BETA_20270101_Windows_x64.zip'
+          $mf=Join-Path $root 'beta.json'
+          $dir=Join-Path $root 'extracted'
+          $url='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/multi-beta-public-channel/OpenTzar_MULTI_BETA_20270101_Windows_x64.zip'
+          $scan=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scan){$scan=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $issues=0
+          function Scan-Exact([string]$p) {
+            Write-Host "SCAN $p"
+            $log='Microsoft-Windows-Windows Defender/Operational'
+            $before=(Get-WinEvent -LogName $log -MaxEvents 1).RecordId
+            & $scan -Scan -ScanType 3 -File $p
+            $code=$LASTEXITCODE
+            for($i=0;$i -lt 45;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath "*[System[(EventRecordID > $before) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]" -ErrorAction SilentlyContinue)
+              foreach($e in ($ev | Where-Object {$_.Id -notin @(1000,1001)})){Write-Host $e.Message}
+              if($code -or ($ev | Where-Object {$_.Id -notin @(1000,1001)})){return $false}
+              foreach($e in ($ev | Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($p,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $id=([xml]$e.ToXml()).Event.EventData.Data | Where-Object {$_.Name -eq 'Scan ID'}
+                if($id -and @($ev | Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($id.'#text')}).Count){Write-Host "AUDITED CLEAN $p";return $true}
+              }
+              Start-Sleep 2
+            }
+            return $false
+          }
+          try {
+            gh release download multi-beta-public-channel -p OpenTzar_MULTI_BETA_20270101_Windows_x64.zip -O $zip
+            if($LASTEXITCODE){throw 'Exact released ZIP download failed'}
+            gh release download multi-beta-public-channel -p beta.json -O $mf
+            if($LASTEXITCODE){throw 'Manifest download failed'}
+            $m=Get-Content $mf -Raw | ConvertFrom-Json
+            $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if($hash -ne 'e730d0e4aafc3e9a5d5172e9ef805413fcc0a7a9ebc0ae030804259875ae8a6b' -or $hash -ne $m.sha256){throw 'Not the reported package'}
+            Set-Content -LiteralPath $zip -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=$url" -Encoding ASCII
+            if(!(Scan-Exact $zip)){$issues++;throw 'Archive failed scan; no extraction'}
+            Expand-Archive -LiteralPath $zip -DestinationPath $dir
+            $count=0
+            foreach($prop in $m.files.PSObject.Properties){
+              $path=Join-Path $dir $prop.Name
+              if(!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prop.Value){throw "Missing or changed file: $($prop.Name)"}
+              $count++
+            }
+            if($count -ne 1300 -or @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force).Count -ne $count){throw 'File counts differ'}
+            $bins=@(Get-ChildItem -LiteralPath $dir -File -Recurse | Where-Object {$_.Extension -in @('.exe','.dll','.cmd','.bat','.ps1','.js','.msi','.sys','.vbs','.scr')})
+            $bins=@($bins | Sort-Object @{Expression={if($_.Name -eq 'server.exe'){0}else{1}}},FullName)
+            foreach($bin in $bins){
+              if(!(Test-Path -LiteralPath $bin.FullName)){$issues++;Write-Warning "Disappeared: $($bin.FullName)";continue}
+              $sig=Get-AuthenticodeSignature -LiteralPath $bin.FullName
+              Write-Host "FILE $($bin.FullName) SHA256 $((Get-FileHash -LiteralPath $bin.FullName).Hash) Authenticode $($sig.Status)"
+              Set-Content -LiteralPath $bin.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=$url" -Encoding ASCII
+              if(!(Scan-Exact $bin.FullName)){$issues++}
+            }
+            if(!(Scan-Exact $dir)){$issues++}
+            if($issues){throw "$issues scan(s) not clean"}
+            Write-Host "AUDIT COMPLETE: $count manifest files, $($bins.Count) individual scripts/binaries, complete extracted directory and ZIP"
+          } finally {
+            $detections=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {$_.InitialDetectionTime -ge $since})
+            $detections | Select-Object ThreatID,ActionSuccess,InitialDetectionTime,Resources | ConvertTo-Json -Depth 5 | Write-Host
+            if($detections.Count){throw 'Defender detection during audit'}
+          }
