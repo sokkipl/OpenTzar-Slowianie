@@ -1,0 +1,304 @@
+name: Build and publish launcher 0.28 for reviewed direct beta (no Discord)
+on:
+  push:
+    branches: [review/multi-beta-client-install]
+    paths: ['.github/workflows/launcher28-direct-beta.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: opentzar-launcher-028
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Require active and current Windows Defender before starting the build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          $ErrorActionPreference='Stop'
+          $ready=$false
+          for($i=0;$i -lt 3;$i++){
+            try{
+              if($i -eq 0){Update-MpSignature -ErrorAction Stop}
+              else{
+                $mp=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+                & $mp -SignatureUpdate -MMPC | Out-Host
+                if($LASTEXITCODE){throw 'Signature update failed'}
+              }
+              $status=Get-MpComputerStatus
+              if(!$status.RealTimeProtectionEnabled){
+                # Enable normal antivirus protection on this ephemeral CI runner.
+                Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                Start-Sleep -Seconds 5
+                $status=Get-MpComputerStatus
+              }
+              $status | Select-Object AntivirusEnabled,AMRunningMode,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | Format-List | Out-Host
+              if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready'}
+              $ready=$true
+              break
+            }catch{Write-Warning $_.Exception.Message;Start-Sleep -Seconds 20}
+          }
+          if(!$ready){throw 'Defender not ready; cannot test or distribute'}
+          '@ | Set-Content -Encoding UTF8 ci-defender-ready.ps1
+          & ./ci-defender-ready.ps1
+          # Verify the same scan mechanism on an inert file before spending time compiling.
+          $fixture=Join-Path $env:SystemDrive ("OTScanFixture-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          'OpenTzar inert scan fixture' | Set-Content (Join-Path $fixture 'fixture.txt')
+          $start=Get-Date
+          Start-MpScan -ScanType CustomScan -ScanPath $fixture
+          $events=@()
+          for($i=0;$i -lt 15;$i++){
+            Start-Sleep -Seconds 2
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
+            if(($events | Where-Object Id -eq 1000) -and ($events | Where-Object Id -eq 1001)){break}
+          }
+          $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
+          if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'No confirmed completed Defender fixture scan; stop before build'}
+          Write-Host 'Defender fixture scan complete.'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d3674a0c1f20f4831b45ec3ea4fa94b01b3164a6
+          path: launcher26-ref
+          sparse-checkout: launcher26/Launcher.cs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e7ab6d94ed653c41652b81b1cad5d641338f51e4
+          path: approved-launcher
+          sparse-checkout: launcher/stone/
+          persist-credentials: false
+      - name: Pin current launcher channel and exact published MSI manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download launcher-self-channel -p launcher.json -O previous-launcher.json
+          if($LASTEXITCODE){throw 'Current channel missing'}
+          if((Get-Content previous-launcher.json -Raw | ConvertFrom-Json).version -ne '0.27'){throw 'Unexpected launcher channel; stop'}
+          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/18429882901/zip > reviewed.zip"
+          if($LASTEXITCODE){throw 'QA artifact unavailable'}
+          if((Get-FileHash reviewed.zip).Hash.ToLowerInvariant() -ne 'c7e3a9cefc15c7755279e85cdc7be8162541ea53f30b4f448d78be540a6e1e63'){throw 'QA artifact mismatch'}
+          python -c "import zipfile,json,pathlib,hashlib;z=zipfile.ZipFile('reviewed.zip');assert set(z.namelist())=={'Candidate.msi','Candidate.payload.json','client-review-files.json'};a=json.loads(z.read('Candidate.payload.json'));b=json.loads(z.read('client-review-files.json'));assert a['files']==b['files'] and len(a['files'])==1292 and a['payloadId']=='52ad8cfe71e2ee62603551f1f580e84247464505cfbab3579f35e829956d6143';m=z.read('Candidate.msi');assert hashlib.sha256(m).hexdigest()=='b731aff899451316f39fc218b0b2315e3070b6938d654a04c7effdca4d1688aa';pathlib.Path('Candidate.msi').write_bytes(m);pathlib.Path('beta.json').write_bytes(z.read('Candidate.payload.json'))"
+          if($LASTEXITCODE){throw 'Reviewed MSI identity failed'}
+          python -c "import subprocess,pathlib;pathlib.Path('base-launcher26.cs').write_bytes(subprocess.check_output(['git','-C','launcher26-ref','show','HEAD:launcher26/Launcher.cs']))"
+          if($LASTEXITCODE){throw 'Launcher source export failed'}
+          python multi_beta_next/launcher28.py base-launcher26.cs
+          if($LASTEXITCODE){throw 'Launcher source overlay failed'}
+      - name: Compile and test launcher candidate
+        id: compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sourcePath='Launcher28.cs'
+          $source=Get-Content $sourcePath -Raw
+          if ($source -notmatch 'const string LauncherVersion="([0-9.]+)"') { throw 'Launcher version missing' }
+          $version=$Matches[1]
+          if ($version -ne "0.28") { throw "Expected launcher 0.28" }
+          "LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force output/skin | Out-Null
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Add-Type -AssemblyName System.Drawing
+          $texture='approved-launcher/launcher/stone/neutral-stone.jpg'
+          if ((Get-FileHash $texture -Algorithm SHA256).Hash.ToLowerInvariant() -ne '436da71e10d93f65380d16a2f08df282dc688c5c045b4375e2f885cb421ee54c') { throw 'Neutral stone texture mismatch' }
+          $art='approved-launcher/launcher/stone/launcher09-art.jpg'
+          if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4e0886b3adcadee6b8aabec44bf34c0b1e5f176ed9cd3fcfd07699b3fb414994') { throw 'Launcher artwork mismatch' }
+          $atlas=[System.Drawing.Bitmap]::FromFile((Resolve-Path $art).Path)
+          if ($atlas.Width -ne 400 -or $atlas.Height -ne 160) { throw 'Artwork atlas size mismatch' }
+          $bmp=New-Object System.Drawing.Bitmap 256,256
+          $g=[System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.DrawImage($atlas,[System.Drawing.Rectangle]::new(0,0,256,256),[System.Drawing.Rectangle]::new(0,0,128,128),[System.Drawing.GraphicsUnit]::Pixel)
+          $g.Dispose();$atlas.Dispose()
+          $images=@()
+          foreach($sz in @(16,32,48,64,128,256)){
+            $small=New-Object System.Drawing.Bitmap $sz,$sz
+            $sg=[System.Drawing.Graphics]::FromImage($small);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;$sg.DrawImage($bmp,0,0,$sz,$sz);$sg.Dispose()
+            $png=New-Object IO.MemoryStream;$small.Save($png,[System.Drawing.Imaging.ImageFormat]::Png);$small.Dispose()
+            $images+=@{size=$sz;bytes=$png.ToArray()};$png.Dispose()
+          }
+          $bmp.Dispose()
+          $fs=[IO.File]::Create("$PWD\launcher.ico");$bw=New-Object IO.BinaryWriter $fs
+          $bw.Write([uint16]0);$bw.Write([uint16]1);$bw.Write([uint16]$images.Count)
+          $offset=6+16*$images.Count
+          foreach($im in $images){
+            $dim=$im.size%256;$bw.Write([byte]$dim);$bw.Write([byte]$dim);$bw.Write([byte]0);$bw.Write([byte]0);$bw.Write([uint16]1);$bw.Write([uint16]32);$bw.Write([uint32]$im.bytes.Length);$bw.Write([uint32]$offset);$offset+=$im.bytes.Length
+          }
+          foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
+          $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:approved-launcher/launcher/stone/skin/$_,skin.$_" })
+          & $csc /win32icon:launcher.ico /resource:beta.json,multi.beta /resource:approved-launcher/launcher/stone/neutral-stone.jpg,neutral.stone /resource:approved-launcher/launcher/stone/launcher09-art.jpg,launcher.footer @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$((Resolve-Path $sourcePath).Path)"
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
+          $hashes=Get-Content approved-launcher/launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
+          foreach ($name in 'play.png','update.png','settings.png','about.png') {
+            $art=Join-Path 'approved-launcher/launcher/stone/skin' $name
+            if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes.$name) { throw "Artwork mismatch: $name" }
+            Copy-Item $art output/skin/
+          }
+          $ui=Join-Path $PWD 'launcher-ui-review'
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList @('--selftest-launcher-ui', ('"'+$ui+'"')) -Wait -PassThru
+          if ($test.ExitCode -ne 0) {
+            if (Test-Path "$ui/ui-error.txt") { Get-Content "$ui/ui-error.txt" }
+            throw "Launcher UI self-test failed: $($test.ExitCode)"
+          }
+          if (@(Get-ChildItem "$ui/launcher-page-*.png").Count -ne 5) { throw 'Expected five launcher renders' }
+          $zip="OpenTzar_Launcher_$version.zip"
+          Compress-Archive -Path output/* -DestinationPath $zip -CompressionLevel Optimal
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $files=[ordered]@{}
+          foreach ($name in 'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png') {
+            $files[$name]=(Get-FileHash "output/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $manifest=[ordered]@{version=$version;url="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v$version/$zip";sha256=$hash;files=$files}
+          [IO.File]::WriteAllText((Join-Path $PWD 'launcher.json'),($manifest | ConvertTo-Json -Depth 5),(New-Object System.Text.UTF8Encoding($false)))
+      - name: Verify the launcher detects the exact installed MSI and rejects changed executable content
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
+          $m=Get-Content beta.json -Raw | ConvertFrom-Json
+          $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
+          if(Test-Path $dest){throw 'Fresh test path already exists'}
+          $start=Get-Date
+          $msi=(Resolve-Path Candidate.msi).Path
+          $p=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+$msi+'"'), '/qn','/norestart') -Wait -PassThru
+          if($p.ExitCode){throw 'Reviewed MSI test install failed'}
+          $exe=(Resolve-Path output/OpenTzarLauncher.exe).Path
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode){throw 'Exact installed beta not detected'}
+          $extra=Join-Path $dest 'unexpected-test.dll'
+          'inert test file, never executed' | Set-Content $extra
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode -ne 7){throw 'Unexpected executable payload not rejected'}
+          Remove-Item -LiteralPath $extra
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode){throw 'Restored exact beta not recognized'}
+          $p=Start-Process msiexec.exe -ArgumentList @('/x', ('{'+$m.productCode+'}'), '/qn','/norestart') -Wait -PassThru
+          if($p.ExitCode -or (Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC1.exe'))){throw 'MSI test uninstall failed'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection during launcher tests'}
+      - name: Scan exact launcher ZIP and files with active Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./ci-defender-ready.ps1
+          $root=Join-Path $env:SystemDrive ("OTLauncher028Review-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Copy-Item OpenTzar_Launcher_0.28.zip $root
+          Copy-Item output (Join-Path $root 'payload') -Recurse
+          $start=Get-Date
+          Start-MpScan -ScanType CustomScan -ScanPath $root
+          $events=@()
+          for($i=0;$i -lt 60;$i++){
+            Start-Sleep -Seconds 2
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002,1116,1117,1118,1119,5008;StartTime=$start} -ErrorAction SilentlyContinue)
+            if(($events|Where-Object Id -eq 1000) -and ($events|Where-Object Id -eq 1001)){break}
+          }
+          $events|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+          if(($events|Where-Object {$_.Id -notin @(1000,1001)}) -or !($events|Where-Object Id -eq 1000) -or !($events|Where-Object Id -eq 1001)){throw 'No clean completed scan'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detected a threat'}
+          if((Get-FileHash OpenTzar_Launcher_0.28.zip).Hash -ne (Get-FileHash (Join-Path $root 'OpenTzar_Launcher_0.28.zip')).Hash){throw 'Scanned ZIP mismatch'}
+          python -c "import pathlib,json,hashlib,sys;p=pathlib.Path(sys.argv[1]);m=json.load(open('launcher.json',encoding='utf-8-sig'))['files'];assert {x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in p.rglob('*') if x.is_file()}==m" (Join-Path $root 'payload')
+          if($LASTEXITCODE){throw 'Scanned launcher files differ'}
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
+          (Get-FileHash OpenTzar_Launcher_0.28.zip).Hash.ToLowerInvariant() | Set-Content -Encoding ascii DEFENDER-APPROVED-LAUNCHER.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: launcher28-reviewed
+          path: |
+            OpenTzar_Launcher_0.28.zip
+            launcher.json
+            previous-launcher.json
+            DEFENDER-APPROVED-LAUNCHER.txt
+            launcher-ui-review/launcher-page-0.png
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: windows
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: launcher28-reviewed
+          path: approved
+      - name: Publish launcher through existing self-update channel (no Discord)
+        working-directory: approved
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = sokkipl/OpenTzar-Slowianie
+          tag=launcher-v0.28
+          zip=OpenTzar_Launcher_0.28.zip
+          hash() { sha256sum "$1" | cut -d' ' -f1; }
+          test "$(jq -r .version previous-launcher.json)" = 0.27
+          test "$(jq -r .version launcher.json)" = 0.28
+          test "$(jq -r .sha256 launcher.json)" = "$(hash "$zip")"
+          test "$(tr -d '[:space:]' < DEFENDER-APPROVED-LAUNCHER.txt)" = "$(hash "$zip")"
+          test "$(jq -r .url launcher.json)" = "https://github.com/$GH_REPO/releases/download/$tag/$zip"
+          python - <<'PY'
+          import json,hashlib,zipfile
+          m=json.load(open("launcher.json"))
+          with zipfile.ZipFile("OpenTzar_Launcher_0.28.zip") as z:
+              files=[n for n in z.namelist() if not n.endswith("/")]
+              assert set(files)==set(m["files"])=={"OpenTzarLauncher.exe","skin/play.png","skin/update.png","skin/settings.png","skin/about.png"} and len(files)==5 and z.testzip() is None
+              assert all(hashlib.sha256(z.read(n)).hexdigest()==h for n,h in m["files"].items())
+          PY
+          check_channel() { gh release download launcher-self-channel -p launcher.json -O live.json --clobber && cmp -s live.json "$1"; }
+          check_channel previous-launcher.json
+          gh release create "$tag" "$zip" --target "$GITHUB_SHA" --draft --latest=false --title 'OpenTzar Launcher 0.28 - multiplayer beta - review' --notes 'Przycisk multiplayer kieruje do zweryfikowanego osobnego instalatora MSI 0.28, a po instalacji weryfikuje klienta i uruchamia go. Normalna instalacja MSI wymaga potwierdzenia Windows. Stara beta 0.27 nie jest juz pobierana. Gra, mody i edytor bez zmian.'
+          rid=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          echo "$rid" > muted.txt
+          for i in 1 2 3 4 5; do
+            gh api "repos/$GH_REPO/contents/discord-announced.json?ref=discord-notify-state" > notify-current.json
+            python - <<'PY'
+          import base64,json
+          r=json.load(open("notify-current.json"))
+          data=json.loads(base64.b64decode(r["content"]))
+          data["release_ids"]=sorted(set(data["release_ids"])|{int(open("muted.txt").read())})
+          out={"message":"Skip Discord announcement for launcher 0.28","branch":"discord-notify-state","sha":r["sha"],"content":base64.b64encode(json.dumps(data,indent=2).encode()).decode()}
+          json.dump(out,open("notify-update.json","w"))
+          PY
+            if gh api -X PUT "repos/$GH_REPO/contents/discord-announced.json" --input notify-update.json >/dev/null; then break; fi
+            sleep 2
+          done
+          gh api "repos/$GH_REPO/contents/discord-announced.json?ref=discord-notify-state" > notify-confirmed.json
+          python - <<'PY'
+          import base64,json
+          r=json.load(open("notify-confirmed.json"))
+          assert int(open("muted.txt").read()) in json.loads(base64.b64decode(r["content"]))["release_ids"]
+          PY
+          check_channel previous-launcher.json
+          gh release edit "$tag" --draft=false --latest=false
+          public="https://github.com/$GH_REPO/releases/download/$tag/$zip"
+          curl --fail --location --retry 3 "$public" -o public.zip
+          test "$(hash public.zip)" = "$(hash "$zip")"
+          check_channel previous-launcher.json
+          restore() { if check_channel launcher.json || ! gh release view launcher-self-channel --json assets --jq '.assets[].name' | grep -Fxq launcher.json; then gh release upload launcher-self-channel previous-launcher.json#launcher.json --clobber; check_channel previous-launcher.json; fi; }
+          # gh upload labels do not rename a file, so preserve the original name in a rollback directory.
+          mkdir -p rollback
+          cp previous-launcher.json rollback/launcher.json
+          if ! gh release upload launcher-self-channel launcher.json --clobber || ! check_channel launcher.json; then
+            if check_channel launcher.json || ! gh release view launcher-self-channel --json assets --jq '.assets[].name' | grep -Fxq launcher.json; then gh release upload launcher-self-channel rollback/launcher.json --clobber; check_channel previous-launcher.json; fi
+            exit 1
+          fi
+          echo "PUBLIC URL: $public"
+          sha256sum "$zip"
+          echo 'Launcher self-update 0.28 active; stable game channel untouched; no Discord.'
