@@ -1,0 +1,17 @@
+[
+  {
+    "path": "build-editor/src/src/online.rs",
+    "before": "b93c1d0655959b3fca9aa5581e89801099316e146f08e0e459d5d5e1c92d74df",
+    "after": "8917fb6f67462b64b83bb74ba7cfe9cf44130d24d7f5f10d5252928c6642f601"
+  },
+  {
+    "path": "build-editor/src/src/frontend/gameplay.rs",
+    "before": "f3b0110ce757f7dd496c8f6e22c701821523666c0616de2cdfd88ab476f64272",
+    "after": "9c6f4aa166c52116cccb7f5d9911b9e641cd62ee6f50944dbd874221212e58a3"
+  },
+  {
+    "path": "build-editor/src/src/gameplay/formation_drill_tests.rs",
+    "before": "0242ceebfbdd61aafa44ce0eaae213a2599761116b5ec597ab266782203f2a18",
+    "after": "55834f2a239bc57576fea7f73d9cc567343ddd032f8bada2915bc3aff1344c2c"
+  }
+]

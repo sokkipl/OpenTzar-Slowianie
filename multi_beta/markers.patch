@@ -1,0 +1,182 @@
+--- a/build-editor/src/src/online.rs
++++ b/build-editor/src/src/online.rs
+@@ -20,7 +20,7 @@
+     custom:serde_json::Value,side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+     last:std::time::Instant, reconnect:Option<std::time::Instant>,
+     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
+-    slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>,resource_notices:Vec<String>
++    slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>,resource_notices:Vec<String>,order_feedback:Option<ConfirmedOrder>
+ }
+ static NET:Mutex<Option<Session>>=Mutex::new(None);
+ pub fn cancel(){*NET.lock().unwrap()=None;}
+@@ -35,7 +35,7 @@
+         req["Profile"]=serde_json::json!(profile42());
+     }
+ 
+-    *NET.lock().unwrap()=Some(Session{vote37:None,tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,custom:serde_json::Value::Null,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09-1728RC1\",{},{}]\n",size,profile42()).into_bytes()},tick:0,sent:false,pending:vec![],failed:None,resource_notices:vec![]});
++    *NET.lock().unwrap()=Some(Session{vote37:None,tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,custom:serde_json::Value::Null,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09-1728RC1\",{},{}]\n",size,profile42()).into_bytes()},tick:0,sent:false,pending:vec![],failed:None,resource_notices:vec![],order_feedback:None});
+  }
+ pub fn bridge()->crate::Result<TcpStream>{
+     use std::{process::{Command,Stdio,Child},io::BufRead};
+@@ -295,11 +295,12 @@
+         s.tv.due=Some(if s.tv.fast||s.tv.seek>s.tick{now}else{s.tv.due.unwrap_or(now).max(now-Duration::from_millis(100))+Duration::from_millis(50)});
+     }
+     let rev36=sim.fog.revision;
+-    let notices=advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
++    let (notices,feedback)=advance_with_feedback(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status,!watching && s.tick>=s.replay);
+     // UI-only: never store feedback into the deterministic simulation or replay.
+     if !watching && s.tick>=s.replay {
+         let room=32usize.saturating_sub(s.resource_notices.len());
+         s.resource_notices.extend(notices.into_iter().take(room));
++        if feedback.is_some(){s.order_feedback=feedback;}
+     }
+     if watching{sim.fog.revision=rev36.wrapping_add(1);}
+     if watching&&s.tv.reveal{
+@@ -326,6 +327,11 @@
+ /// Take only this player's confirmed shortage notices, not other players' orders.
+ pub fn take_resource_notices()->Vec<String>{
+     NET.lock().unwrap().as_mut().map_or_else(Vec::new,|s|std::mem::take(&mut s.resource_notices))
++}
++/// Latest accepted, local presentation-only order; never replayed or serialized.
++pub struct ConfirmedOrder {pub request:Request,pub intent:Option<gameplay::Intent>}
++pub fn take_order_feedback()->Option<ConfirmedOrder>{
++    NET.lock().unwrap().as_mut().and_then(|s|s.order_feedback.take())
+ }
+ // Drain a burst in order, never predict frames or fast-forward live TV.
+ pub fn buffered_live28()->bool {
+@@ -389,7 +395,11 @@
+ }
+ pub type Frame14=(u64,Vec<(u8,Request)>,Vec<[i64;4]>);
+ pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,c:&Catalog,tick:u64,slot:u8,batch:Vec<(u8,Request)>,status:&[[i64;4]])->Vec<String>{
++ advance_with_feedback(views,sim,m,g,lib,c,tick,slot,batch,status,false).0
++}
++pub(crate) fn advance_with_feedback(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,c:&Catalog,tick:u64,slot:u8,batch:Vec<(u8,Request)>,status:&[[i64;4]],live_feedback:bool)->(Vec<String>,Option<ConfirmedOrder>){
+  let mut notices=Vec::new();
++ let mut feedback=None;
+  let count=status.len();
+  if views.current==0{
+     views.stored=(0..count).map(|_|{
+@@ -411,8 +421,16 @@
+            r.cell.iter().chain(r.waypoints.iter()).any(|p|p.iter().any(|&v|v as usize>=g.side)){continue}
+         views.show(sim,m,owner);
+         let result=gameplay::issue(sim,m,g,lib,c,&r);
+-        if owner==slot && let Err(e)=result && c.resource_refusal(&e) && !notices.contains(&e){
+-            notices.push(e);
++        if owner==slot {
++            match result {
++                Err(e) if c.resource_refusal(&e) && !notices.contains(&e)=>notices.push(e),
++                Ok(_) if live_feedback && r.cell.is_some() => {
++                    let intent=r.selected.first().and_then(|i|sim.gameplay.actors.get(*i)).and_then(|a|a.intent.clone());
++                    // Preserve the actual accepted intent before the common tick advances.
++                    feedback=Some(ConfirmedOrder{request:r,intent});
++                }
++                _=>{}
++            }
+         }
+     }
+     views.show(sim,m,1);
+@@ -441,7 +459,7 @@
+  let indices=sim.visibility_indices25(m);
+  for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_view25(m,None,&indices);}
+  views.show(sim,m,slot);
+- notices
++ (notices,feedback)
+ }
+ 
+ #[derive(Default)]
+--- a/build-editor/src/src/frontend/gameplay.rs
++++ b/build-editor/src/src/frontend/gameplay.rs
+@@ -853,6 +853,12 @@
+                 }
+             }
+             if online {
++                if let Some(accepted)=retzar::online::take_order_feedback(){
++                    if let Some(f)=order_marker_for_intent(&scene.mission,&accepted.request,accepted.intent.as_ref()){
++                        let started=world.resource::<Time>().elapsed_secs();
++                        world.resource_mut::<MissionUi>().order_feedback=Some(super::orders::Feedback{started,generation,..f});
++                    }
++                }
+                 let notices=retzar::online::take_resource_notices();
+                 if !notices.is_empty(){
+                     let now=world.resource::<Time>().elapsed_secs();
+@@ -1578,6 +1584,14 @@
+     mission: &retzar::world::MissionWorld,
+     request: &retzar::gameplay::Request,
+ ) -> Option<super::orders::Feedback> {
++    let intent=request.selected.first().and_then(|i|sim.gameplay.actors.get(*i)).and_then(|a|a.intent.as_ref());
++    order_marker_for_intent(mission,request,intent)
++}
++fn order_marker_for_intent(
++    mission: &retzar::world::MissionWorld,
++    request: &retzar::gameplay::Request,
++    intent: Option<&retzar::gameplay::Intent>,
++) -> Option<super::orders::Feedback> {
+     use super::orders::{BLUE, Feedback, GREEN, RED};
+     use retzar::gameplay::Intent;
+     let cell = request.cell?;
+@@ -1599,11 +1613,6 @@
+     if request.append {
+         return Some(f);
+     }
+-    let intent = sim
+-        .gameplay
+-        .actors
+-        .get(first)
+-        .and_then(|a| a.intent.as_ref());
+     let target = request.target.filter(|&t| t < mission.objects.len());
+     if request.order != "context" {
+         f.target = target;
+@@ -1865,3 +1874,24 @@
+         assert_eq!(summon_tint(&a,Layer::Body,false).to_linear(),Color::WHITE.to_linear());
+     }
+ }
++
++#[cfg(test)]
++#[test]
++fn multi_beta_marker_matches_native_map_feedback() {
++    use retzar::gameplay::{Request,Intent};
++    let mut m=retzar::world::MissionWorld::default();
++    m.objects.push(retzar::world::MapObject{class:retzar::world::class::PEON,owner:1,..Default::default()});
++    m.objects.push(retzar::world::MapObject{class:retzar::world::class::RES_GOLD,..Default::default()});
++    let mut r=Request::command("context",vec![0]);
++    r.cell=Some([10,12]);r.point=Some([327.,391.]);
++    let f=order_marker_for_intent(&m,&r,Some(&Intent::Move([10,12]))).unwrap();
++    assert_eq!(f.cross,r.point);assert_eq!(f.target,None);
++    r.target=Some(1);
++    let f=order_marker_for_intent(&m,&r,Some(&Intent::Harvest(1))).unwrap();
++    assert_eq!(f.target,Some(1));assert_eq!(f.color,super::orders::GREEN);assert_eq!(f.cross,None);
++    let f=order_marker_for_intent(&m,&r,Some(&Intent::Attack(1))).unwrap();
++    assert_eq!(f.color,super::orders::RED);
++    r.append=true;
++    let f=order_marker_for_intent(&m,&r,Some(&Intent::Harvest(1))).unwrap();
++    assert!(f.flag);assert_eq!(f.target,None);
++}
+--- a/build-editor/src/src/gameplay/formation_drill_tests.rs
++++ b/build-editor/src/src/gameplay/formation_drill_tests.rs
+@@ -774,3 +774,26 @@
+     assert!(!c.resource_refusal(""));
+     assert!(!c.resource_refusal("Spazio non edificabile o occupato"));
+ }
++
++#[test]
++fn multi_public_confirmed_marker_is_local_only() {
++    let (c,lib)=bare();
++    let mut m=turbo_world(64,2);m.kingdoms.truncate(2);
++    m.game_rules.explored=true;
++    let g=MapGrid{name:"test".into(),side:64,cells:vec![0x90;4096]};
++    let sim=Simulation::new(&m,&lib,64,"grass");
++    let mut r1=super::tests::request("context",vec![0],[30,20],None);
++    r1.point=Some([967.,649.]);
++    let mut r2=super::tests::request("context",vec![1],[40,40],None);
++    r2.point=Some([1287.,1289.]);
++    let data=vec![(1,r1.clone()),(2,r2.clone()),(2,r1.clone())];
++    let status=[[0,0,0,0];2];
++    for live in [false,true] {
++        for (slot,expected) in [(1,&r1),(2,&r2)] {
++            let (mut views,mut sm,mut mm,mut gg)=(crate::online::Views::default(),sim.clone(),m.clone(),g.clone());
++            let (_,feedback)=crate::online::advance_with_feedback(&mut views,&mut sm,&mut mm,&mut gg,&lib,&c,0,slot,data.clone(),&status,live);
++            if live {let received=feedback.expect("accepted local move");assert_eq!(received.request.point,expected.point);assert_eq!(received.request.selected,expected.selected);}
++            else {assert!(feedback.is_none());}
++        }
++    }
++}
