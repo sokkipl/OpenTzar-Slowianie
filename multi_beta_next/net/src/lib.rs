@@ -31,6 +31,8 @@ fn config(cert: &[u8], pin: [u8;32])->io::Result<Arc<ClientConfig>> {
 
 pub struct DirectStream(StreamOwned<ClientConnection,TcpStream>);
 impl DirectStream {
+    /// Abrupt socket close for disconnect handling, including local transport tests.
+    pub fn shutdown(&self, how: std::net::Shutdown)->io::Result<()> {self.0.sock.shutdown(how)}
     pub fn set_nonblocking(&self, value: bool)->io::Result<()> {self.0.sock.set_nonblocking(value)}
     pub fn set_read_timeout(&self,value:Option<Duration>)->io::Result<()> {self.0.sock.set_read_timeout(value)}
     pub fn set_write_timeout(&self,value:Option<Duration>)->io::Result<()> {self.0.sock.set_write_timeout(value)}

@@ -36,6 +36,7 @@ impl Write for NetStream {
     fn flush(&mut self)->std::io::Result<()>{match self{Self::Plain(s)=>s.flush(),Self::Direct(s)=>s.flush()}}
 }
 impl NetStream {
+    fn shutdown(&self,how:std::net::Shutdown)->std::io::Result<()>{match self{Self::Plain(s)=>s.shutdown(how),Self::Direct(s)=>s.shutdown(how)}}
     fn set_nonblocking(&self,b:bool)->std::io::Result<()>{match self{Self::Plain(s)=>s.set_nonblocking(b),Self::Direct(s)=>s.set_nonblocking(b)}}
     pub fn set_read_timeout(&self,d:Option<Duration>)->std::io::Result<()>{match self{Self::Plain(s)=>s.set_read_timeout(d),Self::Direct(s)=>s.set_read_timeout(d)}}
     pub fn set_write_timeout(&self,d:Option<Duration>)->std::io::Result<()>{match self{Self::Plain(s)=>s.set_write_timeout(d),Self::Direct(s)=>s.set_write_timeout(d)}}
