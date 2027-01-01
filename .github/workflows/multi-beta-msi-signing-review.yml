@@ -1,0 +1,85 @@
+name: Review signed-MSI launcher preflight (inert fixture only)
+on:
+  push:
+    branches: [review/multi-beta-msi-signing]
+    paths: ['multi_beta_msi/**','.github/workflows/multi-beta-msi-signing-review.yml']
+permissions:
+  contents: read
+jobs:
+  msi:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d3674a0c1f20f4831b45ec3ea4fa94b01b3164a6
+          path: launcher26-ref
+          sparse-checkout: launcher26/Launcher.cs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Test production authoring policy and exact launcher overlay
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python multi_beta_msi/test_msi_source.py
+          if($LASTEXITCODE){throw 'Authoring tests failed'}
+          python -c "import subprocess,pathlib;pathlib.Path('base-launcher26.cs').write_bytes(subprocess.check_output(['git','-C','launcher26-ref','show','HEAD:launcher26/Launcher.cs']))"
+          if($LASTEXITCODE){throw 'Base export failed'}
+          python multi_beta/launcher.py base-launcher26.cs
+          if($LASTEXITCODE){throw 'Launcher baseline derivation failed'}
+          python multi_beta_msi/apply_launcher_msi.py multi_beta/Launcher27.cs
+          if($LASTEXITCODE){throw 'MSI overlay failed'}
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:LauncherReview.exe /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll multi_beta/Launcher27.cs
+          if($LASTEXITCODE){throw 'Launcher overlay compile failed'}
+      - name: Generate inert MSI with production authoring layout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          import sys, pathlib, hashlib, json
+          sys.path.insert(0,"multi_beta_msi")
+          import msi_author as m
+          r=pathlib.Path("fixture-payload")
+          r.mkdir()
+          (r/"README.txt").write_text("Inert signature-rejection test; nothing executable.",encoding="utf-8")
+          files={"README.txt":hashlib.sha256((r/"README.txt").read_bytes()).hexdigest()}
+          metadata=m.author(r,files,pathlib.Path("Fixture.wxs"),"0.0.1",fixture=True)
+          print(metadata)
+          '@ | Set-Content -Encoding UTF8 build-fixture.py
+          python build-fixture.py
+          if($LASTEXITCODE){throw 'Fixture failed'}
+          dotnet tool install --tool-path "$PWD/wix-tools" wix --version 5.0.2
+          if($LASTEXITCODE){throw 'WiX install failed'}
+          $wix=(Resolve-Path 'wix-tools/wix.exe').Path
+          & $wix extension add -g WixToolset.UI.wixext/5.0.2
+          if($LASTEXITCODE){throw 'WiX UI failed'}
+          & $wix build -arch x64 -ext WixToolset.UI.wixext -culture pl-PL Fixture.wxs -o Fixture.msi
+          if($LASTEXITCODE){throw 'MSI build failed'}
+      - name: Verify that the unsigned inert MSI is rejected by Windows trust preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          using System;
+          using System.Reflection;
+          using System.IO;
+          class Test {
+           static int Main(string[] args){
+            var type=Assembly.LoadFrom(Path.GetFullPath("LauncherReview.exe")).GetType("StoneLauncher",true);
+            var method=type.GetMethod("VerifyBetaPublisher",BindingFlags.NonPublic|BindingFlags.Static);
+            try{method.Invoke(null,new object[]{Path.GetFullPath("Fixture.msi"),new string('0',64)});}
+            catch(TargetInvocationException ex){if(ex.InnerException is IOException && ex.InnerException.Message.Contains("zaufanego podpisu")){Console.WriteLine("Unsigned MSI rejected by Windows WinVerifyTrust");return 0;}Console.WriteLine(ex.InnerException);return 2;}
+            Console.Error.WriteLine("UNSIGNED MSI WAS ACCEPTED");return 1;
+           }
+          }
+          '@ | Set-Content -Encoding UTF8 SignatureTest.cs
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /platform:x64 /out:SignatureTest.exe SignatureTest.cs
+          if($LASTEXITCODE){throw 'Test harness compile failed'}
+          & ./SignatureTest.exe
+          if($LASTEXITCODE){throw 'Signature rejection test failed'}
+          Write-Host 'No production payload, signing key or release used.'
