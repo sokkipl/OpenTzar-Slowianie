@@ -6,8 +6,9 @@ repo=root.parent
 engine=repo/'build-editor/src'
 sha=lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 def load(p,h):
-    assert sha(p)==h,(p,sha(p))
-    return p.read_text(encoding="utf-8-sig")
+    raw=p.read_bytes().replace(b'\r\n',b'\n')
+    assert hashlib.sha256(raw).hexdigest()==h,(p,sha(p))
+    return raw.decode('utf-8-sig')
 def replace(s,a,b):
     assert s.count(a)==1,(a[:120],s.count(a))
     return s.replace(a,b)
