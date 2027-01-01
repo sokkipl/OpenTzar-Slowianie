@@ -8,3 +8,11 @@ license = "GPL-3.0-or-later"
 [dependencies]
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
 sha2 = "=0.10.9"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# Build only after exact public trust-anchor certificate is materialized by
+# the approved build. The synthetic review tests do not embed it.
+public-cert = []

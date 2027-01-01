@@ -14,7 +14,7 @@ const MAX_RESPONSE: usize = 220_000_000;
 
 fn invalid(message: &'static str)->io::Error { io::Error::new(io::ErrorKind::InvalidData,message) }
 fn config(cert: &[u8], pin: [u8;32])->io::Result<Arc<ClientConfig>> {
-    // Pin the exact public leaf before using it as a narrowly scoped trust
+    // Pin the exact public certificate before using it as a narrowly scoped trust
     // anchor; no OS root store is changed. Standard WebPKI verification still
     // validates hostname/IP, time, certificate and handshake signatures.
     let actual: [u8;32] = Sha256::digest(cert).into();
@@ -58,6 +58,8 @@ fn connect(addr:SocketAddr, cert:&[u8],pin:[u8;32])->io::Result<DirectStream> {
 /// certificate. The certificate bytes are public and must be obtained and
 /// independently verified before release; no unauthenticated fallback.
 pub fn connect_public(public_cert_der:&[u8])->io::Result<DirectStream>{
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|invalid("Invalid system time"))?.as_secs();
+    if !(1798805605..1801397605).contains(&now){return Err(invalid("Pinned trust anchor is outside its validity interval"));}
     connect(PUBLIC_ENDPOINT,public_cert_der,PUBLIC_PIN)
 }
 fn query(mut stream:DirectStream,request:&[u8],proof:&[u8])->io::Result<Vec<u8>> {
@@ -127,5 +129,53 @@ mod tests {
         let addr=listener.local_addr().unwrap();
         let t=thread::spawn(move||{let (mut s,_)=listener.accept().unwrap();s.write_all(b"No TLS\n").unwrap();});
         assert!(connect(addr,CERT,fingerprint()).is_err());t.join().unwrap();
+    }
+}
+
+// Production callers link this same transport statically in the game and use
+// the small native library interface in the managed launcher. Neither starts
+// a local server or listens on a local port.
+#[cfg(feature="public-cert")]
+pub const PUBLIC_CA_DER:&[u8]=include_bytes!("../public-ca.der");
+
+#[cfg(feature="public-cert")]
+pub fn public_probe()->io::Result<()> {
+    connect_public(PUBLIC_CA_DER).map(|_|())
+}
+
+#[cfg(feature="public-cert")]
+mod ffi {
+    use super::*;
+    use std::{panic::{catch_unwind,AssertUnwindSafe},ptr,slice};
+    // Return codes: 0 OK, 1 invalid argument, 2 authenticated transport error,
+    // 3 unexpected panic. No private request contents are logged.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn otnet_probe()->i32 {
+        match catch_unwind(public_probe) { Ok(Ok(()))=>0,Ok(Err(_))=>2,Err(_)=>3 }
+    }
+    /// The caller owns valid buffers for the specified lengths for the
+    /// duration of the call; release non-null result only with otnet_free.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn otnet_query(request:*const u8,request_len:usize,proof:*const u8,proof_len:usize,out:*mut *mut u8,out_len:*mut usize)->i32 {
+        if out.is_null() || out_len.is_null(){return 1;}
+        unsafe{*out=ptr::null_mut();*out_len=0;}
+        if request.is_null() || request_len==0 || request_len>MAX_REQUEST || proof_len>MAX_PROOF || (proof_len!=0 && proof.is_null()){return 1;}
+        let ret=catch_unwind(AssertUnwindSafe(||{
+            let request=unsafe{slice::from_raw_parts(request,request_len)};
+            let proof=if proof_len==0 {&[][..]}else{unsafe{slice::from_raw_parts(proof,proof_len)}};
+            query_public(PUBLIC_CA_DER,request,proof)
+        }));
+        match ret {
+            Ok(Ok(bytes))=>{
+                let mut owned=bytes.into_boxed_slice();
+                unsafe{*out_len=owned.len();*out=owned.as_mut_ptr();}
+                std::mem::forget(owned);0
+            },
+            Ok(Err(_))=>2,Err(_)=>3,
+        }
+    }
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn otnet_free(data:*mut u8,len:usize) {
+        if !data.is_null() {unsafe{drop(Box::from_raw(ptr::slice_from_raw_parts_mut(data,len)));}}
     }
 }

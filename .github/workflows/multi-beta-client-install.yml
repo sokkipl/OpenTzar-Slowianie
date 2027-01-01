@@ -73,8 +73,10 @@ jobs:
           New-Item -ItemType Directory -Force $previous | Out-Null
           Set-Content -LiteralPath (Join-Path $previous 'prior.txt') -Value 'preserve this'
           $msi=(Resolve-Path fixture-build/Fixture.msi).Path
-          function RunFixture([string]$args){
-            $p=Start-Process msiexec.exe -ArgumentList "$args /qn /norestart" -Wait -PassThru
+          function RunFixture([string]$msiArguments){
+            Write-Host "Running standard fixture MSI transaction: $msiArguments"
+            $p=Start-Process -FilePath "$env:WINDIR/System32/msiexec.exe" -ArgumentList "$msiArguments /qn /norestart" -PassThru
+            if(!$p.WaitForExit(90000)){if(Test-Path fixture-build/install.log){Get-Content fixture-build/install.log -Tail 30};throw "Fixture installer timed out"}
             if($p.ExitCode -ne 0){throw "Fixture MSI failed: $($p.ExitCode)"}
           }
           function VerifyFixture(){
