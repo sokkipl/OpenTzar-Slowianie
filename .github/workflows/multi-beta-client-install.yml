@@ -22,16 +22,18 @@ jobs:
           if($LASTEXITCODE){throw 'Fixture generation failed'}
           rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
           if($LASTEXITCODE){throw 'Rust install failed'}
-          cargo +1.99.0-x86_64-pc-windows-msvc generate-lockfile
-          if($LASTEXITCODE){throw 'Dependency resolution failed'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked -- --test-threads=1
           if($LASTEXITCODE){throw 'TLS tests failed'}
       - name: Collect public certificate from already approved VPS (no login)
         shell: pwsh
-        continue-on-error: true
         run: |
           python multi_beta_next/fetch_public_cert.py
           if($LASTEXITCODE){throw 'Public certificate unavailable or mismatched'}
+          Push-Location multi_beta_next/net
+          try{
+            cargo +1.99.0-x86_64-pc-windows-msvc run --locked --example probe -- ../../public-cert.der
+            if($LASTEXITCODE){throw 'Strict direct TLS failed against actual VPS'}
+          }finally{Pop-Location}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tls-review-source-lock
