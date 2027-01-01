@@ -1,0 +1,57 @@
+[
+  {
+    "path": "build-editor/src/src/gameplay.rs",
+    "before": "9357c5824494fdef4fc6847d089d61dff31e762b41b5a7c373129d7adf1994a9",
+    "after": "4f0f7d36cc6292ed4805e41e34a8f3946b55441b2bdac8f6d93f0ff5ec8d7f45"
+  },
+  {
+    "path": "build-editor/src/src/online.rs",
+    "before": "bd2e8d45b946a499fdc2f68dbf07379f7ffffcc2bb794b89e3bfea2c580ffb34",
+    "after": "b93c1d0655959b3fca9aa5581e89801099316e146f08e0e459d5d5e1c92d74df"
+  },
+  {
+    "path": "build-editor/src/src/frontend/gameplay.rs",
+    "before": "9cf8ba3c770327308766445b86703499b083aebf5b7ba23ce6d138eeb249b457",
+    "after": "f3b0110ce757f7dd496c8f6e22c701821523666c0616de2cdfd88ab476f64272"
+  },
+  {
+    "path": "build-editor/src/src/gameplay/formation_drill_tests.rs",
+    "before": "14ec3f2eb85eb8d4dca5d66ba904762b809f5fdb3f668d5e094f30d63bcfa3a3",
+    "after": "0242ceebfbdd61aafa44ce0eaae213a2599761116b5ec597ab266782203f2a18"
+  },
+  {
+    "path": "build-editor/src/src/hud.rs",
+    "before": "a55dd9f0796214d7f33e8662a04c2f99e50afeb0c9af342414d79d31715506af",
+    "after": "3ff59118c5eb1672051b7a9db76018d15de527d049dfad57c0ff76c8e7339352"
+  },
+  {
+    "path": "build-editor/src/src/menu.rs",
+    "before": "72fd63538a98d4adb7ac3d35122442f03cf29f99f6169b79ce1382773b4c49fb",
+    "after": "b6f4df3a1ce4ae3e0abc51e0c094bbf99ba87aa5cebe61c7e3d657b932651775"
+  },
+  {
+    "path": "build-editor/src/src/frontend/menu_ui.rs",
+    "before": "365d7470ff77e60dc67b6b42b1de8f0d3ce7d9c9087be432dd72a2b450542fb6",
+    "after": "be86101f47483cc47dd312b7b48c04100ac62d906ecb78b3ed1be771d8bc011b"
+  },
+  {
+    "path": "build-editor/src/src/frontend/mission.rs",
+    "before": "d798b9d4cde13af406fdca65a86e875ba82c686674100f24de1c29725e229b09",
+    "after": "1b6d77e6784e72ce68d1b3cce7914ce437fc86c9c92adaf35ffeb3d584270eee"
+  },
+  {
+    "path": "build-editor/src/src/frontend/mod.rs",
+    "before": "5c29e69fa7448115f0f599916e930d8b26e192a745a271b377a1db823bdab6c0",
+    "after": "93876262e9d8da3241d1e1292949415806f8946ea3a89f196345d714cf315c5a"
+  },
+  {
+    "path": "rc42/portal.js",
+    "before": "7b1e2cf009991a813150cce1a4be1756b19348a61f82b4ec417648c30e3fd069",
+    "after": "2c0441ca64f72d7a8348904cb3fc7a58de22a4fd398a0b59a66a4e9a43ded18b"
+  },
+  {
+    "path": "rc42/Portal.cs",
+    "before": "185cdb2d13107e3c304d56a62f1583bad4ce063b444eb778e76b980ff5b600ae",
+    "after": "7988cbc0d9fbdc6383b9d6739af51dfb939716bca68181640295192882dab34c"
+  }
+]

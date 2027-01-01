@@ -1,0 +1,215 @@
+--- a/Online03/rooms15.go
++++ b/Online03/rooms15.go
+@@ -3,6 +3,8 @@
+ import(
+  "crypto/rand"
+  "crypto/sha256"
++ randv2 "math/rand/v2"
++ "strconv"
+  "strings"
+  "slices"
+  "sort"
+@@ -88,6 +90,17 @@
+   if len(r.Players)==0{delete(h.rooms,r.ID)}
+   return msg("Opuszczono pokój")
+  case "ready":
++  // Atomic host confirmation: fill only still-empty seats, keep readiness
++  // of existing humans. Kind 0 retains the original manual ready toggle.
++  if a.Kind==42 {
++   missing:=r.humans()-len(r.Players)
++   if i!=0||p.Ready||r.Config==nil||len(r.Players)<2||missing<=0||a.Target!=strconv.Itoa(missing){return msg("Skład pokoju się zmienił. Potwierdź ponownie.")}
++   c:=*r.Config
++   c.Bots=slices.Clone(c.Bots)
++   for j:=0;j<missing;j++{c.Bots=append(c.Bots,bot30{Civ:1+randv2.IntN(4),AI:randv2.IntN(5),Team:0})}
++   if !c.valid(r.Side,r.Players){return msg("Nie można uzupełnić składu botami.")}
++   r.Config=&c
++  }
+   p.Ready=!p.Ready
+   r.Start=len(r.Players)==r.humans()
+   for _,v:=range r.Players{r.Start=r.Start&&v.Ready}
+--- a/Online03/accounts.go
++++ b/Online03/accounts.go
+@@ -17,12 +17,14 @@
+  "unicode/utf8"
+ )
+ 
+-type login struct {Build string; Profile uint16; Config *config30;Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
++type login struct {Build string; Profile uint16; Config *config30;Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target,Attempt string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+ type score struct {Nick string; Elo,W,L int; Title string; Points int;Counts [4]int}
+ type account struct {Friends,Blocked []string;Avatar int;Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
+-type entry struct {color int;p *player; id string; civ,team int; paired chan struct{}}
++type entry struct {color int;p *player; id string; civ,team int; paired chan struct{}; attempt42 string}
+ type hub struct {
+  hall []string
++ postRooms42 map[string]*postRoom42
++ postActive42 map[string]string
+  rooms map[string]*room15
+  sync.Mutex
+  codes map[string]challenge
+@@ -102,7 +104,7 @@
+  if len(rows)>100{return rows[:100]}
+  return rows
+ }
+-type game10 struct{ config *config30; feed *feed21; tvOff,cup21 bool; delay21 int; pin21 [32]byte; invite21 map[string]bool; colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
++type game10 struct{ match42 string; attempts42 map[string]string; config *config30; feed *feed21; tvOff,cup21 bool; delay21 int; pin21 [32]byte; invite21 map[string]bool; colors []int; seed int;  side int;  private,settled bool;steps int;active [8]bool; leavers map[int]bool; ids []string; roster [][2]any; ranked bool; start [][]any; spool spool20; replay [][]byte; bytes int; expired bool }
+ func(h *hub)finish(g *game10,w int)bool{
+  h.Lock();defer h.Unlock()
+  if g.private&&g.side==0||g.settled&&!g.ranked{return true}
+@@ -110,7 +112,8 @@
+   // No rating or reputation from further matches with the same group.
+   g.settled=true;g.ranked=false;return false
+  }
+- match:=rand.Text()
++ match:=g.match42
++ if match==""{match=rand.Text()}
+  if g.feed!=nil{match=g.feed.Match}
+  n:=(len(g.ids)+1)/2
+  old:=map[string]account{}
+--- a/Online03/lobby10.go
++++ b/Online03/lobby10.go
+@@ -62,6 +62,9 @@
+   p.send(h.profile16(id,a));p.close();return
+  case "submit":
+   p.send(h.submit13(p,id,a));p.close();return
++ case "postmatch":
++  c.SetDeadline(time.Now().Add(10*time.Second))
++  p.send(h.postmatch42(id,a));p.close();return
+  case "profile","glory","recent","cases","mine","appeal","report","praise":
+   c.SetDeadline(time.Now().Add(10*time.Second))
+   p.send(h.social(id,a));p.close();return
+@@ -77,7 +80,7 @@
+   p.send(map[string]string{"Session":token});p.close();return
+  case "register","reset","board":p.send(h.board());p.close();return
+  case "back":
+- h.Lock();key:=h.live[id];h.Unlock()
++ h.Lock();key:=h.live[id];if key!=""{h.backPost42(id,a.Attempt)};h.Unlock()
+  if key==""{reject(p);return}
+  raw,_:=json.Marshal(key)
+  resume09(p,[]json.RawMessage{nil,raw,[]byte("-1")});return
+@@ -85,6 +88,7 @@
+  default:reject(p);return
+  }
+  n:=a.Size
++ if a.Attempt!=""&&!attemptRE42.MatchString(a.Attempt){reject(p);return}
+  if n<1||n>4||a.Civ<0||a.Civ>4||a.Team<0||a.Team>2||
+  (a.Mode!="normal"&&a.Mode!="ranked")||(a.Room!=""&&!roomRE.MatchString(a.Room))||
+  (a.Mode=="ranked"&&(a.Team!=0||a.Room!="")){reject(p);return}
+@@ -106,7 +110,7 @@
+  count:=[3]int{}
+  for _,x:=range q{count[x.team]++}
+  if a.Team!=0&&count[a.Team]>=n{h.Unlock();reject(p);return}
+- x:=&entry{color,p,id,a.Civ,a.Team,make(chan struct{})}
++ x:=&entry{color:color,p:p,id:id,civ:a.Civ,team:a.Team,paired:make(chan struct{}),attempt42:a.Attempt}
+  h.busy[id]=true
+  go p.read()
+  q=append(q,x)
+@@ -124,7 +128,7 @@
+  var teams [3][]*entry
+  for _,y:=range q{if y.p!=nil{close(y.paired)};teams[y.team]=append(teams[y.team],y)}
+  for _,y:=range teams[0]{t:=1;if len(teams[1])>len(teams[2]){t=2};teams[t]=append(teams[t],y)}
+- g:=&game10{config:cfg,side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
++ g:=&game10{match42:rand.Text(),attempts42:map[string]string{},config:cfg,side:side,private:a.Room!=""||a.Match!="",ranked:a.Mode=="ranked"}
+  g.tvOff=a.Room!=""
+  if a.Match!=""{
+   r:=h.rooms[a.Match]
+@@ -138,13 +142,13 @@
+   j:=int(y.id[4]-'1')
+   cfg.Scripts[len(ps)]=cfg.Bots[j].AI
+   g.roster=append(g.roster,[2]any{"Komputer "+y.id[4:],y.civ})
+- }else{g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ})}
++ }else{g.roster=append(g.roster,[2]any{h.users[y.id].Score.Nick,y.civ});g.attempts42[y.id]=y.attempt42}
+  g.colors=append(g.colors,y.color);ps=append(ps,y.p);g.ids=append(g.ids,y.id)
+  }
+  h.Unlock()
+  admitted:=wait20(ps,g)
+  release:=h.admission25(g,admitted)
+  defer release()
+- if admitted{run25(ps,g,release)}else{for _,p:=range ps{if p!=nil{p.close()}}}
++ if admitted{h.openPost42(g);defer h.closePost42(g);run25(ps,g,release)}else{for _,p:=range ps{if p!=nil{p.close()}}}
+ }
+ 
+--- a/Online03/tv21.go
++++ b/Online03/tv21.go
+@@ -48,7 +48,8 @@
+  delay:=g.delay21
+  if g.ranked{delay=300}
+  if g.cup21{delay=max(300,delay)}
+- f:=&feed21{show21:show21{Match:rand.Text(),Live:true,At:time.Now().Unix(),Size:(len(g.ids)+1)/2,Ranked:g.ranked,Tournament:g.cup21,Delay:delay,Private:g.pin21!=[32]byte{},Players:slices.Clone(g.ids)},pin:g.pin21,invite:g.invite21}
++ match:=g.match42;if match==""{match=rand.Text()}
++ f:=&feed21{show21:show21{Match:match,Live:true,At:time.Now().Unix(),Size:(len(g.ids)+1)/2,Ranked:g.ranked,Tournament:g.cup21,Delay:delay,Private:g.pin21!=[32]byte{},Players:slices.Clone(g.ids)},pin:g.pin21,invite:g.invite21}
+  colors:=slices.Clone(g.colors)
+  for i,c:=range colors{if c==0{colors[i]=i+1}}
+  f.header,_=json.Marshal(g.header30([]any{g.seed,len(g.ids),1,"watch",g.roster,0,g.side,colors}))
+--- a/Online03/glory.go
++++ b/Online03/glory.go
+@@ -82,7 +82,33 @@
+  return nil
+ }
+ func ally(b *Battle,x,y string)bool{
+- n:=len(b.Players)/2;return slices.Index(b.Players,x)/n==slices.Index(b.Players,y)/n
++ n:=(len(b.Players)+1)/2;i,j:=slices.Index(b.Players,x),slices.Index(b.Players,y)
++ return n>0&&i>=0&&j>=0&&i/n==j/n
++}
++// Same authoritative reputation policy for the submission and the postmatch
++// buttons. Caller holds the hub lock. Never award anything for unrecorded games.
++func(h *hub)ratingRefusal42(id,target,match,action string,k int,now int64)string{
++ own,v:=find12(h.users[id],match),h.users[target]
++ b:=find12(v,match)
++ if target==id||b==nil||own==nil||!slices.Contains(own.Players,target)||!slices.Contains(b.Players,id)||k<0||k>3||now-b.At>=day{return "Ocena niedostępna"}
++ if !own.Active||own.Left {
++  return "Ocena niedostępna: mecz prywatny/testowy, brak aktywności lub opuszczenie meczu"
++ }
++ same:=ally(b,id,target)
++ if action=="report"{
++  if k==0{return "Porzucenie sprawdza serwer po 60 s"}
++  if !same&&k!=3{return "Tylko członek sojuszu"}
++  if slices.Contains(b.Filed,id){return "Już zgłoszono"}
++ }else{
++  if b.Base==0||own.Base==0||b.Penalty>0||own.Penalty>0{return "Mecz bez prawa do pochwał: minimum 5 minut, aktywność i limity Hali Sław"}
++  if k!=1&&(k==2)==same{return "Niewłaściwa strona bitwy"}
++  for _,x:=range v.History{for _,r:=range x.Votes{if r.From==id&&now-r.At<day{return "Limit jednej pochwały na dobę dla tej osoby"}}}
++  for _,x:=range b.Players{
++   if ally(b,id,x)!=same{continue}
++   if m:=find12(h.users[x],match);m!=nil{for _,r:=range m.Votes{if r.From==id{return "Wykorzystano pochwałę dla tej strony"}}}
++  }
++ }
++ return ""
+ }
+ func msg(s string)map[string]string{return map[string]string{"Message":s}}
+ func(h *hub)social(id string,a login)any{
+@@ -123,7 +149,7 @@
+    b:=&u.History[i]
+    if a.Action=="recent"{
+     if now-b.At>=day||!b.Active||b.Left{continue}
+-    for _,x:=range b.Players{if x!=id{out=append(out,map[string]any{"Match":b.Match,"Nick":h.users[x].Score.Nick,"Ally":ally(b,id,x),"Minutes":(now-b.At)/60})}}
++    for _,x:=range b.Players{if peer,ok:=h.users[x];x!=id&&ok&&!strings.HasPrefix(x,"$"){out=append(out,map[string]any{"Match":b.Match,"Nick":peer.Score.Nick,"Ally":ally(b,id,x),"Minutes":(now-b.At)/60})}}
+    }else if b.Status!=""{out=append(out,map[string]any{"Match":b.Match,"Reason":b.Reason,"Detail":b.Detail,"Status":b.Status,"Penalty":-b.Penalty})}
+   }
+   return out
+@@ -163,23 +189,13 @@
+   if b==nil||now-b.Decided>=7*day||b.Status!="Potwierdzono"&&b.Status!="Ostrzeżenie"{return msg("Brak możliwości odwołania")}
+   b.Status="Odwołanie";note="Przyjęto odwołanie"
+  case "praise","report":
+-  own:=find12(u,a.Match);k:=a.Kind
+-  if target==id||b==nil||own==nil||!own.Active||own.Left||now-b.At>=day||k<0||k>3{return msg("Ocena niedostępna")}
+-  same:=ally(b,id,target);vote:=Vote12{id,k,now}
++  k:=a.Kind
++  if why:=h.ratingRefusal42(id,target,a.Match,a.Action,k,now);why!=""{return msg(why)}
++  vote:=Vote12{id,k,now}
+   if a.Action=="report"{
+-   if k==0{return msg("Porzucenie sprawdza serwer po 60 s")}
+-   if !same&&k!=3{return msg("Tylko członek sojuszu")}
+-   if slices.Contains(b.Filed,id){return msg("Już zgłoszono")}
+    b.Filed=append(slices.Clone(b.Filed),id)
+    b.Reports=append(slices.Clone(b.Reports),vote);note="Zgłoszono do sprawdzenia"
+   }else{
+-   if b.Base==0||own.Base==0||b.Penalty>0||own.Penalty>0{return msg("Mecz bez prawa do pochwał")}
+-   if k!=1&&(k==2)==same{return msg("Niewłaściwa strona bitwy")}
+-   for _,x:=range v.History{for _,r:=range x.Votes{if r.From==id&&now-r.At<day{return msg("Limit jednej pochwały na dobę dla tej osoby")}}}
+-   for _,x:=range b.Players{
+-    if ally(b,id,x)!=same{continue}
+-    if m:=find12(h.users[x],a.Match);m!=nil{for _,r:=range m.Votes{if r.From==id{return msg("Wykorzystano pochwałę dla tej strony")}}}
+-   }
+    b.Votes=append(slices.Clone(b.Votes),vote);note="Przyznano pochwałę"
+   }
+  default:return msg("Brak działania")

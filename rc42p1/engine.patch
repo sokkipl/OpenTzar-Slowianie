@@ -1,0 +1,578 @@
+--- a/build-editor/src/src/gameplay.rs
++++ b/build-editor/src/src/gameplay.rs
+@@ -353,6 +353,10 @@
+             "Cel odporny na uwodzenie"|"Cel poza zasięgiem"|"Wskaż kierunek przelotu"|
+             "Jednostka jest chwilowo zajęta"|"Odczekaj 4 sekundy po lądowaniu"|"Niedostępna zdolność"|
+             "Nie można teraz zmienić wysokości") || !text.is_empty() && (["Wskaż wrogie jednostki lądowe", "Potrzeba 200 drewna", "Wskaż widoczną jednostkę wroga", "Wskaż własne lub wrogie pole", "Zwiadowca musi stać, a Oko musi być gotowe"].into_iter().any(|k| text == crate::chram::text(k)) || text == self.notmanna || self.notres.iter().any(|t| t == text))
++    }
++    /// Only resource refusals are relayed to the local online HUD.
++    pub fn resource_refusal(&self, text: &str) -> bool {
++        !text.is_empty() && (self.notres.iter().any(|t| t == text) || text == "Za mało żelaza")
+     }
+     pub fn targeted(&self, key: &str) -> bool {
+         let a = self.action(key);
+--- a/build-editor/src/src/online.rs
++++ b/build-editor/src/src/online.rs
+@@ -20,7 +20,7 @@
+     custom:serde_json::Value,side:usize,colors:Vec<u8>,views:Views,secure:bool,roster:Vec<(String,u8)>, replay:u64, voted:bool, token:String, status:Vec<[i64;4]>, unacked:std::collections::BTreeMap<u64,Vec<u8>>,
+     last:std::time::Instant, reconnect:Option<std::time::Instant>,
+     rx:mpsc::Receiver<Result<TcpStream,String>>,socket:Option<TcpStream>,buf:Vec<u8>,out:Vec<u8>,
+-    slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>
++    slot:u8,count:usize,tick:u64,sent:bool,pending:Vec<Request>,failed:Option<String>,resource_notices:Vec<String>
+ }
+ static NET:Mutex<Option<Session>>=Mutex::new(None);
+ pub fn cancel(){*NET.lock().unwrap()=None;}
+@@ -35,7 +35,7 @@
+         req["Profile"]=serde_json::json!(profile42());
+     }
+ 
+-    *NET.lock().unwrap()=Some(Session{vote37:None,tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,custom:serde_json::Value::Null,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09-1728RC1\",{},{}]\n",size,profile42()).into_bytes()},tick:0,sent:false,pending:vec![],failed:None});
++    *NET.lock().unwrap()=Some(Session{vote37:None,tv:Tv21{live:req["Action"]=="spectate",..Default::default()},position:0,custom:serde_json::Value::Null,side:128,colors:vec![],views:Views::default(),secure,roster:vec![],replay:0,voted:false,rx:connect_after(0,secure),token:String::new(),status:vec![],unacked:Default::default(),last:std::time::Instant::now(),reconnect:None,socket:None,slot:0,count:size*2,buf:vec![],out:if secure{format!("{req}\n").into_bytes()}else{format!("[\"OT09-1728RC1\",{},{}]\n",size,profile42()).into_bytes()},tick:0,sent:false,pending:vec![],failed:None,resource_notices:vec![]});
+  }
+ pub fn bridge()->crate::Result<TcpStream>{
+     use std::{process::{Command,Stdio,Child},io::BufRead};
+@@ -295,7 +295,12 @@
+         s.tv.due=Some(if s.tv.fast||s.tv.seek>s.tick{now}else{s.tv.due.unwrap_or(now).max(now-Duration::from_millis(100))+Duration::from_millis(50)});
+     }
+     let rev36=sim.fog.revision;
+-    advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
++    let notices=advance14(&mut s.views,sim,m,g,lib,c,s.tick,s.slot,batch,&s.status);
++    // UI-only: never store feedback into the deterministic simulation or replay.
++    if !watching && s.tick>=s.replay {
++        let room=32usize.saturating_sub(s.resource_notices.len());
++        s.resource_notices.extend(notices.into_iter().take(room));
++    }
+     if watching{sim.fog.revision=rev36.wrapping_add(1);}
+     if watching&&s.tv.reveal{
+         s.tv.fog=Some(sim.fog.clone());sim.fog.all_visible36();
+@@ -318,6 +323,10 @@
+  result
+ }
+ 
++/// Take only this player's confirmed shortage notices, not other players' orders.
++pub fn take_resource_notices()->Vec<String>{
++    NET.lock().unwrap().as_mut().map_or_else(Vec::new,|s|std::mem::take(&mut s.resource_notices))
++}
+ // Drain a burst in order, never predict frames or fast-forward live TV.
+ pub fn buffered_live28()->bool {
+     NET.lock().unwrap().as_ref().is_some_and(|s| {
+@@ -328,14 +337,18 @@
+ pub fn replaying()->bool{
+  NET.lock().unwrap().as_ref().is_some_and(|s|s.tick<s.replay||s.token=="watch"&&(s.tv.fast||s.tick<s.tv.seek))
+ }
+-pub fn latency()->String{
++/// TV overlays keep their existing playback information, separate from player pings.
++pub fn tv_status()->String{
++ NET.lock().unwrap().as_ref().filter(|s|s.token=="watch").map_or_else(String::new,|s|s.tv.info.clone())
++}
++/// Latest server-measured latency per kingdom, only in a live player session.
++pub fn scoreboard_pings()->Vec<String>{
+  let lock=NET.lock().unwrap();
+- let Some(s)=lock.as_ref() else{return String::new()};
+- if s.token=="watch"{return s.tv.info.clone()}
+- if s.reconnect.is_some(){return "Ponowne łączenie...".into()}
+- s.status.iter().enumerate().map(|(i,p)|format!("G{} {}",i+1,match p[2]{
+-  1=>"brak".to_owned(),2=>"AI".to_owned(),_=>format!("{}ms",p[0])
+- })).collect::<Vec<_>>().join("  ")
++ let Some(s)=lock.as_ref().filter(|s|s.slot!=0&&s.token!="watch") else{return Vec::new()};
++ s.status.iter().enumerate().map(|(i,p)|{
++  if i+1==s.slot as usize&&s.reconnect.is_some(){return "łączenie".into()}
++  match p[2]{1=>"brak".into(),2=>"AI".into(),_=>format!("{} ms",p[0].max(0))}
++ }).collect()
+ }
+ 
+ #[cfg(test)]
+@@ -375,7 +388,8 @@
+  Ok(serde_json::to_vec(&(&m.objects,&sim.gameplay.script.kingdoms,crate::record13::state(sim,m)))?)
+ }
+ pub type Frame14=(u64,Vec<(u8,Request)>,Vec<[i64;4]>);
+-pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,c:&Catalog,tick:u64,slot:u8,batch:Vec<(u8,Request)>,status:&[[i64;4]]){
++pub fn advance14(views:&mut Views,sim:&mut Simulation,m:&mut MissionWorld,g:&mut MapGrid,lib:&ObjectLibrary,c:&Catalog,tick:u64,slot:u8,batch:Vec<(u8,Request)>,status:&[[i64;4]])->Vec<String>{
++ let mut notices=Vec::new();
+  let count=status.len();
+  if views.current==0{
+     views.stored=(0..count).map(|_|{
+@@ -396,7 +410,10 @@
+            r.target.into_iter().chain(r.origin).chain(r.targets.iter().copied()).any(|i|i>=m.objects.len())||
+            r.cell.iter().chain(r.waypoints.iter()).any(|p|p.iter().any(|&v|v as usize>=g.side)){continue}
+         views.show(sim,m,owner);
+-        let _=gameplay::issue(sim,m,g,lib,c,&r);
++        let result=gameplay::issue(sim,m,g,lib,c,&r);
++        if owner==slot && let Err(e)=result && c.resource_refusal(&e) && !notices.contains(&e){
++            notices.push(e);
++        }
+     }
+     views.show(sim,m,1);
+     for (i,p) in status.iter().enumerate(){
+@@ -424,6 +441,7 @@
+  let indices=sim.visibility_indices25(m);
+  for k in 2..=count as u8{views.show(sim,m,k);sim.refresh_view25(m,None,&indices);}
+  views.show(sim,m,slot);
++ notices
+ }
+ 
+ #[derive(Default)]
+--- a/build-editor/src/src/frontend/gameplay.rs
++++ b/build-editor/src/src/frontend/gameplay.rs
+@@ -852,9 +852,21 @@
+                     || !retzar::online::buffered_live28()){break;}
+                 }
+             }
+-            if online && sim.ticks!=before_frame && sim.ticks%100==0 {
++            if online {
++                let notices=retzar::online::take_resource_notices();
++                if !notices.is_empty(){
++                    let now=world.resource::<Time>().elapsed_secs();
++                    let mut ui=world.resource_mut::<MissionUi>();
++                    // Same timed lower-left status line as native map hints.
++                    ui.status=Some((notices.join(" • "),now+5.0));
++                    drop(ui);
++                    world.resource_mut::<MenuState>().dirty=true;
++                }
++            }
++            // Ping is rendered in the F4 scoreboard; never flood map messages.
++            if online && retzar::online::watching21() && sim.ticks!=before_frame && sim.ticks%100==0 {
+                 let now=world.resource::<Time>().elapsed_secs();
+-                super::mission::post(&mut world.resource_mut::<MissionUi>(),retzar::online::latency(),now);
++                super::mission::post(&mut world.resource_mut::<MissionUi>(),retzar::online::tv_status(),now);
+             }
+             for request in requests {
+                 let lesson=if request.order=="item_learn_book"{
+--- a/build-editor/src/src/gameplay/formation_drill_tests.rs
++++ b/build-editor/src/src/gameplay/formation_drill_tests.rs
+@@ -741,3 +741,36 @@
+         }
+     }
+ }
++
++// RC1: the server-ordered construction refusal belongs only to its owner.
++// Synthetic native command/menu/cost fixtures; no original archives required.
++#[test]
++fn multi42_resource_refusal_is_local_and_nonmutating() {
++    let (mut c, mut lib) = bare();
++    c.orders=Ini::parse(b"[e_house]\naction=build\nclassname=house\n");
++    c.menus=Ini::parse(b"[e_peon]\ne_house=H\n");
++    c.stats.insert(("euro".into(),"house".into()),Stats{cost:[0,50,0,100],time_ms:1000,..Default::default()});
++    lib.objects.insert("peon".into(),Ini::parse(b"[euro]\nmenu=e_peon\n"));
++    lib.objects.insert("house".into(),Ini::parse(b"[general]\nteren=1\n"));
++    let mut m=turbo_world(64,2);
++    m.kingdoms.truncate(2);
++    m.kingdoms[0].resources=[0,50,0,0];
++    m.kingdoms[1].resources=[0,0,0,100];
++    let g=MapGrid{name:"test".into(),side:64,cells:vec![0x90;4096]};
++    let sim=Simulation::new(&m,&lib,64,"grass");
++    let r1=super::tests::request("e_house",vec![0],[30,20],None);
++    let r2=super::tests::request("e_house",vec![1],[40,40],None);
++    let data=vec![(1,r1),(2,r2)];
++    let status=[[0,0,0,0];2];
++    let base_resources=m.kingdoms.iter().map(|k|k.resources).collect::<Vec<_>>();
++    for (slot,expected) in [(1,"Wood"),(2,"Stone")] {
++        let (mut views,mut sm,mut mm,mut gg)=(crate::online::Views::default(),sim.clone(),m.clone(),g.clone());
++        let notices=crate::online::advance14(&mut views,&mut sm,&mut mm,&mut gg,&lib,&c,0,slot,data.clone(),&status);
++        assert_eq!(notices,vec![expected.to_owned()]);
++        assert_eq!(mm.kingdoms.iter().map(|k|k.resources).collect::<Vec<_>>(),base_resources);
++        assert_eq!(mm.objects.len(),m.objects.len());
++    }
++    assert!(c.resource_refusal("Za mało żelaza"));
++    assert!(!c.resource_refusal(""));
++    assert!(!c.resource_refusal("Spazio non edificabile o occupato"));
++}
+--- a/build-editor/src/src/hud.rs
++++ b/build-editor/src/src/hud.rs
+@@ -4474,13 +4474,16 @@
+         );
+         if v.state.score == 1 {
+             let rows = crate::gameplay::scores(sim, v.mission);
++            let pings=crate::online::scoreboard_pings();
+             let bottom = play.y + play.h - 10;
+             let top = bottom - 20 * rows.len() as i32;
+             for (k, (kingdom, own, team)) in rows.iter().enumerate() {
+                 let y = top + 20 * k as i32;
+                 let name = &v.mission.kingdoms[*kingdom as usize - 1].name;
+                 // 0x4f29f6: each row ends 12 pixels left of the square.
+-                let line = format!("{name}  {own}/{team}");
++                let line = if let Some(ping)=pings.get(*kingdom as usize-1){
++                    format!("{name}  {own}/{team}  {ping:>8}")
++                }else{format!("{name}  {own}/{team}")};
+                 let w = skin.small.measure(&line) as i32;
+                 let x = right - 22 - w;
+                 shadowed(
+@@ -6172,32 +6175,3 @@
+ }
+ 
+ 
+-#[derive(Default)]
+-pub struct Resign37{until:f32,label:Option<String>}
+-impl Resign37{
+- pub fn input(&mut self,w:i32,pos:Option<(i32,i32)>,now:f32,click:bool,escape:bool,label:Option<String>)->(bool,bool){
+-
+-    self.label=label;
+-    let over=self.label.is_some()&&pos.is_some_and(|(x,y)|x>=w-153&&x<w&&y>=0&&y<29);
+-    if self.label.is_none()||now>=self.until||escape||!over{self.until=0.;}
+-    if self.label.is_some()&&over&&!escape&&click{
+-        if self.until>now{self.until=0.;return (true,true)}
+-        self.until=now+5.;
+-    }
+-    (over&&!escape,false)
+- }
+- pub fn paint(&self,b:&mut Bitmap,skin:&HudSkin){
+-    if let Some(label)=&self.label{
+-      let q=Rect{x:b.width as i32-153,y:0,w:153,h:29};
+-      fill(b,q,[36,27,19,255]);frame(b,q,[136,108,66,255]);
+-      text(&skin.font,b,if self.until>0.{"Potwierdź poddanie"}else{label},q,[232,200,146],true);
+-    }
+- }
+-}
+-#[test]
+-fn test37_confirm(){
+- let mut b=Resign37::default();
+- let mut tap=|x,t|b.input(800,Some((x,10)),t,true,false,Some("Poddaj się".into())).1;
+- assert!(!tap(720,1.));assert!(!tap(500,2.));assert!(!tap(720,3.));
+- assert!(!tap(720,9.));assert!(tap(720,10.));assert!(!tap(720,11.));
+-}
+--- a/build-editor/src/src/menu.rs
++++ b/build-editor/src/src/menu.rs
+@@ -517,6 +517,8 @@
+     /// Keys of the map: write or read the quick save.
+     QuickSave,
+     QuickLoad,
++    OnlineSurrender,
++    ConfirmOnlineSurrender,
+     Resume,
+     Restart,
+     /// «CONTINUA»: the map the script chose.
+@@ -1071,6 +1073,7 @@
+ 
+ pub struct Menu {
+     pub screen: Screen,
++    pub online_surrender_dialog:bool,
+     /// The tab of the settings, kept while the game runs.
+     pub tab: SettingsTab,
+     pub catalog: ScenarioCatalog,
+@@ -1317,6 +1320,7 @@
+         let saves = list_saves(&root, &catalog);
+         let mut menu = Self {
+             screen: Screen::Main,
++            online_surrender_dialog:false,
+             catalog,
+             draft: settings.clone(),
+             settings,
+@@ -1739,6 +1743,7 @@
+             self.mission = self.campaign_missions().first().copied().unwrap_or(0);
+         }
+         self.screen = screen;
++        self.online_surrender_dialog=false;
+         if screen == Screen::Load && self.save.is_none() {
+             self.save = self.listed_saves().first().copied();
+         }
+@@ -2299,6 +2304,14 @@
+                 }
+                 Effect::None
+             }
++            Action::OnlineSurrender => {
++                if self.screen==Screen::Pause && crate::online::resign37(false).is_some(){
++                    self.open(Screen::Resign);self.online_surrender_dialog=true;
++                }
++                Effect::None
++            }
++            // The frontend submits only after checking this dialog is active.
++            Action::ConfirmOnlineSurrender => Effect::None,
+             Action::Resume => Effect::Resume,
+             Action::BattleReport(p) => { self.report_page=p.min(6); Effect::None }
+             Action::Restart => Effect::Restart,
+@@ -3537,6 +3550,13 @@
+                         Style::Button("D_MENU/BTN BACK"),
+                     );
+                 }
++                if crate::online::slot()!=0 && !crate::online::watching21(){
++                    let label=crate::online::resign37(false);
++                    let text=if crate::lang::current()==crate::lang::Language::Polish{
++                        label.clone().unwrap_or_else(||"Poddaj się".into())
++                    }else{label.as_ref().map(|s|s.replace("Poddaj się","Surrender")).unwrap_or_else(||"Surrender".into())};
++                    c.add(r(x+63,y+286,150,25),text,Action::OnlineSurrender,Style::Button("D_MENU/BTN BACK")).enabled=label.is_some();
++                }
+             }
+             Screen::Quit | Screen::Resign => {
+                 let (x, y) = self.dialog_at();
+@@ -3545,6 +3565,8 @@
+                     locale.label("general", "yes"),
+                     if screen == Screen::Quit {
+                         Action::Exit
++                    } else if self.online_surrender_dialog {
++                        Action::ConfirmOnlineSurrender
+                     } else {
+                         Action::Open(Screen::Main)
+                     },
+@@ -3841,6 +3863,11 @@
+                 }
+                 let (title, body) = match self.screen {
+                     Screen::Quit => (locale.label("q", "quit_title"), locale.label("q", "quit")),
++                    Screen::Resign if self.online_surrender_dialog => {
++                        if crate::lang::current()==crate::lang::Language::Polish{
++                            ("Poddaj się".into(),"Czy na pewno chcesz się poddać w tym meczu?".into())
++                        }else{("Surrender".into(),"Are you sure you want to surrender this match?".into())}
++                    }
+                     Screen::Resign => (locale.label("menu", "quit"), locale.label("q", "resign")),
+                     Screen::Help => (locale.label("menu", "inst"), String::new()),
+                     _ => (
+--- a/build-editor/src/src/frontend/menu_ui.rs
++++ b/build-editor/src/src/frontend/menu_ui.rs
+@@ -981,6 +981,16 @@
+         menu.open(retzar::menu::Screen::Multiplayer);
+         return Ok(());
+     }
++    if a==Action::ConfirmOnlineSurrender {
++        let menu=world.resource::<MenuState>();
++        if menu.screen!=retzar::menu::Screen::Resign||!menu.online_surrender_dialog{return Ok(())}
++        if retzar::online::resign37(true).is_none(){return Err("Poddanie chwilowo niedostępne".into())}
++        let mut menu=world.resource_mut::<MenuState>();
++        menu.online_surrender_dialog=false;
++        menu.dirty=true;
++        world.resource_mut::<NextState<Mode>>().set(Mode::Mission);
++        return Ok(());
++    }
+     let effect = world.resource_mut::<MenuState>().activate(a)?;
+     match effect {
+         Effect::None => {}
+--- a/build-editor/src/src/frontend/mission.rs
++++ b/build-editor/src/src/frontend/mission.rs
+@@ -39,7 +39,6 @@
+     // Capture Ctrl on button-down as well as release. Dragging off still cancels.
+     pub book_press: Option<usize>,
+ 
+-    pub resign37:retzar::hud::Resign37,
+     pub tv36:retzar::hud::tv36::Bar,
+     pub target_order: Option<String>,
+     bridge_rotation: BridgeRotation,
+@@ -1004,13 +1003,6 @@
+     let hud = hud_layout(surface, &settings);
+     let side = scene.side;
+     let now = time.elapsed_secs();
+-    if retzar::online::busy() && !retzar::online::watching21() {
+-        let pos=window.cursor_position().map(|p|{let p=hud.point(surface,p);(p.x.floor() as i32,p.y.floor() as i32)});
+-        let label=retzar::online::resign37(false);
+-        let (consume,submit)=ui.resign37.input(hud.size.x as i32,pos,now,mouse.just_pressed(MouseButton::Left)&&!chatting,keys.just_pressed(KeyCode::Escape),label);
+-        if submit{let _=retzar::online::resign37(true);}
+-        if consume{menu.dirty=true;ui.select_start=None;ui.drag=None;ui.hud.press=None;return;}
+-    }
+     if retzar::online::watching21() {
+         use retzar::online::TvAction36 as A;
+         let pos=window.cursor_position().map(|p|{
+--- a/build-editor/src/src/frontend/mod.rs
++++ b/build-editor/src/src/frontend/mod.rs
+@@ -577,7 +577,7 @@
+                     menu_ui::finish_load.run_if(menu_ui::loading),
+                     menu_ui::finish_save,
+                     gameplay::update
+-                        .run_if(in_state(Mode::Mission))
++                        .run_if(gameplay_running)
+                         .run_if(movie::inactive),
+                     (effects::update, lightning::update)
+                         .chain()
+@@ -917,6 +917,13 @@
+     }
+ }
+ 
++// The ESC menu is local during an online match; keep consuming lockstep
++// frames so the other players are not stalled while a confirmation is open.
++fn gameplay_running(mode:Res<State<Mode>>,menu:Res<MenuState>)->bool{
++    *mode.get()==Mode::Mission || (*mode.get()==Mode::Menu
++        && retzar::online::slot()!=0 && !retzar::online::watching21()
++        && !retzar::online::ended() && menu.over_map() && menu.screen!=retzar::menu::Screen::End)
++}
+ fn pace_frame(menu: Res<MenuState>, mode: Res<State<Mode>>, mut pacer: ResMut<FramePacer>) {
+     if *mode.get() == Mode::Mission {
+         retzar::gameplay::pathfinding_profile_frame();
+@@ -1113,7 +1120,7 @@
+                         map_text: shown.map_text,
+                     },
+                 );
+-                if playing && retzar::online::watching21(){ui.tv36.paint(&mut out36,&game.classic);}else if playing && retzar::online::busy(){ui.resign37.paint(&mut out36,&game.classic);}
++                if playing && retzar::online::watching21(){ui.tv36.paint(&mut out36,&game.classic);}
+                 out36
+             };
+             let bitmap = if record {
+--- a/rc42/portal.js
++++ b/rc42/portal.js
+@@ -13,6 +13,8 @@
+ const note=m=>{$('notice').textContent=m||''}
+ let counter=0,waiting=new Map(),session,room=null,board=0,profile=0,kind=0,auth=0,origin=location.hash.slice(1)||'lobby'
+ let data=[],players=[],local=[],busy=false,game=false,editing=false,lag=0,filter='',tvPin='',category=-1
++let botOffer=null
++let postAttempt=null,postData=null,postRating=-1
+ state={page:origin,edit:null}
+ const people=()=>room?room.Players.length+(room.Config?.Bots||[]).length:0
+ window.chrome.webview.addEventListener('message',e=>{
+@@ -61,6 +63,10 @@
+  let roster=r.Players.map(p=>row('<b>'+esc(p.Nick)+'</b>　'+civs[p.Civ]+'　'+team[p.Team]+'　'+p.Ping+' ms','<span class="good">'+(p.Ready?'Gotowy':'…')+'</span>')).join('')
+  roster+=bots(r).map((b,i)=>row('Komputer '+(i+1),btn('bciv:'+i,civs[b.Civ],'',!owner)+btn('bteam:'+i,team[b.Team],'',!owner)+btn('ai:'+i,scripts[b.AI],'',!owner)+btn('remove:'+i,'Usuń','',!owner))).join('')
+  html+='<div class="grid">'+panel30('Gracze　'+people()+' / '+count(r),roster+'<div class="row">'+btn('change:0','Nacja')+btn('change:1','Drużyna')+btn('change:2','Kolor '+me.Color)+'</div>'+(owner?btn('add','+ Dodaj bota','',r.Players.length<2||people()>=count(r))+'<p>Boty są dostępne od dwóch graczy.</p>':''))+'<div>'+panel30('Czat pokoju',chatbox('chat',r.Chat))+panel30('Zaproś gracza','<div class="row"><input id="peer" class="grow" list="friends" placeholder="Nazwa gracza"><datalist id="friends">'+players.filter(v=>!v.Blocked).map(v=>'<option value="'+esc(v.Nick)+'">').join('')+'</datalist>'+btn('invite','Zaproś')+'</div>')+'</div></div>'
++ if(botOffer&&(botOffer.id!==r.ID||botOffer.missing!==count(r)-people()||!owner||me.Ready))botOffer=null
++ if(botOffer){
++  html+=panel30('Niepełny skład', '<p>'+r.Players.length+' z '+count(r)+' graczy. Czy dodać '+botOffer.missing+' losowych botów na wolne miejsca?</p><div class="row center">'+btn('fillBotsYes','Tak','primary')+btn('fillBotsNo','Nie')+'</div>')
++ }
+  html+='<div class="bar ready40">'+btn('change:3','TV Tzar • '+(r.TV<0?'Wyłączona':r.TV===0?'Na żywo':r.TV/60+' min')+(r.Cup?' • Turniej':''),'',!owner)+'<span>Start po potwierdzeniu gotowości przez wszystkich.</span>'+btn('ready',me.Ready?'Cofnij gotowość':'Gotowy','primary')+'</div>'
+  show(html,keep)
+ }
+@@ -77,17 +83,67 @@
+  if(action==='poll'&&r.Message){room=null;await render();note(r.Message);return}
+  await setRoom(r)
+ }
++const reportLabels=['Porzucenie bitwy','Nadużycie zasobów','Sabotaż sojuszu','Oszustwo']
++const praiseOptions=(ids,selected)=>ids.map(i=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+esc(awards[i])+' (+'+[3,2,3,3][i]+' pkt, maks. +3/mecz)</option>').join('')
++const reportOptions=ids=>ids.map(i=>'<option value="'+i+'">'+esc(reportLabels[i])+'</option>').join('')
++function postView(){
++ const r=postData
++ if(!r)return
++ let rows=r.Players.map((p,i)=>{
++  let details='<b>'+esc(p.Nick)+'</b> • '+(p.Self?'Ty':p.Ally?'Sojusznik':'Rywal')+'　'+(p.Present?'W lobby':p.Left?'Opuścił lobby':'Poza lobby')
++  let extra=p.Self?'':btn('postRate:'+i,'Oceń gracza')
++  if(!p.Self&&postRating===i){
++   const praise=p.Praise.length?'<div class="row"><select id="postPraise">'+praiseOptions(p.Praise,p.Praise[0])+'</select>'+btn('postPraise:'+i,'Pochwal','primary')+'</div>':'<p>'+esc(p.WhyPraise)+'</p>'
++   const report=p.Reports.length?'<div class="row"><select id="postReport">'+reportOptions(p.Reports)+'</select>'+btn('postReport:'+i,'Zgłoś do weryfikacji')+'</div>':'<p>'+esc(p.WhyReport)+'</p>'
++   details+='<div><p>Pochwała</p>'+praise+'<p>Skarga (kara wyłącznie po zatwierdzeniu)</p>'+report+'</div>'
++   extra=btn('postRate:'+i,'Zamknij ocenę')
++  }
++  return row(details,extra)
++ }).join('')
++ let title=r.State==='recorded'?(r.Won?'Zwycięstwo':'Porażka')+' • '+Math.floor(r.Steps/1200)+' min':r.State==='pending'?'Oczekiwanie na wynik':'Wynik niepotwierdzony'
++ show(panel30('Podsumowanie meczu — wspólne lobby','<p class="center">'+esc(title)+'</p><p>'+esc(r.Notice)+'</p>'+rows+'<p>Opuszczenie bitwy wykrywa sam serwer. Ocena nie jest obowiązkowa.</p><div class="row center">'+btn('postLeave','Wróć do lobby','primary')+'</div>'),true)
++}
++async function updatePost(){
++ if(!postAttempt)return false
++ const out=await rpc('postmatch',{Attempt:postAttempt})
++ if(out.Message){
++  if(out.Message==='Poczekaj chwilę')return true
++  postAttempt=null;postData=null;postRating=-1;state.page='lobby';return false
++ }
++ const changed=JSON.stringify(out)!==JSON.stringify(postData)
++ postData=out;state.page='postmatch'
++ if(changed)postView()
++ return true
++}
++async function leavePost(){
++ if(postAttempt){
++  const attempt=postAttempt
++  postAttempt=null;postData=null;postRating=-1
++  try{await rpc('postmatch',{Attempt:attempt,Kind:1})}catch{}
++ }
++}
+ async function play(action,args={}){
+  game=true
+  show(panel30('OpenTzar', '<p class="center">Gra trwa lub czeka na połączenie. Po zakończeniu wrócisz do tego okna.</p><div class="row center">'+btn('cancel','Przerwij połączenie')+'</div>'))
+  let m=''
++ const review=action==='join'||action==='back'
++ const attempt=review?crypto.randomUUID():null
++ if(review)args={...args,Attempt:attempt}
+  try{await rpc(action,args);m='Powrót do launchera. Odświeżono dane.'}catch(e){m=e.message}
+- finally{game=false;await render();note(m)}
++ finally{
++  game=false
++  if(review){
++   postAttempt=attempt;postData=null;postRating=-1
++   try{if(await updatePost()){note(m);return}}catch(e){postAttempt=null;postData=null}
++  }
++  await render();note(m)
++ }
+ }
+ async function render(keep=false){
+  if(!session.Nick){account();return}
+  head()
+  if(room){roomView(keep);return}
++ if(postAttempt&&postData&&state.page==='postmatch'){postView();return}
+  const page=state.page
+  if(page==='home'){
+   show(panel30('Wybierz rozgrywkę','<div class="row center">'+btn('solo','Gra jednoosobowa')+btn('go:lobby','Multiplayer','primary')+btn('go:tv','TV Tzar')+'</div><p class="center">Po rozgrywce jednoosobowej możesz przesłać powtórkę w Rankingu dowódców.</p>'));return
+@@ -126,7 +182,7 @@
+  const cols=[['Punkty','Wygrane','Przegrane','Skuteczność'],['Tytuł','Chwała','Pochwały'],['Punkty misji']][board]
+  let content='<table><thead><tr><th>Miejsce</th><th>Gracz</th>'+cols.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'
+  content+=data.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+btn('person:'+i,r.Nick,r.Nick.toLowerCase()===session.Nick.toLowerCase()?'active':'')+'</td>'+[[r.Elo,r.W,r.L,Math.round(r.W*100/(r.W+r.L))+'%'],[r.Title,r.Points,r.Counts?.reduce((a,b)=>a+b,0)],[r.Points]][board].map(k=>'<td>'+esc(k)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
+- show(top+panel30(boards[board],content+(data.length?'':'<p class="center">'+['Zagraj pierwszy mecz rankingowy.','Od 50 punktów chwały.','Czekamy na pierwsze zweryfikowane wyniki.'][board]+'</p>')+'<p>'+['Wyniki 1v1–4v4 aktualizuje serwer po weryfikacji.','Po meczu możesz wyróżnić sojusznika i rywala w zakładce Mój profil.','Oddzielne rekordy dla poziomów trudności i gier z zapisu.'][board]+'</p>'))
++ show(top+panel30(boards[board],content+(data.length?'':'<p class="center">'+['Zagraj pierwszy mecz rankingowy.','Od 50 punktów chwały.','Czekamy na pierwsze zweryfikowane wyniki.'][board]+'</p>')+'<p>'+['Wyniki 1v1–4v4 aktualizuje serwer po weryfikacji.','Po meczu możesz ocenić sojusznika i rywala w podsumowaniu lub w zakładce Mój profil.','Oddzielne rekordy dla poziomów trudności i gier z zapisu.'][board]+'</p>'))
+ }
+ const friends30=()=>'<div class="row"><input id="peer" class="grow" placeholder="Nazwa gracza">'+btn('friend','Dodaj / usuń znajomego')+btn('ignore','Blokuj / odblokuj')+'</div>'
+ async function profile30(){
+@@ -151,6 +207,7 @@
+  if(a==='cancel'){await rpc('cancel');return}
+  if(game)return
+  if(a==='close'||a==='logout'){
++  await leavePost()
+   if(room&&!room.Start)await rpc('leave',{Match:room.ID})
+   room=null;editing=false;tvPin='';filter=''
+   if(a==='close'){rpc('close');return}
+@@ -168,10 +225,25 @@
+  if(a==='go'){
+   if(!['home','lobby','rooms','rank','tv','profile'].includes(k))return
+   if(room){note('Najpierw opuść pokój.');return}
++  await leavePost()
+   state.page=k;editing=false;await render();return
+  }
+  if(!session.Nick){account();note('Zaloguj się, aby przejść dalej.');return}
+- if(a==='refresh'){await render();return}
++ if(a==='postLeave'){await leavePost();state.page='lobby';await render();return}
++ if(a==='postRate'){
++  const p=postData?.Players[i];if(!p||p.Self)return
++  postRating=postRating===i?-1:i;postView();return
++ }
++ if(a==='postPraise'||a==='postReport'){
++  const p=postData?.Players[i]
++  if(!p||p.Self||postData.State!=='recorded'||postRating!==i)return
++  const praise=a==='postPraise',allowed=praise?p.Praise:p.Reports
++  const k=Number(val(praise?'postPraise':'postReport'))
++  if(!allowed.includes(k))return
++  const out=await rpc(praise?'praise':'report',{Target:p.Nick,Match:postData.Match,Kind:k})
++  await updatePost();note(out.Message);return
++ }
++ if(a==='refresh'){if(postAttempt){if(!await updatePost())await render()}else await render();return}
+  if(a==='solo'||a==='back'){await play(a,{Size:1});return}
+  if(a==='ranked' && session.Profile!==0){note('Ranked wymaga profilu klasycznego 0.');return}
+  if(a==='normal'||a==='ranked'){await play('join',{Mode:a,Size:+val('size')+1,Civ:+val('civ')});return}
+@@ -181,8 +253,25 @@
+  }
+  if(a==='enter'){await roomOp('enter',{Match:r.ID,Room:val('pin'),Civ:+val('civ')});return}
+  if(a==='leave'){await rpc('leave',{Match:room.ID});room=null;editing=false;await render();return}
+- if(a==='ready'||a==='change'||a==='chat'||a==='invite'){
+-  await roomOp(a,{Kind:i||0,Target:val(a==='chat'?'line':'peer')});return
++ if(a==='fillBotsNo'){
++  botOffer=null;roomView(true);note('Gotowość cofnięta. Czekamy na graczy.');return
++ }
++ if(a==='fillBotsYes'){
++  const offer=botOffer;botOffer=null
++  if(!offer||!room||room.ID!==offer.id||count(room)-people()!==offer.missing){note('Skład pokoju się zmienił. Spróbuj ponownie.');return}
++  await roomOp('ready',{Kind:42,Target:String(offer.missing)});return
++ }
++ if(a==='ready'){
++  const me=room.Players.find(p=>p.Nick.toLowerCase()===session.Nick.toLowerCase())
++  const owner=room.Host.toLowerCase()===session.Nick.toLowerCase(),missing=count(room)-people()
++  if(owner&&!me.Ready&&missing>0){
++   if(room.Players.length<2){note('Do uzupełnienia botami potrzeba co najmniej dwóch ludzi.');return}
++   botOffer={id:room.ID,missing};roomView(true);return
++  }
++  botOffer=null;await roomOp('ready');return
++ }
++ if(a==='change'||a==='chat'||a==='invite'){
++  botOffer=null;await roomOp(a,{Kind:i||0,Target:val(a==='chat'?'line':'peer')});return
+  }
+  if(a==='hall'){let result=await rpc('hall',{Target:val('line')});if(result.Message)note(result.Message);else{ $('line').value='';updateChat(result) }return}
+  if(a==='map'){
+@@ -255,7 +344,8 @@
+    room=out
+    if(!editing&&!['INPUT','SELECT'].includes(document.activeElement.tagName))roomView(true)
+    else if(!editing)updateChat(room.Chat)
+-  }else if(state.page==='lobby')updateChat(await rpc('hall'))
++  }else if(postAttempt){if(!await updatePost())await render()}
++  else if(state.page==='lobby')updateChat(await rpc('hall'))
+  }catch(e){note(e.message)}finally{busy=false}
+ },2400)
+ async function init30(){
+--- a/rc42/Portal.cs
++++ b/rc42/Portal.cs
+@@ -159,7 +159,7 @@
+    foreach(var r in rows)r.Remove("Proof");
+    return rows;
+   }
+-  var allowed=" verify forgot register reset login logout rooms create enter leave ready chat invite poll change hall tv21 stats history contacts friend ignore portrait profile glory recent cases mine appeal report praise overall records catalog board join back spectate watch submit solo ";
++  var allowed=" verify forgot register reset login logout rooms create enter leave ready chat invite poll change hall tv21 stats history contacts friend ignore portrait profile glory recent postmatch cases mine appeal report praise overall records catalog board join back spectate watch submit solo ";
+   if(op==""||op.Contains(" ")||!allowed.Contains(" "+op+" "))throw new InvalidOperationException();
+   if(op=="solo"||op=="join"||op=="back"||op=="watch"||op=="spectate"){
+    if(op!="solo"){q["Nick"]=nick30;q["Session"]=token30;}
