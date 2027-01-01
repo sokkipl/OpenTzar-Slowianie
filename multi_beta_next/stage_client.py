@@ -19,8 +19,14 @@ with zipfile.ZipFile(base) as z:
   with z.open(e) as f,d.open('wb') as o:shutil.copyfileobj(f,o)
 assert len(names)==1277 and 'opentzar.exe' in names and '.ot-launcher-manifest.json' not in names
 shutil.copyfile('build-editor/src/target/release/retzar.exe',root/'OpenTzar.exe')
+# The offline game's manual batch entry point is not used by the direct multiplayer
+# portal, which launches the game executable itself. Exclude only the exact known
+# helper; the MSI payload validator remains unchanged and fails for unexpected files.
+offline_entry=root/'START_SLOWIANIE.cmd'
+assert offline_entry.is_file() and sha(offline_entry)=='1cb10886afba26bfcf45fea21f78c73fd2a16ec130d782f7f8612080fcc14b16', "Unexpected offline start helper"
+offline_entry.unlink()
 files={p.relative_to(root).as_posix():sha(p) for p in root.rglob('*') if p.is_file()}
-assert len(files)==1277 and 'OpenTzar.exe' in files
+assert len(files)==1276 and 'OpenTzar.exe' in files
 m=dict(version='WMP-1.7.28 MULTI FINAL RC1',channel='TESTOWY',mod_switches=True,
  full_url='https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/wmp-public-1-7-28/OpenTzar_WMP_1_7_28_Windows_x64.zip',
  full_sha256=expected, files=files, notes='Izolowany kandydat multiplayera. Bez aktualizacji publicznej.')
