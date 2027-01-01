@@ -1,0 +1,37 @@
+name: Inventory pinned runtime assets before packaging
+on:
+  push:
+    branches: [review/multi-beta-client-install]
+    paths: ['.github/workflows/multi-beta-runtime-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d12ce57d32ffd8588e98a6dbfab8841c90f11a41
+          sparse-checkout: multi_beta_msi
+          persist-credentials: false
+      - name: Inventory pinned published game data, no execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download wmp-public-1-7-28 -p OpenTzar_WMP_1_7_28_Windows_x64.zip -O public1728.zip
+          echo '72bfb8ae5dba06f3a5c75be329af92d072fa24f36bc4b337f8d484ec77d13b63  public1728.zip' | sha256sum -c
+          python - <<'PY'
+          import zipfile,sys,collections, pathlib, hashlib
+          sys.path.insert(0,'multi_beta_msi')
+          from msi_author import check_name
+          with zipfile.ZipFile('public1728.zip') as z:
+              groups=collections.Counter()
+              for n in z.namelist():
+                  if n.endswith('/'): continue
+                  try: check_name('Game/'+n)
+                  except ValueError as e:
+                      p=pathlib.PurePosixPath(n)
+                      groups[(str(p.parent),p.suffix.lower())]+=1
+                      print('REJECTED',n,hashlib.sha256(z.read(n)).hexdigest())
+              print('GROUPS',groups)
+          PY
