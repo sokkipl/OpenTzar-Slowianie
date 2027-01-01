@@ -1,0 +1,24 @@
+name: Verify direct TLS to VPS with pinned CA (no login or publication)
+on:
+  push:
+    branches: [review/multi-beta-client-install]
+    paths: ['.github/workflows/multi-beta-vps-verified-probe.yml']
+permissions:
+  contents: read
+jobs:
+  public-tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b8665b73fc99a511d064649935ea2189f9aefd08
+          persist-credentials: false
+          sparse-checkout: multi_beta_next
+      - name: Validate previously pinned root CA locally
+        run: |
+          base64 -d multi_beta_next/public_cert.b64 > multi_beta_next/net/public-ca.der
+          echo 'b5c168d22ac428ff15c743b963511242d7872935a66f9b61945e27b2337bf800  multi_beta_next/net/public-ca.der' | sha256sum -c
+      - name: Verify the new leaf chain and IP with the exact client library
+        working-directory: multi_beta_next/net
+        run: cargo run --locked --example probe -- public-ca.der
