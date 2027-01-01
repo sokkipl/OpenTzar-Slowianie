@@ -32,16 +32,48 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $status=Get-MpComputerStatus
-          if(!$status.RealTimeProtectionEnabled){
-            # Enable normal antivirus protection on this ephemeral CI runner.
-            Set-MpPreference -DisableRealtimeMonitoring $false
-            Start-Sleep -Seconds 5
+          @'
+          $ErrorActionPreference='Stop'
+          $ready=$false
+          for($i=0;$i -lt 3;$i++){
+            try{
+              if($i -eq 0){Update-MpSignature -ErrorAction Stop}
+              else{
+                $mp=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+                & $mp -SignatureUpdate -MMPC | Out-Host
+                if($LASTEXITCODE){throw 'Signature update failed'}
+              }
+              $status=Get-MpComputerStatus
+              if(!$status.RealTimeProtectionEnabled){
+                # Enable normal antivirus protection on this ephemeral CI runner.
+                Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                Start-Sleep -Seconds 5
+                $status=Get-MpComputerStatus
+              }
+              $status | Select-Object AntivirusEnabled,AMRunningMode,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | Format-List | Out-Host
+              if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready'}
+              $ready=$true
+              break
+            }catch{Write-Warning $_.Exception.Message;Start-Sleep -Seconds 20}
           }
-          Update-MpSignature
-          $status=Get-MpComputerStatus
-          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready; cannot test or distribute'}
-          $status | Select-Object AntivirusEnabled,AMRunningMode,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
+          if(!$ready){throw 'Defender not ready; cannot test or distribute'}
+          '@ | Set-Content -Encoding UTF8 ci-defender-ready.ps1
+          & ./ci-defender-ready.ps1
+          # Verify the same scan mechanism on an inert file before spending time compiling.
+          $fixture=Join-Path $env:SystemDrive ("OTScanFixture-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          'OpenTzar inert scan fixture' | Set-Content (Join-Path $fixture 'fixture.txt')
+          $start=Get-Date
+          Start-MpScan -ScanType CustomScan -ScanPath $fixture
+          $events=@()
+          for($i=0;$i -lt 15;$i++){
+            Start-Sleep -Seconds 2
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
+            if(($events | Where-Object Id -eq 1000) -and ($events | Where-Object Id -eq 1001)){break}
+          }
+          $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
+          if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'No confirmed completed Defender fixture scan; stop before build'}
+          Write-Host 'Defender fixture scan complete.'
       - name: Preflight the exact public base before expensive compilation
         shell: pwsh
         env:
@@ -203,18 +235,20 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          Update-MpSignature
-          $status=Get-MpComputerStatus
-          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready; cannot scan or distribute'}
+          & ./ci-defender-ready.ps1
           $scanRoot=Join-Path $env:SystemDrive ("OTCandidateReview-"+[Guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Path $scanRoot | Out-Null
           Copy-Item Candidate.msi $scanRoot
           Copy-Item package (Join-Path $scanRoot 'payload') -Recurse
           $start=Get-Date
           Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
-          Start-Sleep -Seconds 3
           # A zero threat count alone is not proof of a completed scan.
-          $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
+          $events=@()
+          for($i=0;$i -lt 60;$i++){
+            Start-Sleep -Seconds 2
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
+            if(($events | Where-Object Id -eq 1000) -and ($events | Where-Object Id -eq 1001)){break}
+          }
           $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
           if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'No confirmed completed Defender scan; stop distribution'}
           $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
