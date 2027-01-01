@@ -22,6 +22,22 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 11c5fb0fcdd5e68cb0220abe8ced7e0ca28e1ce3
+          path: msi-ref
+          sparse-checkout: multi_beta_msi
+          persist-credentials: false
+      - name: Preflight the exact public base before expensive compilation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download wmp-public-1-7-28 -p OpenTzar_WMP_1_7_28_Windows_x64.zip -O public1728.zip
+          if($LASTEXITCODE){throw 'Pinned game download failed'}
+          if((Get-FileHash public1728.zip).Hash.ToLowerInvariant() -ne '72bfb8ae5dba06f3a5c75be329af92d072fa24f36bc4b337f8d484ec77d13b63'){throw 'Public base mismatch'}
+          python -c "import zipfile,hashlib,sys;sys.path.insert(0,'msi-ref/multi_beta_msi');from msi_author import canonical,PINNED_RUNTIME_DATA;z=zipfile.ZipFile('public1728.zip');d={'Game/'+n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and n!='START_SLOWIANIE.cmd'};assert len(d)==1276 and all(d[n]==h for n,h in PINNED_RUNTIME_DATA.items());canonical(d);print('Pinned runtime layout preflight PASS')"
+          if($LASTEXITCODE){throw 'Preflight rejected runtime layout'}
       - name: Read the approved 1.7.6 game package
         shell: pwsh
         env:
@@ -151,19 +167,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download wmp-public-1-7-28 -p OpenTzar_WMP_1_7_28_Windows_x64.zip -O public1728.zip
-          if($LASTEXITCODE){throw 'Pinned game download failed'}
           Copy-Item launcher25/launcher/stone/skin package/ -Recurse
           Copy-Item launcher25/launcher/stone/skin/play.png package/ui/skin.png
           Copy-Item launcher25/launcher/stone/neutral-stone.jpg package/ui/stone.jpg
           python multi_beta_next/stage_client.py
           if($LASTEXITCODE){throw 'Pinned game staging failed'}
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: d12ce57d32ffd8588e98a6dbfab8841c90f11a41
-          path: msi-ref
-          sparse-checkout: multi_beta_msi
-          persist-credentials: false
       - name: Audit production MSI source layout, without signing or distributing
         shell: pwsh
         run: |
@@ -190,6 +198,10 @@ jobs:
           Copy-Item package (Join-Path $scanRoot 'payload') -Recurse
           $start=Get-Date
           Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
+          # A zero threat count alone is not proof of a completed scan.
+          $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
+          $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
+          if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'No confirmed completed Defender scan; stop distribution'}
           $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
           if($detections.Count){throw 'Defender detection during candidate scan; stop distribution'}
           if((Get-FileHash Candidate.msi).Hash -ne (Get-FileHash (Join-Path $scanRoot 'Candidate.msi')).Hash){throw 'Scanned MSI differs'}
