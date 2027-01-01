@@ -41,7 +41,7 @@ s=s[:a]+''' // The separately reviewed MSI is opened through the browser with no
    foreach(var f in Directory.GetFiles(dir,"*",SearchOption.AllDirectories)){
     var ext=Path.GetExtension(f).ToLowerInvariant();
     if(new[]{".exe",".dll",".cmd",".bat",".ps1",".vbs",".scr",".msi",".sys",".com"}.Contains(ext)){
-     var rel=f.Substring(dir.Length+1).Replace('\\','/');
+     var rel=f.Substring(dir.Length+1).Replace(Path.DirectorySeparatorChar,'/');
      if(!keys.Contains(rel))return false;
     }
    }
