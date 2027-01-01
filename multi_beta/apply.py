@@ -13,7 +13,7 @@ for opt in (['--check'],[]):
 for r in records:assert hash(Path(r['path']).read_bytes())==r['after'],r['path']
 # Only bootstrap changes. Keep tested local-pair smoke flow and stable portal behavior.
 def change(p,a,b):
- p=Path(p);s=p.read_text();assert s.count(a)==1,(p,a[:80],s.count(a));p.write_text(s.replace(a,b))
+ p=Path(p);s=p.read_text(encoding='utf-8');assert s.count(a)==1,(p,a[:80],s.count(a));p.write_text(s.replace(a,b),encoding='utf-8',newline='\n')
 change('rc42/Pair.cs','  check=Array.IndexOf(args,"--check")>=0;','''  check=Array.IndexOf(args,"--check")>=0;
   if(!check)return PublicBeta.Run(args);''')
 change('rc42/launcher.py','if(Environment.GetEnvironmentVariable("OT33_PAIR")=="1"||smoke30)Open30(Seat35==3);','if(Environment.GetEnvironmentVariable("OT33_PAIR")=="1"||smoke30||Environment.GetEnvironmentVariable("OT_PUBLIC_BETA")=="1")Open30(Seat35==3);')
