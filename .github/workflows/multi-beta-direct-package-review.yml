@@ -197,10 +197,48 @@ jobs:
           if($LASTEXITCODE){throw 'Scanned payload differs'}
           Get-MpComputerStatus | Select-Object AntivirusSignatureVersion,RealTimeProtectionEnabled
           Write-Host "Candidate scan complete; no installer was executed or uploaded."
+      - name: Verify installation and game assets on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $m=Get-Content Candidate.payload.json -Raw | ConvertFrom-Json
+          $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
+          if(Test-Path $dest){throw 'Fresh test path already exists'}
+          $msi=(Resolve-Path Candidate.msi).Path
+          $start=Get-Date
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
+          # Silent UI is only for the automated Windows CI test. Player install
+          # uses the normal MSI UI and all Windows security protections.
+          $install=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+$msi+'"'), '/qn','/norestart','/L*v', ('"'+(Join-Path $PWD 'candidate-install.log')+'"')) -Wait -PassThru
+          if($install.ExitCode -ne 0){throw "MSI installation failed: $($install.ExitCode)"}
+          python -c "import json,hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]);m=json.load(open('client-review-files.json',encoding='utf-8'))['files'];assert {x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in p.rglob('*') if x.is_file()}==m" $dest
+          if($LASTEXITCODE){throw 'Installed payload differs'}
+          foreach ($profile in @(0,255)) {
+            if ($profile -eq 255) {
+              $env:OT_MAGIC_GATEWAYS=(Join-Path $dest 'Game/Mods/MagiczneWrota')
+              $env:OT_IRON_TEST='1'
+              $env:OT_SIEGE='1'
+            } else {
+              $env:OT_MAGIC_GATEWAYS='0'
+              $env:OT_IRON_TEST='0'
+              $env:OT_SIEGE='0'
+            }
+            $p=Start-Process -FilePath (Join-Path $dest 'Game/OpenTzar.exe') -ArgumentList '--ot-check-assets' -WorkingDirectory (Join-Path $dest 'Game') -Wait -PassThru
+            if ($p.ExitCode -ne 0) {throw "Asset check failed: $profile"}
+            Write-Host "ASSETS PASS profile=$profile"
+          }
+          Remove-Item Env:OT_MAGIC_GATEWAYS,Env:OT_IRON_TEST,Env:OT_SIEGE -ErrorAction SilentlyContinue
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
+          $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
+          if($detections.Count){throw 'Defender detected something during installation or game asset checks; stop'}
+          $uninstall=Start-Process msiexec.exe -ArgumentList @('/x', ('{'+$m.productCode+'}'), '/qn','/norestart') -Wait -PassThru
+          if($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC1.exe'))){throw 'MSI uninstall failed'}
+          Write-Host 'Candidate install and removal passed on Windows; private QA artifact only.'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: direct-client-package-review-manifest-only
+          name: direct-client-package-reviewed-test
           path: |
+            Candidate.msi
             client-review-files.json
             Candidate.payload.json
           if-no-files-found: error
