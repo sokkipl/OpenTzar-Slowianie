@@ -7,7 +7,7 @@
   {
     "path": "build-editor/src/src/frontend/gameplay.rs",
     "before": "f3b0110ce757f7dd496c8f6e22c701821523666c0616de2cdfd88ab476f64272",
-    "after": "9c6f4aa166c52116cccb7f5d9911b9e641cd62ee6f50944dbd874221212e58a3"
+    "after": "bb8873afa43ffffde32b0ea739ee6097891f97ccd5962fff17271af58c23569d"
   },
   {
     "path": "build-editor/src/src/gameplay/formation_drill_tests.rs",

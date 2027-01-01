@@ -126,7 +126,7 @@
      let target = request.target.filter(|&t| t < mission.objects.len());
      if request.order != "context" {
          f.target = target;
-@@ -1865,3 +1874,24 @@
+@@ -1865,3 +1874,30 @@
          assert_eq!(summon_tint(&a,Layer::Body,false).to_linear(),Color::WHITE.to_linear());
      }
  }
@@ -136,8 +136,14 @@
 +fn multi_beta_marker_matches_native_map_feedback() {
 +    use retzar::gameplay::{Request,Intent};
 +    let mut m=retzar::world::MissionWorld::default();
-+    m.objects.push(retzar::world::MapObject{class:retzar::world::class::PEON,owner:1,..Default::default()});
-+    m.objects.push(retzar::world::MapObject{class:retzar::world::class::RES_GOLD,..Default::default()});
++    let object = |id, class, owner| retzar::world::MapObject {
++        id, class, owner, flags:0, x:10, y:12, civilization:1, variant:0,
++        health:100, max_health:100, name:String::new(), subtitle:String::new(),
++        portrait:String::new(), portrait_large:String::new(), custom_image:String::new(),
++        data:vec![0;128], mole:0, control:[0;8], sight:[0;8],
++    };
++    m.objects.push(object(1,retzar::world::class::PEON,1));
++    m.objects.push(object(2,retzar::world::class::RES_GOLD,0));
 +    let mut r=Request::command("context",vec![0]);
 +    r.cell=Some([10,12]);r.point=Some([327.,391.]);
 +    let f=order_marker_for_intent(&m,&r,Some(&Intent::Move([10,12]))).unwrap();
