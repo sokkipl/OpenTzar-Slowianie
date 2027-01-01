@@ -21,8 +21,10 @@ jobs:
           $ready=$false
           for($i=0;$i -lt 6;$i++){
             try{
-              Update-MpSignature -ErrorAction Stop
+              if($i -eq 0){Update-MpSignature -ErrorAction Stop}else{& (Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe') -SignatureUpdate -MMPC | Out-Host;if($LASTEXITCODE){throw 'Signature update failed'}}
               $s=Get-MpComputerStatus -ErrorAction Stop
+              if(!$s.RealTimeProtectionEnabled){Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop;Start-Sleep -Seconds 5;$s=Get-MpComputerStatus -ErrorAction Stop}
+              Write-Host "Active $($s.AntivirusEnabled) mode $($s.AMRunningMode) realtime $($s.RealTimeProtectionEnabled) definitions $($s.AntivirusSignatureVersion)"
               if(!$s.AntivirusEnabled -or !$s.AMServiceEnabled -or $s.AMRunningMode -ne 'Normal' -or !$s.RealTimeProtectionEnabled -or $s.DefenderSignaturesOutOfDate -or $s.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready'}
               Write-Host "Defender signature $($s.AntivirusSignatureVersion); realtime $($s.RealTimeProtectionEnabled)"
               $ready=$true;break
