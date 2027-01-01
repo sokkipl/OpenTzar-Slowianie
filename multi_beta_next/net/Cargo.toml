@@ -1,0 +1,10 @@
+[package]
+name = "opentzar-direct-transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+sha2 = "=0.10.9"

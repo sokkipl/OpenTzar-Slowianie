@@ -1,0 +1,94 @@
+name: Review direct TLS and standard installer (fixture only)
+on:
+  push:
+    branches: [review/multi-beta-client-install]
+    paths: ['multi_beta_next/**', '.github/workflows/multi-beta-client-install.yml']
+permissions:
+  contents: read
+jobs:
+  direct-tls:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test direct TLS library against synthetic TLS endpoint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cd multi_beta_next/net
+          python tests/gen_fixture.py
+          if($LASTEXITCODE){throw 'Fixture generation failed'}
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if($LASTEXITCODE){throw 'Rust install failed'}
+          cargo +1.99.0-x86_64-pc-windows-msvc generate-lockfile
+          if($LASTEXITCODE){throw 'Dependency resolution failed'}
+          cargo +1.99.0-x86_64-pc-windows-msvc test --locked -- --test-threads=1
+          if($LASTEXITCODE){throw 'TLS tests failed'}
+      - name: Collect public certificate from already approved VPS (no login)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          python multi_beta_next/fetch_public_cert.py
+          if($LASTEXITCODE){throw 'Public certificate unavailable or mismatched'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tls-review-source-lock
+          path: |
+            multi_beta_next/net/Cargo.lock
+            public-cert.der
+          retention-days: 7
+          if-no-files-found: error
+  installer-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build standard Windows Installer with inert test files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python multi_beta_next/make_fixture.py fixture-build
+          if($LASTEXITCODE){throw 'Fixture generator failed'}
+          dotnet tool install --tool-path "$PWD/wix-tools" wix --version 5.0.2
+          if($LASTEXITCODE){throw 'WiX install failed'}
+          $wix=(Resolve-Path 'wix-tools/wix.exe').Path
+          & $wix extension add -g WixToolset.UI.wixext/5.0.2
+          if($LASTEXITCODE){throw 'Fixture UI extension install failed'}
+          & $wix build -arch x64 -ext WixToolset.UI.wixext -culture pl-PL fixture-build/Fixture.wxs -o fixture-build/Fixture.msi
+          if($LASTEXITCODE){throw 'MSI build/validation failed'}
+      - name: Install, repair and remove the inert fixture; preserve prior version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $m=Get-Content fixture-build/fixture_manifest.json -Raw | ConvertFrom-Json
+          $base=Join-Path $env:LOCALAPPDATA 'OpenTzarInstallerFixture'
+          $target=Join-Path $base $m.payloadId.Substring(0,16)
+          $previous=Join-Path $base 'previous-fixture'
+          New-Item -ItemType Directory -Force $previous | Out-Null
+          Set-Content -LiteralPath (Join-Path $previous 'prior.txt') -Value 'preserve this'
+          $msi=(Resolve-Path fixture-build/Fixture.msi).Path
+          function RunFixture([string]$args){
+            $p=Start-Process msiexec.exe -ArgumentList "$args /qn /norestart" -Wait -PassThru
+            if($p.ExitCode -ne 0){throw "Fixture MSI failed: $($p.ExitCode)"}
+          }
+          function VerifyFixture(){
+            foreach($kv in $m.files.PSObject.Properties){
+              if((Get-FileHash -LiteralPath (Join-Path $target $kv.Name)).Hash.ToLowerInvariant() -ne $kv.Value){throw 'Fixture integrity error'}
+            }
+          }
+          RunFixture "/i `"$msi`" /l*v `"$PWD/fixture-build/install.log`""
+          try {
+            VerifyFixture
+            Remove-Item -LiteralPath (Join-Path $target 'Game/Data/marker.txt')
+            RunFixture "/fa `"$msi`""
+            VerifyFixture
+          } finally {
+            RunFixture "/x `"$msi`""
+          }
+          if(Test-Path (Join-Path $target 'README.txt')){throw 'Fixture uninstall did not remove installed file'}
+          if(!(Test-Path (Join-Path $previous 'prior.txt'))){throw 'Previous version damaged'}
+          Write-Host 'MSI fixture install/repair/uninstall passed; prior version intact.'
