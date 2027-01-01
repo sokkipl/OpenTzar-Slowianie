@@ -33,7 +33,8 @@ jobs:
           python multi_beta_msi/apply_launcher_msi.py multi_beta/Launcher27.cs
           if($LASTEXITCODE){throw 'MSI overlay failed'}
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:LauncherReview.exe /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll multi_beta/Launcher27.cs
+          $source=(Resolve-Path 'multi_beta/Launcher27.cs').Path
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:LauncherReview.exe /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll $source
           if($LASTEXITCODE){throw 'Launcher overlay compile failed'}
       - name: Generate inert MSI with production authoring layout
         shell: pwsh
