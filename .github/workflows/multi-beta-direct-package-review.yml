@@ -28,6 +28,20 @@ jobs:
           path: msi-ref
           sparse-checkout: multi_beta_msi
           persist-credentials: false
+      - name: Require active and current Windows Defender before starting the build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $status=Get-MpComputerStatus
+          if(!$status.RealTimeProtectionEnabled){
+            # Enable normal antivirus protection on this ephemeral CI runner.
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            Start-Sleep -Seconds 5
+          }
+          Update-MpSignature
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready; cannot test or distribute'}
+          $status | Select-Object AntivirusEnabled,AMRunningMode,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
       - name: Preflight the exact public base before expensive compilation
         shell: pwsh
         env:
@@ -189,15 +203,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
           Update-MpSignature
-          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
+          $status=Get-MpComputerStatus
+          if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready; cannot scan or distribute'}
           $scanRoot=Join-Path $env:SystemDrive ("OTCandidateReview-"+[Guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Path $scanRoot | Out-Null
           Copy-Item Candidate.msi $scanRoot
           Copy-Item package (Join-Path $scanRoot 'payload') -Recurse
           $start=Get-Date
           Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
+          Start-Sleep -Seconds 3
           # A zero threat count alone is not proof of a completed scan.
           $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
           $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
