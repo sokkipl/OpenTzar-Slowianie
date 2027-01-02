@@ -1,0 +1,57 @@
+--- a/package/src/Portal.cs
++++ b/package/src/Portal.cs
+@@ -129,7 +129,7 @@
+    foreach(var r in rows)r.Remove("Proof");
+    return rows;
+   }
+-  var allowed=" verify forgot register reset login logout rooms create enter leave ready chat invite poll change hall tv21 stats history contacts friend ignore portrait profile glory recent postmatch cases mine appeal report praise overall records catalog board join back spectate watch submit solo ";
++  var allowed=" capabilities verify forgot register reset login logout rooms create enter leave ready chat invite poll change hall tv21 stats history contacts friend ignore portrait profile glory recent postmatch cases mine appeal report praise overall records catalog board join back spectate watch submit solo ";
+   if(op==""||op.Contains(" ")||!allowed.Contains(" "+op+" "))throw new InvalidOperationException();
+   if(op=="solo"||op=="join"||op=="back"||op=="watch"||op=="spectate"){
+    if(op!="solo"){q["Nick"]=nick30;q["Session"]=token30;}
+@@ -142,7 +142,7 @@
+   }
+   if(op=="ready")CheckGame30();
+   q.Remove("Session");
+-  if(!(" verify forgot register reset login ".Contains(" "+op+" "))){
++  if(!(" capabilities verify forgot register reset login ".Contains(" "+op+" "))){
+    if(String.IsNullOrEmpty(token30))throw new IOException("Zaloguj się.");
+    q["Nick"]=nick30;q["Session"]=token30;
+   }
+--- a/package/ui/portal.js
++++ b/package/ui/portal.js
+@@ -41,9 +41,10 @@
+ }
+ function account(){
+  head()
+- if(session.PublicBeta)auth=0;
++ const canEnroll=session.Local||session.Enrollment===true;
++ if(!canEnroll)auth=0;
+  let details=auth?'<label>Adres e-mail<input id="email" type="email" placeholder="'+(session.Local?'np. gracz@example.test':'Adres e-mail')+'"></label><div class="row">'+btn('send','Wyślij kod')+(session.Local?btn('read','Odczytaj kod testowy'):'')+'<input id="code" class="grow" placeholder="Kod"></div>':''
+- show('<div class="login">'+(session.PublicBeta?'<p class="center">Publiczna beta • logowanie na konto otrzymane od administratora. Rejestracja i odzyskiwanie kont są jeszcze zamknięte.</p>':tabs('auth',['Logowanie','Nowe konto','Odzyskaj konto'],auth))+panel30('Konto OpenTzar','<label>Nazwa gracza<input id="nick" autocomplete="off" maxlength="16" placeholder="3–16 znaków, zacznij od litery"></label>'+details+'<label>'+(auth===2?'Nowe hasło':'Hasło')+'<input type="password" id="password" autocomplete="off" placeholder="Minimum 15 znaków"></label><div class="row center">'+btn('authenticate',['Zaloguj','Zarejestruj','Zmień hasło'][auth],'primary')+'</div>'+(session.Local?'<p class="center">Konta testowe wymagają adresu kończącego się na .test. Kody trafiają do lokalnej skrzynki.</p>':''))+'</div>')
++ show('<div class="login">'+(canEnroll?tabs('auth',['Logowanie','Nowe konto','Odzyskaj konto'],auth):'<p class="center">Logowanie jest dostępne. Zakładanie i odzyskiwanie kont jest chwilowo niedostępne – spróbuj ponownie później.</p>')+panel30('Konto OpenTzar','<label>Nazwa gracza<input id="nick" autocomplete="off" maxlength="16" placeholder="3–16 znaków, zacznij od litery"></label>'+details+'<label>'+(auth===2?'Nowe hasło':'Hasło')+'<input type="password" id="password" autocomplete="off" placeholder="Minimum 15 znaków"></label><div class="row center">'+btn('authenticate',['Zaloguj','Zarejestruj','Zmień hasło'][auth],'primary')+'</div>'+(session.Local?'<p class="center">Konta testowe wymagają adresu kończącego się na .test. Kody trafiają do lokalnej skrzynki.</p>':''))+'</div>')
+ }
+ const lines=messages=>'<div class="chat">'+(messages||[]).map(v=>'<div>'+esc(v)+'</div>').join('')+'</div>'
+ const chatbox=(type,messages)=>lines(messages)+'<div class="row"><input id="line" class="grow" maxlength="'+(type==='chat'?48:128)+'" placeholder="Wiadomość">'+btn(type,'Wyślij')+'</div>'
+@@ -234,7 +235,7 @@
+  if(a==='auth'){auth=i;account();return}
+  if(['send','read','authenticate'].includes(a)){
+   let Nick=val('nick').trim(),Password=val('password'),Email=val('email').trim(),Code=val('code').trim(),op=auth===1?'verify':'forgot'
+-  if(a==='send'){await rpc(op,{Nick,Email});note('Sprawdź skrzynkę. Kod jest jednorazowy.');return}
++  if(a==='send'){await rpc(op,{Nick,Email});note('Jeśli dane są poprawne, otrzymasz jednorazowy kod na podany adres. Sprawdź również spam.');return}
+   if(a==='read'){$('code').value=await rpc('mail',{Email,Op:op});return}
+   if(auth)await rpc(auth===1?'register':'reset',{Nick,Password,Email,Code})
+   session.Nick=(await rpc('login',{Nick,Password})).Nick
+@@ -367,7 +368,11 @@
+  }catch(e){note(e.message)}finally{busy=false}
+ },2400)
+ async function init30(){
+- session=await rpc('init');await render()
++ session=await rpc('init');
++ if(!session.Local){
++  try{session.Enrollment=(await rpc('capabilities')).Enrollment===true}catch(e){session.Enrollment=false}
++ }
++ await render()
+ 
+  if(!session.Pair||session.Nick)return
+  busy=true

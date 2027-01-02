@@ -1,0 +1,159 @@
+--- a/Online03/mail11.go
++++ b/Online03/mail11.go
+@@ -22,6 +22,26 @@
+  a,e:=mail.ParseAddress(s)
+  return e==nil&&a.Address==s&&len(s)<=254&&!strings.ContainsAny(s,"\r\n <>")&&strings.Contains(s,"@")
+ }
++// Public enrollment is an explicit operator opt-in, enabled only after a
++// real SMTP delivery preflight. It is never inferred from client flags.
++func enrollmentReady()bool{
++ if localMail{return true}
++ if os.Getenv("OT_OPEN_ENROLLMENT")!="1"{return false}
++ if _,_,_,ok:=smtpConfig();!ok{return false}
++ return true
++}
++func smtpConfig()(addr,from string,cfg *tls.Config,ok bool){
++ addr=os.Getenv("OT_SMTP_ADDR")
++ host,port,e:=net.SplitHostPort(addr)
++ from=os.Getenv("OT_SMTP_FROM")
++ if e!=nil||host==""||port==""||!address(from)||os.Getenv("OT_SMTP_USER")==""||os.Getenv("OT_SMTP_PASSWORD")==""{return "", "", nil, false}
++ cfg=&tls.Config{ServerName:host,MinVersion:tls.VersionTLS12}
++ if ca:=os.Getenv("OT_SMTP_CA");ca!=""{
++  b,e:=os.ReadFile(ca);cfg.RootCAs=x509.NewCertPool()
++  if e!=nil||!cfg.RootCAs.AppendCertsFromPEM(b){return "", "", nil, false}
++ }
++ return addr,from,cfg,true
++}
+ func deliver(to,op,code string)bool{
+  if localMail{
+   if !strings.HasSuffix(to,".test"){return false}
+@@ -30,15 +50,9 @@
+   if e!=nil{return false}
+   _,e=f.Write(append(b,10));f.Close();return e==nil
+  }
+- addr:=os.Getenv("OT_SMTP_ADDR")
+- host,_,e:=net.SplitHostPort(addr)
+- from:=os.Getenv("OT_SMTP_FROM")
+- if e!=nil||!address(from)||os.Getenv("OT_SMTP_USER")==""||os.Getenv("OT_SMTP_PASSWORD")==""{return false}
+- cfg:=&tls.Config{ServerName:host,MinVersion:tls.VersionTLS12}
+- if ca:=os.Getenv("OT_SMTP_CA");ca!=""{
+-  b,e:=os.ReadFile(ca);cfg.RootCAs=x509.NewCertPool()
+-  if e!=nil||!cfg.RootCAs.AppendCertsFromPEM(b){return false}
+- }
++ addr,from,cfg,ok:=smtpConfig()
++ if !ok{return false}
++ host:=cfg.ServerName
+  conn,e:=tls.DialWithDialer(&net.Dialer{Timeout:5*time.Second},"tcp",addr,cfg)
+  if e!=nil{return false}
+  defer conn.Close()
+--- a/Online03/lobby10.go
++++ b/Online03/lobby10.go
+@@ -37,6 +37,14 @@
+  if json.Unmarshal(b,&a)!=nil{reject(p);return}
+  if !compatible42(a){p.send([]int{-42});p.close();return}
+  a.Email=strings.ToLower(strings.TrimSpace(a.Email))
++ if a.Action=="capabilities"{
++  h.Lock();ok:=h.allow("public:"+ip,180);h.Unlock()
++  if !ok{reject(p);return}
++  p.send(map[string]bool{"Enrollment":enrollmentReady()});p.close();return
++ }
++ if (a.Action=="verify"||a.Action=="forgot"||a.Action=="register"||a.Action=="reset")&&!enrollmentReady(){
++  reject(p);return
++ }
+  if a.Action=="verify"||a.Action=="forgot"{
+   if !h.issue(a,ip){reject(p);return}
+   p.send([]int{1});p.close();return
+--- /dev/null
++++ b/Online03/enrollment_open_test.go
+@@ -0,0 +1,91 @@
++package main
++
++import (
++ "encoding/json"
++ "net"
++ "os"
++ "path/filepath"
++ "reflect"
++ "strings"
++ "testing"
++ "time"
++)
++
++func accountRPC(t *testing.T, a login) any {
++ t.Helper()
++ client, server:=net.Pipe()
++ defer client.Close()
++ client.SetDeadline(time.Now().Add(10*time.Second))
++ done:=make(chan struct{})
++ go func(){defer close(done);db.accept(server)}()
++ if e:=json.NewEncoder(client).Encode(a);e!=nil{t.Fatal(e)}
++ var v any
++ if e:=json.NewDecoder(client).Decode(&v);e!=nil{t.Fatal(e)}
++ <-done
++ return v
++}
++func expectAccount(t *testing.T,got,want any){
++ t.Helper()
++ if !reflect.DeepEqual(got,want){t.Fatalf("got %#v want %#v",got,want)}
++}
++func TestOpenEnrollmentGates(t *testing.T){
++ if e:=initDB(filepath.Join(t.TempDir(),"accounts.json"));e!=nil{t.Fatal(e)}
++ old:=localMail;localMail=false;defer func(){localMail=old}()
++ t.Setenv("OT_OPEN_ENROLLMENT","")
++ t.Setenv("OT_SMTP_ADDR","smtp.example.test:465")
++ t.Setenv("OT_SMTP_FROM","ot@example.test")
++ t.Setenv("OT_SMTP_USER","fixture")
++ t.Setenv("OT_SMTP_PASSWORD","fixture-only")
++ t.Setenv("OT_SMTP_CA","")
++ caps:=login{Action:"capabilities"}
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++ for _,action:=range []string{"verify","forgot","register","reset"}{
++  expectAccount(t,accountRPC(t,login{Action:action,Nick:"Fixture",Email:"a@example.test",Password:"fixture-only-password"}),[]any{float64(-3)})
++ }
++ t.Setenv("OT_OPEN_ENROLLMENT","1")
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":true})
++ t.Setenv("OT_SMTP_PASSWORD","")
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++ t.Setenv("OT_SMTP_PASSWORD","fixture-only")
++ t.Setenv("OT_SMTP_CA",filepath.Join(t.TempDir(),"missing"))
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++}
++func TestOpenEnrollmentSyntheticLifecycle(t *testing.T){
++ dir:=t.TempDir();t.Chdir(dir)
++ if e:=initDB(filepath.Join(dir,"accounts.json"));e!=nil{t.Fatal(e)}
++ old:=localMail;localMail=true;defer func(){localMail=old}()
++ t.Setenv("OT_OPEN_ENROLLMENT","")
++ expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":true})
++ a:=login{Action:"register",Nick:"Fixture",Email:"fixture@example.test",Password:"fixture-only-password",Code:"00000000"}
++ expectAccount(t,accountRPC(t,a),[]any{float64(-3)})
++ if len(db.users)!=0{t.Fatal("unverified account created")}
++ readCode:=func(op string)string{
++  for i:=0;i<100;i++{
++   b,_:=os.ReadFile("skrzynka-testowa.txt")
++   for _,line:=range strings.Split(string(b),"\n"){
++    var row []string
++    if json.Unmarshal([]byte(line),&row)==nil&&len(row)==3&&row[0]==a.Email&&row[1]==op{return row[2]}
++   }
++   time.Sleep(10*time.Millisecond)
++  }
++  t.Fatal("no fixture code");return ""
++ }
++ a.Action="verify";expectAccount(t,accountRPC(t,a),[]any{float64(1)})
++ a.Action="register";a.Code=readCode("verify")
++ expectAccount(t,accountRPC(t,a),[]any{})
++ a.Action="login";a.Code=""
++ result:=accountRPC(t,a)
++ token,ok:=result.(map[string]any)["Session"].(string)
++ if !ok||token==""{t.Fatal("login failed")}
++ a.Action="forgot";expectAccount(t,accountRPC(t,a),[]any{float64(1)})
++ a.Action="reset";a.Code=readCode("forgot");a.Password="new-fixture-password"
++ expectAccount(t,accountRPC(t,a),[]any{})
++ a.Action="login";a.Password="fixture-only-password"
++ expectAccount(t,accountRPC(t,a),[]any{float64(-3)})
++ a.Password="new-fixture-password"
++ if _,ok:=accountRPC(t,a).(map[string]any)["Session"];!ok{t.Fatal("new password failed")}
++ if _,ok:=db.sessions[token];ok{t.Fatal("old session survived reset")}
++ localMail=false
++ expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":false})
++ if _,ok:=accountRPC(t,a).(map[string]any)["Session"];!ok{t.Fatal("login stopped when enrollment closed")}
++}

@@ -1,5 +1,5 @@
 from pathlib import Path,PurePosixPath
-import zipfile,hashlib,json
+import zipfile,hashlib,json,subprocess
 root=Path(__file__).resolve().parent.parent
 zpath=root/'rc2/qa-source.zip'
 sha=lambda b:hashlib.sha256(b).hexdigest()
@@ -30,3 +30,8 @@ s=p.read_text(encoding='utf-8');a='if not fixture and "OpenTzar-FINAL-RC1.exe" n
 assert s.count(a)==1
 p.write_text(s.replace(a,'if not fixture and "OpenTzar-FINAL-RC2.exe" not in files:'),encoding='utf-8')
 print('RC2 late source overlay applied:',len(m['files']),'engine files')
+
+for diff in ['enrollment_client.diff','rank_ui.diff']:
+    subprocess.run(['git','apply','--check',str(root/'rc2'/diff)],cwd=root,check=True)
+    subprocess.run(['git','apply',str(root/'rc2'/diff)],cwd=root,check=True)
+print('Open enrollment capability and accurate profile ranking UI applied')

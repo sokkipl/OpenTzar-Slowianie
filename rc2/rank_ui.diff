@@ -1,0 +1,39 @@
+--- a/package/ui/portal.js
++++ b/package/ui/portal.js
+@@ -31,7 +31,7 @@
+ }
+ function head(){
+  $('art').innerHTML=art30(1104,1008,frame(1104,1008)+nav(1104,269)+line(61,325,982))
+- $('session').innerHTML='<span>FINAL-RC1　•　'+(session.Local?'Serwer lokalny':'Połączono przez TLS')+' • profil '+(session.Profile||0)+'　•　<b>'+esc(session.Nick||'Gość')+'</b></span><span>'+ (session.Nick?btn('logout','Wyloguj')+' ':'')+btn('close','Wróć do launchera')+'</span>'
++ $('session').innerHTML='<span>FINAL-RC2　•　'+(session.Local?'Serwer lokalny':'Połączono przez TLS')+' • profil '+(session.Profile||0)+'　•　<b>'+esc(session.Nick||'Gość')+'</b></span><span>'+ (session.Nick?btn('logout','Wyloguj')+' ':'')+btn('close','Wróć do launchera')+'</span>'
+ }
+ function show(html,keep=false){
+  const y=$('page').scrollTop
+@@ -165,7 +165,7 @@
+  if(postAttempt&&postData&&state.page==='postmatch'){postView();return}
+  const page=state.page
+  if(page==='home'){
+-  show(panel30('Wybierz rozgrywkę','<div class="row center">'+btn('solo','Gra jednoosobowa')+btn('go:lobby','Multiplayer','primary')+btn('go:tv','TV Tzar')+'</div><p class="center">Po rozgrywce jednoosobowej możesz przesłać powtórkę w Rankingu dowódców.</p>'));return
++  show(panel30('Wybierz rozgrywkę','<div class="row center">'+btn('solo','Gra jednoosobowa')+btn('go:lobby','Multiplayer','primary')+btn('go:tv','TV Tzar')+'</div><p class="center">'+(session.Profile===0?'Po rozgrywce jednoosobowej możesz przesłać powtórkę w Rankingu dowódców.':'Ranking dowódców nie jest dostępny w profilu modowanym; zwykła gra działa bez rankingu.')+'</p>'));return
+  }
+  if(page==='lobby'||page==='rooms'){
+   data=await rpc('rooms')
+@@ -173,7 +173,7 @@
+   const controls='<div class="row center">'+selector('size',['1v1','2v2','3v3','4v4'],3)+selector('civ',civs,4)+'<input id="pin" type="password" class="grow" placeholder="Hasło prywatne lub puste" maxlength="48">'+btn('create','Utwórz pokój','primary')+btn('refresh','Odśwież')+'</div>'
+   if(page==='rooms'){show(panel30('Pokoje zwykłe',controls+'<p>Hasło pokoju prywatnego liczy 12–48 znaków. Zaproszeni mogą wejść bez hasła.</p>'+rooms),keep);return}
+   const hall=await rpc('hall')
+-  show(panel30('Lobby',controls+'<div class="row center">'+btn('normal','Szybki mecz')+btn('ranked','Mecz rankingowy','primary',session.Profile!==0)+btn('back','Wróć do meczu')+'</div><p class="center">Rankingi 1v1–4v4　•　bez botów　•　TV Tzar z opóźnieniem 5 minut</p>')+'<div class="grid">'+panel30('Pokoje i zaproszenia',rooms)+panel30('Czat ogólny',chatbox('hall',hall))+'</div>',keep);return
++  show(panel30('Lobby',controls+'<div class="row center">'+btn('normal','Szybki mecz')+btn('ranked','Mecz rankingowy','primary',session.Profile!==0)+btn('back','Wróć do meczu')+'</div><p class="center">'+(session.Profile===0?'Rankingi 1v1–4v4　•　bez botów　•　TV Tzar z opóźnieniem 5 minut':'Mecze zwykłe 1v1–4v4 • Kronika Chwały • Elo w przygotowaniu dla profilu modowanego')+'</p>')+'<div class="grid">'+panel30('Pokoje i zaproszenia',rooms)+panel30('Czat ogólny',chatbox('hall',hall))+'</div>',keep);return
+  }
+  if(page==='tv'){
+   data=await rpc('tv21',{Kind:kind,Target:filter,Room:tvPin})
+@@ -185,6 +185,9 @@
+ const runText=r=>esc(r.Title)+' • '+levels[r.Difficulty]+' • '+(r.Loaded?'Z zapisu':'Od startu')+' • '+(r.Ticks/20).toFixed(1)+' s'
+ async function ranking(){
+  const p=(await rpc('profile'))[0]
++ if(session.Profile!==0&&board!==1){
++  show(tabs('board',boards,board)+panel30(boards[board],'<p class="center">W tej becie profil modowany nie obsługuje jeszcze '+(board===0?'rankingu Elo':'rankingu dowódców')+'. Dostępna jest Kronika Chwały.</p>'));return
++ }
+  let top=tabs('board',boards,board)+'<div class="bar"><span><b>'+esc(session.Nick)+'</b>　'+[p.Elo+' pkt • '+p.W+' zwycięstw / '+p.L+' porażek',esc(p.Title)+' • '+p.Points+' pkt',p.Solo+' pkt'][board]+'</span>'+btn('refresh','Odśwież')+'</div>'
+  if(board===2){
+   top+=tabs('category',['Klasyfikacja','Kampanie','Scenariusze','Moje wyniki'],category+1)
