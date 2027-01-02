@@ -202,7 +202,9 @@ jobs:
           if($LASTEXITCODE){throw 'Existing locked dependency version changed'}
           cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --lib -- --test-threads=2 | Tee-Object -FilePath rc2-engine-tests.log
           if($LASTEXITCODE){throw 'Engine regression'}
-          foreach ($case in @('multi_minimap_right_click_maps_visible_cell_on_both_layouts','fixed_interface_percentages_keep_original_hit_geometry','multi_fog_bolt_does_not_disclose_a_hidden_middle_or_endpoint','multi_beta_marker','multiplayer_worker_icons_are_larger_without_hud_overlap')) {
+          if(!(Select-String -Path rc2-engine-tests.log -SimpleMatch 'test hud::multiplayer_worker_icons_are_larger_without_hud_overlap ... ok' -Quiet)){throw 'HUD library regression or missing test'}
+          if(!(Select-String -Path rc2-engine-tests.log -SimpleMatch '479 passed; 0 failed' -Quiet)){throw 'Unexpected engine test count'}
+          foreach ($case in @('multi_minimap_right_click_maps_visible_cell_on_both_layouts','fixed_interface_percentages_keep_original_hit_geometry','multi_fog_bolt_does_not_disclose_a_hidden_middle_or_endpoint','multi_beta_marker')) {
             cargo +1.99.0-x86_64-pc-windows-msvc test --locked --release --bin retzar $case -- --test-threads=1 | Tee-Object -FilePath "rc2-$case.log"
             if($LASTEXITCODE -or !(Select-String -Path "rc2-$case.log" -Pattern 'test result: ok\. [1-9][0-9]* passed' -Quiet)){throw "GUI regression or missing test: $case"}
           }
