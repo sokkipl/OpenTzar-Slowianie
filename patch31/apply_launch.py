@@ -42,6 +42,7 @@ def main(s):
 '''+s[b:]
  s=replace(s,'g.Clear(Color.Black);g.SetClip','g.Clear(Color.Black);using(var tile=new TextureBrush(neutralStone,WrapMode.TileFlipXY)){g.FillRectangle(tile,ClientRectangle);}using(var shade=new SolidBrush(Color.FromArgb(110,0,0,0)))g.FillRectangle(shade,ClientRectangle);g.SetClip')
  s=replace(s,'if(key==Keys.Escape&&prefs.fullscreen){Close();return true;}','if(key==Keys.Escape){Close();return true;}')
+ s=replace(s,'string[] settingLabels={"Pełny ekran",','string[] settingLabels={"Pełny ekran gry",')
  s=replace(s,''' async void RunMultiBeta(string page){
   if(previewLayout&&previewPortalRoute!=null){previewPortalRoute(page);return;}
   await Job(()=>LaunchMultiBeta(page));

@@ -54,7 +54,9 @@ q=q.replace('--version 0.30.0','--version 0.31.0')
 q=q.replace('Copy-Item Candidate.msi $scanRoot','Copy-Item Candidate.msi $scanRoot\n          Copy-Item OpenTzar_WMP_1_7_29_Windows_x64.zip $scanRoot\n          Copy-Item delta-WMP-1.7.28-to-WMP-1.7.29-*.zip $scanRoot')
 q=q.replace("          if($routes.ExitCode){throw 'Direct portal routes failed'}","""          if($routes.ExitCode){throw 'Direct portal routes failed'}
           $solo=Start-Process -FilePath (Join-Path $dest 'OpenTzar-FINAL-RC2.exe') -ArgumentList '--selftest-shared-solo' -WorkingDirectory $dest -Wait -PassThru
-          if($solo.ExitCode){throw 'Portal shared solo command test failed'}""")
+          if($solo.ExitCode){throw 'Portal shared solo command test failed'}
+          $remember=Start-Process -FilePath (Join-Path $dest 'OpenTzar-FINAL-RC2.exe') -ArgumentList '--selftest-remember-dpapi' -WorkingDirectory $dest -Wait -PassThru
+          if($remember.ExitCode){throw 'Windows DPAPI self-test failed'}""")
 a=q.index('      - name: Pin current launcher and compile');b=q.index('      - name: Compile and test launcher candidate',a)
 q=q[:a]+'''      - name: Pin current launcher and compile the unified source overlay
         shell: pwsh
@@ -79,5 +81,34 @@ q=q.replace("          if ($test.ExitCode -ne 0) { throw \"Launcher update secur
           Copy-Item update.json public-review/public.json
           $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList @('--verify-public',('"'+(Resolve-Path public-review).Path+'"')) -Wait -PassThru
           if($test.ExitCode){throw 'Shared singleplayer package failed actual launcher verification'}""")
+if aid=='ENGINE_ARTIFACT_ID':
+ a=q.index('          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/ENGINE_ARTIFACT_ID')
+ b=q.index('          Expand-Archive engine-reviewed.zip',a)
+ q=q[:a]+'''          # Dependent job: wait for the already-running reviewed engine build.
+          $ready=$false
+          for($attempt=0;$attempt -lt 80;$attempt++){
+            $r=gh api repos/sokkipl/OpenTzar-Slowianie/actions/runs/53345708167 | ConvertFrom-Json
+            if($LASTEXITCODE -or $r.head_sha -ne 'f3ddfbeb8e13f57af0b6af0d182778f62ca5011f'){throw 'Engine run identity mismatch'}
+            if($r.status -eq 'completed'){
+              if($r.conclusion -ne 'success'){throw 'Reviewed engine build failed'}
+              $ready=$true;break
+            }
+            Start-Sleep 15
+          }
+          if(!$ready){throw 'Reviewed engine build not complete in time'}
+          $arts=gh api repos/sokkipl/OpenTzar-Slowianie/actions/runs/53345708167/artifacts | ConvertFrom-Json
+          $a=@($arts.artifacts | Where-Object {$_.name -eq 'opentzar-031-engine-reviewed' -and !$_.expired})
+          if($LASTEXITCODE -or $a.Count -ne 1 -or $a[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or $a[0].workflow_run.head_sha -ne 'f3ddfbeb8e13f57af0b6af0d182778f62ca5011f'){throw 'Reviewed engine artifact identity missing'}
+          $id=$a[0].id;$hash=$a[0].digest.Substring(7)
+          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/$id/zip > engine-reviewed.zip"
+          if($LASTEXITCODE){throw 'Reviewed engine unavailable'}
+          if((Get-FileHash engine-reviewed.zip).Hash.ToLowerInvariant() -ne $hash){throw 'Reviewed engine archive mismatch'}
+'''+q[b:]
+q=q.replace("          node patch31/social_ui_test.cjs package/ui\n          if($LASTEXITCODE){throw 'Social UI regression'}",'''          foreach($w in @(1280,1920)){
+            $env:OT_VIEWPORT_W=[string]$w;$env:OT_VIEWPORT_H=if($w -eq 1280){"720"}else{"1080"}
+            node patch31/social_ui_test.cjs package/ui
+            if($LASTEXITCODE){throw 'Social UI regression'}
+          }
+          Remove-Item Env:OT_VIEWPORT_W,Env:OT_VIEWPORT_H -ErrorAction SilentlyContinue''')
 q=q.replace('name: unified030-reviewed','name: unified031-reviewed').replace('            build-editor/src/rc2-engine-tests.log','            candidate-engine/*.log\n            candidate-engine/engine.sha256\n            OpenTzar_WMP_1_7_29_Windows_x64.zip\n            delta-WMP-1.7.28-to-WMP-1.7.29-*.zip\n            update.json')
 Path('patch31/integration-qa.yml').write_text(q)

@@ -1,0 +1,479 @@
+name: QA 0.31 shared game, fullscreen and social portal (no publication)
+on:
+  push:
+    branches: [review/unified-031-integration-qa]
+    paths: ['patch31/**', '.github/workflows/unified-031-integration-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integration:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '3'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 11c5fb0fcdd5e68cb0220abe8ced7e0ca28e1ce3
+          path: msi-ref
+          sparse-checkout: multi_beta_msi
+          persist-credentials: false
+      - name: Require active and current Windows Defender before starting the build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          $ErrorActionPreference='Stop'
+          $ready=$false
+          for($i=0;$i -lt 3;$i++){
+            try{
+              if($i -eq 0){Update-MpSignature -ErrorAction Stop}
+              else{
+                $mp=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+                & $mp -SignatureUpdate -MMPC | Out-Host
+                if($LASTEXITCODE){throw 'Signature update failed'}
+              }
+              $status=Get-MpComputerStatus
+              if(!$status.RealTimeProtectionEnabled){
+                # Enable normal antivirus protection on this ephemeral CI runner.
+                Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                Start-Sleep -Seconds 5
+                $status=Get-MpComputerStatus
+              }
+              $status | Select-Object AntivirusEnabled,AMRunningMode,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | Format-List | Out-Host
+              if(!$status.AntivirusEnabled -or !$status.AMServiceEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)){throw 'Defender not ready'}
+              $ready=$true
+              break
+            }catch{Write-Warning $_.Exception.Message;Start-Sleep -Seconds 20}
+          }
+          if(!$ready){throw 'Defender not ready; cannot test or distribute'}
+          '@ | Set-Content -Encoding UTF8 ci-defender-ready.ps1
+          & ./ci-defender-ready.ps1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d3674a0c1f20f4831b45ec3ea4fa94b01b3164a6
+          path: launcher26-ref
+          sparse-checkout: launcher26/Launcher.cs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e7ab6d94ed653c41652b81b1cad5d641338f51e4
+          path: approved-launcher
+          sparse-checkout: launcher/stone/
+          persist-credentials: false
+      - name: Pin reviewed 0.30 MSI and copy exact installed payload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/18483386813/zip > reviewed.zip"
+          if($LASTEXITCODE){throw 'Reviewed MSI unavailable'}
+          python patch31/repack31.py extract
+          if($LASTEXITCODE){throw '0.30 artifact identity failed'}
+          & ./ci-defender-ready.ps1
+          $scan=Join-Path $env:SystemDrive ("OTOldReview-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $scan | Out-Null
+          Copy-Item Old.msi $scan
+          $start=Get-Date
+          $log='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $log -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
+          $scanner=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scanner){$scanner=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $complete=$false
+          for($attempt=0;$attempt -lt 2;$attempt++){
+            $beforeId=(Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId
+            if($attempt -eq 0){
+              & $scanner -Scan -ScanType 3 -File $scan | Out-Host
+              if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            }else{
+              Start-MpScan -ScanType CustomScan -ScanPath $scan
+            }
+            $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+            for($i=0;$i -lt 40;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath $xpath -ErrorAction SilentlyContinue)
+              if($ev|Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender cancellation, detection or failure'}
+              foreach($e in ($ev|Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($scan,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data|Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev|Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}
+              Start-Sleep 2
+            }
+            $ev|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+            if($complete){break}
+          }
+          if(!$complete){throw 'No completed matching Defender scan of approved prior MSI; no execution or publication'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection'}
+          if((Get-FileHash Old.msi).Hash -ne (Get-FileHash (Join-Path $scan 'Old.msi')).Hash){throw 'Scanned old MSI differs'}
+          $m=Get-Content base-beta.json -Raw | ConvertFrom-Json
+          $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
+          if(Test-Path $dest){throw 'Old payload path exists'}
+          $p=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+(Resolve-Path Old.msi).Path+'"'), '/qn','/norestart') -Wait -PassThru
+          if($p.ExitCode){throw 'Reviewed MSI installation failed'}
+          python patch31/repack31.py copy $dest
+          if($LASTEXITCODE){throw 'Exact payload copy failed'}
+          $p=Start-Process msiexec.exe -ArgumentList @('/x', ('{'+$m.productCode+'}'), '/qn','/norestart') -Wait -PassThru
+          if($p.ExitCode){throw 'Old MSI uninstall failed'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection'}
+      - name: Integrate exactly the reviewed new engine, launcher and portal
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          # Dependent job: wait for the already-running reviewed engine build.
+          $ready=$false
+          for($attempt=0;$attempt -lt 80;$attempt++){
+            $r=gh api repos/sokkipl/OpenTzar-Slowianie/actions/runs/53345708167 | ConvertFrom-Json
+            if($LASTEXITCODE -or $r.head_sha -ne 'f3ddfbeb8e13f57af0b6af0d182778f62ca5011f'){throw 'Engine run identity mismatch'}
+            if($r.status -eq 'completed'){
+              if($r.conclusion -ne 'success'){throw 'Reviewed engine build failed'}
+              $ready=$true;break
+            }
+            Start-Sleep 15
+          }
+          if(!$ready){throw 'Reviewed engine build not complete in time'}
+          $arts=gh api repos/sokkipl/OpenTzar-Slowianie/actions/runs/53345708167/artifacts | ConvertFrom-Json
+          $a=@($arts.artifacts | Where-Object {$_.name -eq 'opentzar-031-engine-reviewed' -and !$_.expired})
+          if($LASTEXITCODE -or $a.Count -ne 1 -or $a[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or $a[0].workflow_run.head_sha -ne 'f3ddfbeb8e13f57af0b6af0d182778f62ca5011f'){throw 'Reviewed engine artifact identity missing'}
+          $id=$a[0].id;$hash=$a[0].digest.Substring(7)
+          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/$id/zip > engine-reviewed.zip"
+          if($LASTEXITCODE){throw 'Reviewed engine unavailable'}
+          if((Get-FileHash engine-reviewed.zip).Hash.ToLowerInvariant() -ne $hash){throw 'Reviewed engine archive mismatch'}
+          Expand-Archive engine-reviewed.zip candidate-engine
+          python patch31/repack31.py engine
+          if($LASTEXITCODE){throw 'Engine identity check failed'}
+          gh release download wmp-public-1-7-28 -p OpenTzar_WMP_1_7_28_Windows_x64.zip -O public1728.zip
+          if($LASTEXITCODE){throw 'Public base missing'}
+          python patch31/single_package.py
+          if($LASTEXITCODE){throw 'Shared game package failed'}
+          Copy-Item patch31/portal.js,patch31/v6.js,patch31/style.css,patch31/index.html package/ui/
+          Add-Content -Encoding utf8 package/ui/style.css (Get-Content patch31/viewport.css -Raw)
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /main:Pair35 /platform:x64 /optimize+ /codepage:65001 /out:package\OpenTzar-FINAL-RC2.exe /resource:approved-launcher\launcher\stone\neutral-stone.jpg,neutral.stone /resource:approved-launcher\launcher\stone\launcher09-art.jpg,launcher.footer /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll /reference:package\Microsoft.Web.WebView2.Core.dll /reference:package\Microsoft.Web.WebView2.WinForms.dll patch31\Stone31.cs patch31\Portal31.cs patch31\Pair.cs patch31\PublicBeta.cs patch31\NativeDirect.cs patch31\Solo31.shared.cs
+          if($LASTEXITCODE){throw 'Managed bridge compilation failed'}
+          python patch31/repack31.py verify
+          if($LASTEXITCODE){throw 'Unexpected payload change'}
+      - name: Verify the browser portal and functionality before packing
+        shell: pwsh
+        run: |
+          node --check package/ui/portal.js
+          if($LASTEXITCODE){throw 'Portal script invalid'}
+          node --check package/ui/v6.js
+          if($LASTEXITCODE){throw 'Portal UI script invalid'}
+          node rc22/avatar_ui_test.cjs
+          if($LASTEXITCODE){throw 'Avatar UI regression'}
+          npm install --no-save playwright@1.62.1
+          if($LASTEXITCODE){throw 'Browser test dependency failed'}
+          $env:OT_CHROMIUM=Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if(!(Test-Path $env:OT_CHROMIUM)){Remove-Item Env:OT_CHROMIUM;npx playwright install chromium;if($LASTEXITCODE){throw 'Browser runtime unavailable'}}
+          New-Item -ItemType Directory -Force portal-screens | Out-Null
+          $env:OT_SCREENSHOT_DIR=(Resolve-Path portal-screens).Path
+          node rc23/portal_dom_test.cjs package/ui
+          if($LASTEXITCODE){throw 'Full portal browser regression'}
+          # Added social and persistent-session tests are run against the same UI.
+          foreach($w in @(1280,1920)){
+            $env:OT_VIEWPORT_W=[string]$w;$env:OT_VIEWPORT_H=if($w -eq 1280){"720"}else{"1080"}
+            node patch31/social_ui_test.cjs package/ui
+            if($LASTEXITCODE){throw 'Social UI regression'}
+          }
+          Remove-Item Env:OT_VIEWPORT_W,Env:OT_VIEWPORT_H -ErrorAction SilentlyContinue
+      - name: Audit production MSI source layout, without signing or distributing
+        shell: pwsh
+        run: |
+          python msi-ref/multi_beta_msi/msi_author.py --payload package --manifest client-review-files.json --output Candidate.wxs --version 0.31.0
+          if($LASTEXITCODE){throw 'Production layout failed'}
+          dotnet tool install --tool-path "$PWD/wix-tools" wix --version 5.0.2
+          if($LASTEXITCODE){throw 'WiX install failed'}
+          $wix=(Resolve-Path 'wix-tools/wix.exe').Path
+          & $wix extension add -g WixToolset.UI.wixext/5.0.2
+          if($LASTEXITCODE){throw 'WiX UI failed'}
+          & $wix build -arch x64 -ext WixToolset.UI.wixext -culture pl-PL Candidate.wxs -o Candidate.msi
+          if($LASTEXITCODE){throw 'MSI build failed'}
+          Write-Host "Candidate MSI assembled; unsigned and NOT distributed."
+      - name: Scan actual candidate MSI and its exact staged payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./ci-defender-ready.ps1
+          $scanRoot=Join-Path $env:SystemDrive ("OTCandidateReview-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $scanRoot | Out-Null
+          Copy-Item Candidate.msi $scanRoot
+          Copy-Item OpenTzar_WMP_1_7_29_Windows_x64.zip $scanRoot
+          Copy-Item delta-WMP-1.7.28-to-WMP-1.7.29-*.zip $scanRoot
+          Copy-Item package (Join-Path $scanRoot 'payload') -Recurse
+          $start=Get-Date
+          $log='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $log -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
+          $scanner=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scanner){$scanner=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $complete=$false
+          for($attempt=0;$attempt -lt 2;$attempt++){
+            $beforeId=(Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId
+            if($attempt -eq 0){
+              & $scanner -Scan -ScanType 3 -File $scanRoot | Out-Host
+              if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            }else{
+              Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
+            }
+            $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+            for($i=0;$i -lt 40;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath $xpath -ErrorAction SilentlyContinue)
+              if($ev|Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender cancellation, detection or failure'}
+              foreach($e in ($ev|Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($scanRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data|Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev|Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}
+              Start-Sleep 2
+            }
+            $ev|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+            if($complete){break}
+          }
+          if(!$complete){throw 'No completed matching Defender scan of actual candidate; no execution or publication'}
+          $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
+          if($detections.Count){throw 'Defender detection during candidate scan; stop distribution'}
+          if((Get-FileHash Candidate.msi).Hash -ne (Get-FileHash (Join-Path $scanRoot 'Candidate.msi')).Hash){throw 'Scanned MSI differs'}
+          python -c "import json,hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]);m=json.load(open('client-review-files.json',encoding='utf-8'))['files'];assert {x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in p.rglob('*') if x.is_file()}==m" (Join-Path $scanRoot 'payload')
+          if($LASTEXITCODE){throw 'Scanned payload differs'}
+          Get-MpComputerStatus | Select-Object AntivirusSignatureVersion,RealTimeProtectionEnabled
+          Write-Host "Candidate scan complete; no installer was executed or uploaded."
+      - name: Verify installation and game assets on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $m=Get-Content Candidate.payload.json -Raw | ConvertFrom-Json
+          $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
+          if(Test-Path $dest){throw 'Fresh test path already exists'}
+          $msi=(Resolve-Path Candidate.msi).Path
+          $start=Get-Date
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
+          # Silent UI is only for the automated Windows CI test. Player install
+          # uses the normal MSI UI and all Windows security protections.
+          $install=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+$msi+'"'), '/qn','/norestart','/L*v', ('"'+(Join-Path $PWD 'candidate-install.log')+'"')) -Wait -PassThru
+          if($install.ExitCode -ne 0){throw "MSI installation failed: $($install.ExitCode)"}
+          python -c "import json,hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]);m=json.load(open('client-review-files.json',encoding='utf-8'))['files'];assert {x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in p.rglob('*') if x.is_file()}==m" $dest
+          if($LASTEXITCODE){throw 'Installed payload differs'}
+          $routes=Start-Process -FilePath (Join-Path $dest 'OpenTzar-FINAL-RC2.exe') -ArgumentList '--selftest-direct-routes' -WorkingDirectory $dest -Wait -PassThru
+          if($routes.ExitCode){throw 'Direct portal routes failed'}
+          $solo=Start-Process -FilePath (Join-Path $dest 'OpenTzar-FINAL-RC2.exe') -ArgumentList '--selftest-shared-solo' -WorkingDirectory $dest -Wait -PassThru
+          if($solo.ExitCode){throw 'Portal shared solo command test failed'}
+          $remember=Start-Process -FilePath (Join-Path $dest 'OpenTzar-FINAL-RC2.exe') -ArgumentList '--selftest-remember-dpapi' -WorkingDirectory $dest -Wait -PassThru
+          if($remember.ExitCode){throw 'Windows DPAPI self-test failed'}
+          foreach ($profile in @(0,255)) {
+            if ($profile -eq 255) {
+              $env:OT_MAGIC_GATEWAYS=(Join-Path $dest 'Game/Mods/MagiczneWrota')
+              $env:OT_IRON_TEST='1'
+              $env:OT_SIEGE='1'
+            } else {
+              $env:OT_MAGIC_GATEWAYS='0'
+              $env:OT_IRON_TEST='0'
+              $env:OT_SIEGE='0'
+            }
+            $p=Start-Process -FilePath (Join-Path $dest 'Game/OpenTzar.exe') -ArgumentList '--ot-check-assets' -WorkingDirectory (Join-Path $dest 'Game') -Wait -PassThru
+            if ($p.ExitCode -ne 0) {throw "Asset check failed: $profile"}
+            Write-Host "ASSETS PASS profile=$profile"
+          }
+          Remove-Item Env:OT_MAGIC_GATEWAYS,Env:OT_IRON_TEST,Env:OT_SIEGE -ErrorAction SilentlyContinue
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
+          $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
+          if($detections.Count){throw 'Defender detected something during installation or game asset checks; stop'}
+          Write-Host 'Candidate install and asset checks passed. Keep the exact install for launcher verification; uninstall in final step.'
+      - name: Pin current launcher and compile the unified source overlay
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download launcher-self-channel -p launcher.json -O previous-launcher.json
+          if($LASTEXITCODE){throw 'Current channel missing'}
+          $old=Get-Content previous-launcher.json -Raw | ConvertFrom-Json
+          if($old.version -ne '0.30' -or $old.sha256 -ne '8be710c8ddfcfbe47e49805b574325ce9c77dfdbdef5e58323f479e1db589b75'){throw 'Unexpected current channel'}
+          python patch31/pin_launcher.py
+          if($LASTEXITCODE){throw 'Launcher source overlay failed'}
+      - name: Compile and test launcher candidate
+        id: compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sourcePath='Launcher31.cs'
+          $source=Get-Content $sourcePath -Raw
+          if ($source -notmatch 'const string LauncherVersion="([0-9.]+)"') { throw 'Launcher version missing' }
+          $version=$Matches[1]
+          if ($version -ne "0.31") { throw "Expected launcher 0.31" }
+          "LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force output/skin | Out-Null
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          Add-Type -AssemblyName System.Drawing
+          $texture='approved-launcher/launcher/stone/neutral-stone.jpg'
+          if ((Get-FileHash $texture -Algorithm SHA256).Hash.ToLowerInvariant() -ne '436da71e10d93f65380d16a2f08df282dc688c5c045b4375e2f885cb421ee54c') { throw 'Neutral stone texture mismatch' }
+          $art='approved-launcher/launcher/stone/launcher09-art.jpg'
+          if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4e0886b3adcadee6b8aabec44bf34c0b1e5f176ed9cd3fcfd07699b3fb414994') { throw 'Launcher artwork mismatch' }
+          $atlas=[System.Drawing.Bitmap]::FromFile((Resolve-Path $art).Path)
+          if ($atlas.Width -ne 400 -or $atlas.Height -ne 160) { throw 'Artwork atlas size mismatch' }
+          $bmp=New-Object System.Drawing.Bitmap 256,256
+          $g=[System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.DrawImage($atlas,[System.Drawing.Rectangle]::new(0,0,256,256),[System.Drawing.Rectangle]::new(0,0,128,128),[System.Drawing.GraphicsUnit]::Pixel)
+          $g.Dispose();$atlas.Dispose()
+          $images=@()
+          foreach($sz in @(16,32,48,64,128,256)){
+            $small=New-Object System.Drawing.Bitmap $sz,$sz
+            $sg=[System.Drawing.Graphics]::FromImage($small);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;$sg.DrawImage($bmp,0,0,$sz,$sz);$sg.Dispose()
+            $png=New-Object IO.MemoryStream;$small.Save($png,[System.Drawing.Imaging.ImageFormat]::Png);$small.Dispose()
+            $images+=@{size=$sz;bytes=$png.ToArray()};$png.Dispose()
+          }
+          $bmp.Dispose()
+          $fs=[IO.File]::Create("$PWD\launcher.ico");$bw=New-Object IO.BinaryWriter $fs
+          $bw.Write([uint16]0);$bw.Write([uint16]1);$bw.Write([uint16]$images.Count)
+          $offset=6+16*$images.Count
+          foreach($im in $images){
+            $dim=$im.size%256;$bw.Write([byte]$dim);$bw.Write([byte]$dim);$bw.Write([byte]0);$bw.Write([byte]0);$bw.Write([uint16]1);$bw.Write([uint16]32);$bw.Write([uint32]$im.bytes.Length);$bw.Write([uint32]$offset);$offset+=$im.bytes.Length
+          }
+          foreach($im in $images){$bw.Write([byte[]]$im.bytes)};$bw.Dispose()
+          $resources=@('play.png','update.png','settings.png','about.png' | ForEach-Object { "/resource:approved-launcher/launcher/stone/skin/$_,skin.$_" })
+          & $csc /win32icon:launcher.ico /resource:beta.json,multi.beta /resource:approved-launcher/launcher/stone/neutral-stone.jpg,neutral.stone /resource:approved-launcher/launcher/stone/launcher09-art.jpg,launcher.footer @resources /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$($PWD.Path)\output\OpenTzarLauncher.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll "$((Resolve-Path $sourcePath).Path)" patch31\Solo31.shared.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+          $hashes=Get-Content approved-launcher/launcher/stone/skin-sha256.json -Raw | ConvertFrom-Json
+          foreach ($name in 'play.png','update.png','settings.png','about.png') {
+            $art=Join-Path 'approved-launcher/launcher/stone/skin' $name
+            if ((Get-FileHash $art -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes.$name) { throw "Artwork mismatch: $name" }
+            Copy-Item $art output/skin/
+          }
+          $zip="OpenTzar_Launcher_$version.zip"
+          Compress-Archive -Path output/* -DestinationPath $zip -CompressionLevel Optimal
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $files=[ordered]@{}
+          foreach ($name in 'OpenTzarLauncher.exe','skin/play.png','skin/update.png','skin/settings.png','skin/about.png') {
+            $files[$name]=(Get-FileHash "output/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $manifest=[ordered]@{version=$version;url="https://github.com/sokkipl/OpenTzar-Slowianie/releases/download/launcher-v$version/$zip";sha256=$hash;files=$files}
+          [IO.File]::WriteAllText((Join-Path $PWD 'launcher.json'),($manifest | ConvertTo-Json -Depth 5),(New-Object System.Text.UTF8Encoding($false)))
+      - name: Scan exact launcher ZIP and files with active Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./ci-defender-ready.ps1
+          $root=Join-Path $env:SystemDrive ("OTLauncher031Review-"+[Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Copy-Item OpenTzar_Launcher_0.31.zip $root
+          Copy-Item output (Join-Path $root 'payload') -Recurse
+          $start=Get-Date
+          $log='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $log -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
+          $scanner=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scanner){$scanner=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $complete=$false
+          for($attempt=0;$attempt -lt 2;$attempt++){
+            $beforeId=(Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId
+            if($attempt -eq 0){
+              & $scanner -Scan -ScanType 3 -File $root | Out-Host
+              if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            }else{
+              Start-MpScan -ScanType CustomScan -ScanPath $root
+            }
+            $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+            for($i=0;$i -lt 40;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath $xpath -ErrorAction SilentlyContinue)
+              if($ev|Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender cancellation, detection or failure'}
+              foreach($e in ($ev|Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data|Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev|Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}
+              Start-Sleep 2
+            }
+            $ev|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+            if($complete){break}
+          }
+          if(!$complete){throw 'No completed matching Defender scan of actual candidate; no execution or publication'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detected a threat'}
+          if((Get-FileHash OpenTzar_Launcher_0.31.zip).Hash -ne (Get-FileHash (Join-Path $root 'OpenTzar_Launcher_0.31.zip')).Hash){throw 'Scanned ZIP mismatch'}
+          python -c "import pathlib,json,hashlib,sys;p=pathlib.Path(sys.argv[1]);m=json.load(open('launcher.json',encoding='utf-8-sig'))['files'];assert {x.relative_to(p).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in p.rglob('*') if x.is_file()}==m" (Join-Path $root 'payload')
+          if($LASTEXITCODE){throw 'Scanned launcher files differ'}
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
+          (Get-FileHash OpenTzar_Launcher_0.31.zip).Hash.ToLowerInvariant() | Set-Content -Encoding ascii DEFENDER-APPROVED-LAUNCHER.txt
+      - name: Verify launcher update and UI after confirmed scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
+          $start=Get-Date
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-launcher-update' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Launcher update security self-test failed: $($test.ExitCode)" }
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList '--selftest-shared-solo' -Wait -PassThru
+          if($test.ExitCode){throw 'Main launcher shared solo command test failed'}
+          New-Item -ItemType Directory -Force public-review | Out-Null
+          Copy-Item OpenTzar_WMP_1_7_29_Windows_x64.zip public-review/public.zip
+          Copy-Item update.json public-review/public.json
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList @('--verify-public',('"'+(Resolve-Path public-review).Path+'"')) -Wait -PassThru
+          if($test.ExitCode){throw 'Shared singleplayer package failed actual launcher verification'}
+          $ui=Join-Path $PWD 'launcher-ui-review'
+          $test=Start-Process -FilePath (Resolve-Path output/OpenTzarLauncher.exe) -ArgumentList @('--selftest-launcher-ui', ('"'+$ui+'"')) -Wait -PassThru
+          if ($test.ExitCode -ne 0) {
+            if (Test-Path "$ui/ui-error.txt") { Get-Content "$ui/ui-error.txt" }
+            throw "Launcher UI self-test failed: $($test.ExitCode)"
+          }
+          if (@(Get-ChildItem "$ui/launcher-page-*.png").Count -ne 5) { throw 'Expected five launcher renders' }
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection during launcher UI tests'}
+      - name: Verify the launcher detects the exact installed MSI and rejects changed executable content
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
+          $m=Get-Content beta.json -Raw | ConvertFrom-Json
+          $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
+          if(!(Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC2.exe'))){throw 'Previously verified candidate installation missing'}
+          $start=Get-Date
+          python -c "import json,hashlib,pathlib,sys;p=pathlib.Path(sys.argv[1]);m=json.load(open('beta.json',encoding='utf-8-sig'))['files'];assert all((p/n).is_file() and hashlib.sha256((p/n).read_bytes()).hexdigest()==h for n,h in m.items())" $dest
+          if($LASTEXITCODE){throw 'Previously installed candidate files differ'}
+          $exe=(Resolve-Path output/OpenTzarLauncher.exe).Path
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode){throw 'Exact installed beta not detected'}
+          $extra=Join-Path $dest 'unexpected-test.dll'
+          'inert test file, never executed' | Set-Content $extra
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode -ne 7){throw 'Unexpected executable payload not rejected'}
+          Remove-Item -LiteralPath $extra
+          $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
+          if($p.ExitCode){throw 'Restored exact beta not recognized'}
+          $p=Start-Process msiexec.exe -ArgumentList @('/x', ('{'+$m.productCode+'}'), '/qn','/norestart') -Wait -PassThru
+          if($p.ExitCode -or (Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC2.exe'))){throw 'MSI test uninstall failed'}
+          if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection during launcher tests'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unified031-reviewed
+          path: |
+            Candidate.msi
+            client-review-files.json
+            Candidate.payload.json
+            base-beta.json
+            candidate-engine/*.log
+            candidate-engine/engine.sha256
+            OpenTzar_WMP_1_7_29_Windows_x64.zip
+            delta-WMP-1.7.28-to-WMP-1.7.29-*.zip
+            update.json
+            portal-screens/
+            OpenTzar_Launcher_0.31.zip
+            launcher.json
+            previous-launcher.json
+            DEFENDER-APPROVED-LAUNCHER.txt
+            launcher-ui-review/launcher-page-0.png
+            launcher-ui-review/launcher-wide.png
+            beta.json
+          if-no-files-found: error
+          retention-days: 7

@@ -762,7 +762,7 @@ partial class StoneLauncher : Form {
    CleanButton(g,L(830,786,302,56),launcherPage?"SPRAWDŹ GRĘ":"SPRAWDŹ LAUNCHER",18,launcherPage?NewGame():NewLauncher());
    B(830,786,302,56,()=>{launcherPage=!launcherPage;focus=-1;Invalidate();StartCheck();},"Sprawdź drugi rodzaj aktualizacji");
   }else if(tab==2){
-   string[] settingLabels={"Pełny ekran","Rozdzielczość","Język","Głośność","Sprawdzanie aktualizacji","Kanał aktualizacji","Folder oryginalnego Tzara"};
+   string[] settingLabels={"Pełny ekran gry","Rozdzielczość","Język","Głośność","Sprawdzanie aktualizacji","Kanał aktualizacji","Folder oryginalnego Tzara"};
    for(int row=0;row<settingLabels.Length;row++)PaintText(g,L(430,448+40*row,365,31),settingLabels[row],21,false,Ink);
    MarkOriginalSwitch(g,867,444,145,35,!prefs.fullscreen);MarkOriginalSwitch(g,1047,444,157,35,prefs.fullscreen);
    B(867,444,145,35,()=>{prefs.fullscreen=false;dirty=true;Invalidate();},"Pełny ekran – wyłącz");
