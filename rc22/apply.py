@@ -8,7 +8,7 @@ def patch(path,name,before,after):
     data=p.read_bytes().replace(b'\r\n',b'\n')
     assert sha(data)==before,(path,sha(data))
     p.write_bytes(data)
-    subprocess.run(['git','-c','core.autocrlf=false','apply','--no-index','--directory=build-editor/src','--whitespace=nowarn',str(here/name)],cwd=root,check=True)
+    subprocess.run(['git','-c','core.autocrlf=false','apply','--no-index','--directory=build-editor/src','--whitespace=nowarn','-'],input=(here/name).read_bytes().replace(b'\r\n',b'\n'),cwd=root,check=True)
     assert sha(p.read_bytes().replace(b'\r\n',b'\n'))==after,(path,sha(p.read_bytes()))
 def overlay(path,name,before,after):
     p=root/path; d=(here/name).read_bytes().replace(b'\r\n',b'\n')
@@ -23,7 +23,7 @@ print('RC2.2: menu frames and portal overlays verified')
 manifest=json.loads((here/'worker-grid.json').read_text(encoding='utf-8'))
 for m in manifest:
     p=root/'build-editor/src'/m['path'];data=p.read_bytes().replace(b'\r\n',b'\n');assert sha(data)==m['before'],m['path'];p.write_bytes(data)
-subprocess.run(['git','-c','core.autocrlf=false','apply','--no-index','--directory=build-editor/src','--whitespace=nowarn',str(here/'worker-grid.patch')],cwd=root,check=True)
+subprocess.run(['git','-c','core.autocrlf=false','apply','--no-index','--directory=build-editor/src','--whitespace=nowarn','-'],input=(here/'worker-grid.patch').read_bytes().replace(b'\r\n',b'\n'),cwd=root,check=True)
 for m in manifest:
     p=root/'build-editor/src'/m['path'];assert sha(p.read_bytes().replace(b'\r\n',b'\n'))==m['after'],m['path']
 print('RC2.2: 30px icons in two columns and map input protection verified')
