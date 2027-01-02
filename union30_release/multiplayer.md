@@ -1,0 +1,1 @@
+Multiplayer 0.30 korzysta z dokładnie tego samego silnika RC2.3 co opublikowana beta 0.29; zmieniono jedynie uruchamianie zakładek. Konta, serwer, TLS i funkcjonalność rozgrywki pozostają bez zmian. Użyj launchera 0.30. Wymaga oryginalnego Tzara.

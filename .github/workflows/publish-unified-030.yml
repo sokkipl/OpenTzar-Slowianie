@@ -1,0 +1,28 @@
+name: Publish reviewed unified OpenTzar 0.30
+on:
+  push:
+    branches: [review/publish-unified-030]
+    paths: ['union30_release/pins.env']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: opentzar-discord-release-notifications
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: union30_release
+          persist-credentials: false
+      - name: Publish reviewed artifacts and verify public channel
+        run: mkdir approved; cd approved; bash ../union30_release/publish.sh
