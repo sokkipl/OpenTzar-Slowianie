@@ -195,9 +195,7 @@ jobs:
           if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender real-time protection not active'}
           $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
           if($detections.Count){throw 'Defender detected something during installation or game asset checks; stop'}
-          $uninstall=Start-Process msiexec.exe -ArgumentList @('/x', ('{'+$m.productCode+'}'), '/qn','/norestart') -Wait -PassThru
-          if($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC2.exe'))){throw 'MSI uninstall failed'}
-          Write-Host 'Candidate install and removal passed on Windows; private QA artifact only.'
+          Write-Host 'Candidate install and asset checks passed. Keep the exact install for launcher verification; uninstall in final step.'
       - name: Pin current launcher and compile the unified source overlay
         shell: pwsh
         env:
@@ -339,11 +337,10 @@ jobs:
           if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender not active'}
           $m=Get-Content beta.json -Raw | ConvertFrom-Json
           $dest=Join-Path $env:LOCALAPPDATA ("OpenTzar/Player/MultiBeta/"+$m.payloadId)
-          if(Test-Path $dest){throw 'Fresh test path already exists'}
+          if(!(Test-Path (Join-Path $dest 'OpenTzar-FINAL-RC2.exe'))){throw 'Previously verified candidate installation missing'}
           $start=Get-Date
-          $msi=(Resolve-Path Candidate.msi).Path
-          $p=Start-Process msiexec.exe -ArgumentList @('/i', ('"'+$msi+'"'), '/qn','/norestart') -Wait -PassThru
-          if($p.ExitCode){throw 'Reviewed MSI test install failed'}
+          python -c "import json,hashlib,pathlib,sys;p=pathlib.Path(sys.argv[1]);m=json.load(open('beta.json',encoding='utf-8-sig'))['files'];assert all((p/n).is_file() and hashlib.sha256((p/n).read_bytes()).hexdigest()==h for n,h in m.items())" $dest
+          if($LASTEXITCODE){throw 'Previously installed candidate files differ'}
           $exe=(Resolve-Path output/OpenTzarLauncher.exe).Path
           $p=Start-Process $exe -ArgumentList '--selftest-installed-beta' -Wait -PassThru
           if($p.ExitCode){throw 'Exact installed beta not detected'}
