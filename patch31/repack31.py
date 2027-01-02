@@ -19,7 +19,9 @@ elif mode=='copy':
 elif mode=='engine':
  src=Path('candidate-engine');d=(src/'OpenTzar.exe').read_bytes();assert sha(d)==(src/'engine.sha256').read_text(encoding='utf-8-sig').strip()
  logs=(src/'rc2-engine-tests.log').read_text(encoding='utf-8-sig')
- assert '481 passed; 0 failed' in logs and 'main_menu_multiplayer_handoff_only_for_parent_launcher ... ok' in logs
+ assert '484 passed; 0 failed' in logs and 'main_menu_multiplayer_handoff_only_for_parent_launcher ... ok' in logs
+ for test in ('offline_skirmish_old_and_new_save_codec_roundtrip','offline_skirmish_results_persist_and_deduplicate','offline_skirmish_legacy_save_identity_stable'):
+  assert test+' ... ok' in logs,test
  for test in ('multi_minimap_right_click_maps_visible_cell_on_both_layouts','fixed_interface_percentages_keep_original_hit_geometry','multi_fog_bolt_does_not_disclose_a_hidden_middle_or_endpoint','multi_beta_marker'):
   assert 'test result: ok.' in (src/('rc2-'+test+'.log')).read_text(encoding='utf-8-sig')
  (Path('package/Game/OpenTzar.exe')).write_bytes(d)

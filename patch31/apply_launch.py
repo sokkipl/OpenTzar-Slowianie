@@ -63,17 +63,21 @@ def helper(s):
  return shared(s).replace("BETA MULTIPLAYER 0.30  •  WMP-1.7.28","BETA MULTIPLAYER 0.31  •  WMP-1.7.29")
 def portal(s):
  s=replace(s,'''  CheckGame30();Directory.CreateDirectory(Data30);SaveGameSettings();''','''  if(request==null&&Environment.GetEnvironmentVariable("OT_PUBLIC_BETA")=="1"){
-   using(var lease=AcquireSoloLease31())
-   using(var c=Process.Start(PrepareSolo31())){
+   using(var lease=AcquireSoloLease31()){
+    var solo=PrepareSolo31();
+    if(!String.IsNullOrEmpty(token30)&&System.Text.RegularExpressions.Regex.IsMatch(nick30??"","^[A-Za-z][A-Za-z0-9_]{2,15}$"))
+     solo.EnvironmentVariables["OT_SOLO_ACCOUNT31"]=nick30;
+    using(var c=Process.Start(solo)){
     if(c==null)throw new IOException("Nie udało się uruchomić gry.");
     client30=c;
     try{await Task.Run(()=>c.WaitForExit());return c.ExitCode;}
     finally{client30=null;}
+    }
    }
   }
   CheckGame30();Directory.CreateDirectory(Data30);SaveGameSettings();''')
- s=replace(s,'int code=await Play30(op=="solo"?null:Json.Serialize(q));','int code=await Play30(op=="solo"?null:Json.Serialize(q));\n    if(op=="solo"&&code==PortalHandoff31)return new {OpenLobby=true};')
- s=replace(s,'p.EnvironmentVariables.Remove("OT_LAUNCH30");','p.EnvironmentVariables.Remove("OT_LAUNCH30");p.EnvironmentVariables.Remove("OT_PORTAL_HANDOFF");')
+ s=replace(s,'if(op=="solo"&&(code==0||code==42))await SyncAfterSolo31();','if(op=="solo"&&(code==0||code==42))await SyncAfterSolo31();\n    if(op=="solo"&&code==PortalHandoff31)return new {OpenLobby=true};')
+ s=replace(s,'p.EnvironmentVariables.Remove("OT_LAUNCH30");','p.EnvironmentVariables.Remove("OT_LAUNCH30");p.EnvironmentVariables.Remove("OT_PORTAL_HANDOFF");p.EnvironmentVariables.Remove("OT_SOLO_ACCOUNT31");')
  a=s.index(' static Obj[] Local30(){');b=s.index('\n static string Field30',a)
  s=s[:a]+''' static Obj[] Local30(){
   var legacy=Path.Combine(UserData,"solo12.json");

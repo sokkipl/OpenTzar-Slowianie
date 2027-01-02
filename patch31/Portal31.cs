@@ -77,12 +77,16 @@ partial class StoneLauncher {
  }
  async Task<int> Play30(string request){
   if(request==null&&Environment.GetEnvironmentVariable("OT_PUBLIC_BETA")=="1"){
-   using(var lease=AcquireSoloLease31())
-   using(var c=Process.Start(PrepareSolo31())){
+   using(var lease=AcquireSoloLease31()){
+    var solo=PrepareSolo31();
+    if(!String.IsNullOrEmpty(token30)&&System.Text.RegularExpressions.Regex.IsMatch(nick30??"","^[A-Za-z][A-Za-z0-9_]{2,15}$"))
+     solo.EnvironmentVariables["OT_SOLO_ACCOUNT31"]=nick30;
+    using(var c=Process.Start(solo)){
     if(c==null)throw new IOException("Nie udało się uruchomić gry.");
     client30=c;
     try{await Task.Run(()=>c.WaitForExit());return c.ExitCode;}
     finally{client30=null;}
+    }
    }
   }
   CheckGame30();Directory.CreateDirectory(Data30);SaveGameSettings();
@@ -91,7 +95,7 @@ partial class StoneLauncher {
   p.WorkingDirectory=Game;p.CreateNoWindow=false;
   if(request!=null){SetNetworkMods42(p);}
   else {SetGameModEnvironment(p,local,PfOn(),ModOn(FormationsId),ModOn(GateId),ModOn(ModesId),ModOn(CannonId),ModOn(IronId),ModOn(SiegeId));SetRenderer(p,local,prefs.renderer);}
-  p.EnvironmentVariables.Remove("OT_LAUNCH30");p.EnvironmentVariables.Remove("OT_PORTAL_HANDOFF");
+  p.EnvironmentVariables.Remove("OT_LAUNCH30");p.EnvironmentVariables.Remove("OT_PORTAL_HANDOFF");p.EnvironmentVariables.Remove("OT_SOLO_ACCOUNT31");
   if(request!=null){
    p.RedirectStandardInput=true;p.EnvironmentVariables["OT_LAUNCH30"]="1";
    if(Environment.GetEnvironmentVariable("OT_PUBLIC_BETA")!="1")throw new IOException("Brak publicznego profilu multiplayer.");
@@ -348,6 +352,130 @@ partial class StoneLauncher {
   return new {Notice=notice};
  }
 
+ // Offline skirmish file is written atomically by the game. It is not the
+ // proof-bearing solo12.json. Only records for this account are synced;
+ // direct-launch records stay unassigned until the user expressly claims one.
+ static readonly string SkirmishRoot31=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenTzar","Player");
+ static readonly string SkirmishPath31=Path.Combine(SkirmishRoot31,"UserData","solo-skirmish31.json");
+ static bool IntegerSkirmish31(Obj r,string key,long low,long high,out long value){
+  value=0;object raw;
+  if(!r.TryGetValue(key,out raw)||!(raw is int||raw is long))return false;
+  value=Convert.ToInt64(raw);return value>=low&&value<=high;
+ }
+ static bool ValidSkirmishLocal31(Obj r){
+  if(r==null||!System.Text.RegularExpressions.Regex.IsMatch(Field30(r,"Id"),"^[a-f0-9]{32}$"))return false;
+  object won,cheats;if(!r.TryGetValue("Won",out won)||!(won is bool)||!r.TryGetValue("Cheats",out cheats)||!(cheats is bool))return false;
+  long at,civ,ticks,side,difficulty;
+  if(!IntegerSkirmish31(r,"At",1577836800L,(long)(DateTime.UtcNow.AddDays(1)-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds,out at)
+   ||!IntegerSkirmish31(r,"Civ",0,4,out civ)||!IntegerSkirmish31(r,"Ticks",0,12096000,out ticks)
+   ||!IntegerSkirmish31(r,"Side",0,1024,out side)||!IntegerSkirmish31(r,"Difficulty",0,10,out difficulty))return false;
+  string mode=Field30(r,"Mode"),title=Field30(r,"Title"),nick=Field30(r,"Nick");
+  if(mode!="deathmatch"&&mode!="skirmish"||title.Length>240||Utf30.GetByteCount(title)>512||title.Any(Char.IsControl))return false;
+  return String.IsNullOrEmpty(nick)||System.Text.RegularExpressions.Regex.IsMatch(nick,"^[A-Za-z][A-Za-z0-9_]{2,15}$");
+ }
+ static Obj[] ReadLocalSkirmishes31(){return ReadSkirmishFile31(SkirmishPath31);}
+ static Obj[] ReadSkirmishFile31(string path){
+  if(!File.Exists(path))return new Obj[0];
+  if(new FileInfo(path).Length>4*1024*1024)throw new IOException("Historia lokalna jest zbyt duża.");
+  var rows=Serializer30().Deserialize<Obj[]>(File.ReadAllText(path));
+  if(rows==null||rows.Length>4096)throw new IOException("Nieprawidłowa historia potyczek.");
+  return rows;
+ }
+ static Obj PublicSkirmish31(Obj r){
+  var outRow=new Obj();
+  foreach(string key in new[]{"Id","At","Won","Civ","Mode","Ticks","Title","Side","Difficulty","Cheats"})if(r.ContainsKey(key))outRow[key]=r[key];
+  return outRow;
+ }
+ async Task<Obj> SkirmishAsk31(string action,Obj record=null){
+  var q=new Obj{{"Action",action},{"Nick",nick30},{"Session",token30},{"Build",Build42},{"Profile",Profile42()}};
+  if(record!=null)q["Skirmish"]=record;
+  string json=Json.Serialize(q);
+  return (Obj)await Task.Run(()=>Ask30(json,null));
+ }
+ static bool SkirmishOK31(Obj q){return q!=null&&q.ContainsKey("OK")&&q["OK"] is bool&&(bool)q["OK"];}
+ static System.Collections.Generic.HashSet<string> KnownSkirmish31(Obj server){
+  var known=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+  if(server!=null&&server.ContainsKey("KnownIds")&&server["KnownIds"] is System.Collections.IEnumerable){
+   foreach(object value in (System.Collections.IEnumerable)server["KnownIds"])if(value is string)known.Add((string)value);
+  }
+  return known;
+ }
+ bool IsOwnSkirmish31(Obj r){return ValidSkirmishLocal31(r)&&String.Equals(Field30(r,"Nick"),nick30,StringComparison.OrdinalIgnoreCase);}
+ async Task<object> ProfileSkirmishes31(){
+  if(String.IsNullOrEmpty(nick30)||String.IsNullOrEmpty(token30))throw new IOException("Zaloguj się.");
+  var rows=ReadLocalSkirmishes31();
+  var own=rows.Where(IsOwnSkirmish31).GroupBy(r=>Field30(r,"Id")).Select(g=>g.First()).OrderByDescending(r=>Convert.ToInt64(r["At"])).ToArray();
+  var unassigned=rows.Where(r=>ValidSkirmishLocal31(r)&&String.IsNullOrEmpty(Field30(r,"Nick"))).GroupBy(r=>Field30(r,"Id")).Select(g=>g.First()).OrderByDescending(r=>Convert.ToInt64(r["At"])).ToArray();
+  Obj server=null;var known=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);string notice="";
+  try{
+   server=await SkirmishAsk31("skirmish_list31");
+   if(!SkirmishOK31(server))throw new IOException("Serwer nie potwierdził odczytu.");
+   known=KnownSkirmish31(server);
+   bool sent=false;
+   foreach(var r in own.Where(r=>!known.Contains(Field30(r,"Id"))).Take(8)){
+    var record=PublicSkirmish31(r);record["Nick"]=nick30;
+    var result=await SkirmishAsk31("skirmish_sync31",record);
+    if(SkirmishOK31(result)){known.Add(Field30(r,"Id"));sent=true;}
+    else notice="Część lokalnych wyników nadal oczekuje na zapis na serwerze.";
+   }
+   if(sent){
+    server=await SkirmishAsk31("skirmish_list31");
+    if(!SkirmishOK31(server))throw new IOException("Serwer nie potwierdził odczytu.");
+    known=KnownSkirmish31(server);
+   }
+  }catch{notice="Nie można teraz zsynchronizować potyczek. Wyniki pozostają w zapisie lokalnym.";server=null;known.Clear();}
+  if(server!=null)server.Remove("KnownIds");
+  return new {Server=server,Pending=own.Where(r=>!known.Contains(Field30(r,"Id"))).Select(PublicSkirmish31).ToArray(),Unassigned=unassigned.Select(PublicSkirmish31).ToArray(),Notice=notice};
+ }
+ async Task SyncAfterSolo31(){
+  if(String.IsNullOrEmpty(token30)||String.IsNullOrEmpty(nick30)||!File.Exists(SkirmishPath31))return;
+  try{await ProfileSkirmishes31();}catch{} // disk remains authoritative, retry at profile.
+ }
+ static void AssignSkirmishFile31(string path,string id,string nick){
+  if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[a-f0-9]{32}$")||!System.Text.RegularExpressions.Regex.IsMatch(nick??"","^[A-Za-z][A-Za-z0-9_]{2,15}$"))throw new IOException("Nieprawidłowy wynik lub konto.");
+  var rows=ReadSkirmishFile31(path);
+  var matches=rows.Where(r=>r!=null&&Field30(r,"Id")==id).ToArray();
+  if(matches.Length!=1||!ValidSkirmishLocal31(matches[0])||!String.IsNullOrEmpty(Field30(matches[0],"Nick")))throw new IOException("Wynik został już przypisany lub jest niedostępny.");
+  matches[0]["Nick"]=nick;
+  string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   byte[] data=Utf30.GetBytes(Serializer30().Serialize(rows));
+   using(var file=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){file.Write(data,0,data.Length);file.Flush(true);}
+   File.Replace(tmp,path,null);
+  }finally{if(File.Exists(tmp))File.Delete(tmp);}
+ }
+ internal static int TestSkirmishAssignment31(){
+  string dir=Path.Combine(Path.GetTempPath(),"OT-skirmish-test-"+Guid.NewGuid().ToString("N"));
+  try{
+   Directory.CreateDirectory(dir);string path=Path.Combine(dir,"solo-skirmish31.json");
+   string id=new string('a',32),other=new string('b',32);
+   long at=(long)(DateTime.UtcNow-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds;
+   Obj a=new Obj{{"Id",id},{"At",at},{"Won",true},{"Civ",4},{"Mode","deathmatch"},{"Ticks",20000},{"Title","Test"},{"Side",128},{"Difficulty",2},{"Cheats",false}};
+   Obj b=new Obj(a);b["Id"]=other;b["Nick"]="Other";
+   File.WriteAllText(path,Serializer30().Serialize(new[]{a,b}),Utf30);
+   AssignSkirmishFile31(path,id,"Synthetic");
+   var rows=ReadSkirmishFile31(path);
+   if(rows.Length!=2||Field30(rows[0],"Nick")!="Synthetic"||Field30(rows[1],"Nick")!="Other"||!ValidSkirmishLocal31(rows[0]))return 41;
+   try{AssignSkirmishFile31(path,id,"Different");return 42;}catch(IOException){}
+   try{AssignSkirmishFile31(path,other,"Synthetic");return 43;}catch(IOException){}
+   var safe=PublicSkirmish31(rows[0]);if(safe.ContainsKey("Nick")||safe.ContainsKey("Session")||safe.ContainsKey("Password"))return 44;
+   return 0;
+  }catch{return 45;}
+  finally{try{if(Directory.Exists(dir))Directory.Delete(dir,true);}catch{}}
+ }
+ async Task<object> ClaimSkirmish31(Obj q,Form window){
+  if(String.IsNullOrEmpty(token30)||String.IsNullOrEmpty(nick30))throw new IOException("Zaloguj się.");
+  string id=Field30(q,"Id");
+  if(!System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{32}$"))throw new IOException("Nieprawidłowy wynik.");
+  if(MessageBox.Show(window,"Przypisać tę niezweryfikowaną potyczkę do konta "+nick30+"? Nie będzie można przypisać jej ponownie.","OpenTzar – przypisanie potyczki",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return await ProfileSkirmishes31();
+  using(var guard=new FileStream(Path.Combine(SkirmishRoot31,"solo-launch.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+   // Also share the engine writer's OS file-lock, in case a standalone game bypassed the launcher.
+   using(var historyLock=new FileStream(Path.Combine(Path.GetDirectoryName(SkirmishPath31),"solo-skirmish31.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite)){
+    historyLock.Lock(0,1);try{AssignSkirmishFile31(SkirmishPath31,id,nick30);}finally{historyLock.Unlock(0,1);}
+   }
+  }
+  return await ProfileSkirmishes31();
+ }
  async Task<object> Command30(Obj q,Form window){
   string op=Field30(q,"Action");
   if(op=="init"){await RestoreRemember31();return new {Nick=nick30,Local=String.IsNullOrEmpty(Host30)||Twin35,Game=Original(prefs.path),Test=smoke30,Pair=Twin35,Seat=Seat35,Profile=Profile42(),PublicBeta=Environment.GetEnvironmentVariable("OT_PUBLIC_BETA")=="1",LoginNotice=loginNotice31};}
@@ -367,6 +495,8 @@ partial class StoneLauncher {
    throw new IOException("Brak kodu dla tego adresu testowego.");
   }
   if(op=="check"){CheckGame30();return true;}
+  if(op=="skirmish_profile31")return await ProfileSkirmishes31();
+  if(op=="skirmish_claim31")return await ClaimSkirmish31(q,window);
   if(op=="local"){
    var rows=await Task.Run(()=>Local30());
    foreach(var r in rows)r.Remove("Proof");
@@ -379,6 +509,7 @@ partial class StoneLauncher {
    window.WindowState=FormWindowState.Minimized;
    try{
     int code=await Play30(op=="solo"?null:Json.Serialize(q));
+    if(op=="solo"&&(code==0||code==42))await SyncAfterSolo31();
     if(op=="solo"&&code==PortalHandoff31)return new {OpenLobby=true};
     if(code!=0)throw new IOException(code==31?"Nie udało się wejść do gry. Sprawdź pokój i sesję.":"Gra została przerwana ("+code+").");
     return true;

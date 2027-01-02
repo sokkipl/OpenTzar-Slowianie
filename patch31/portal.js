@@ -364,12 +364,30 @@ async function ranking(){
  show(top+panel30(boards[board],content+(data.length?'':'<p class="center">'+['Zagraj pierwszy mecz rankingowy.','Od 50 punktów chwały.','Czekamy na pierwsze zweryfikowane wyniki.'][board]+'</p>')+'<p>'+['Wyniki 1v1–4v4 aktualizuje serwer po weryfikacji.','Po meczu możesz ocenić sojusznika i rywala w podsumowaniu lub w zakładce Mój profil.','Oddzielne rekordy dla poziomów trudności i gier z zapisu.'][board]+'</p>'))
 }
 const friends30=()=>'<div class="row"><input id="peer" class="grow" placeholder="Nazwa gracza">'+btn('friend','Dodaj / usuń znajomego')+btn('ignore','Blokuj / odblokuj')+'</div>'
+let localUnassigned31=[]
+const skirmishText31=r=>'<b>'+(r.Won?'Zwycięstwo':'Porażka')+'</b> • '+esc(r.Mode==='deathmatch'?'Deathmatch':'Potyczka')+(r.Title?' • '+esc(r.Title):'')+'<p>'+esc(stamp31(r.At))+' • '+esc(civs[r.Civ]||'Nieznana nacja')+' • '+Math.floor((Number(r.Ticks)||0)/1200)+' min'+(r.Cheats?' • Użyto kodów':'')+'</p>'
+function skirmishPanel31(data){
+ localUnassigned31=Array.isArray(data?.Unassigned)?data.Unassigned:[]
+ const pending=Array.isArray(data?.Pending)?data.Pending:[]
+ const server=data?.Server
+ const rows=Array.isArray(server?.Rows)?[...server.Rows].sort((a,b)=>b.At-a.At):[]
+ let body='<p>Wyniki są <b>niezweryfikowane</b>. Nie zmieniają Elo, Kroniki Chwały ani rankingu kampanii i scenariuszy.</p>'
+ if(server?.OK){
+  body+='<div class="row">'+row('Zwycięstwa',server.Wins)+row('Porażki',server.Losses)+'</div>'+list(rows,r=>row(skirmishText31(r)),'Nie zapisano jeszcze potyczek na tym koncie.')
+ }else body+='<p>Brak połączenia z historią konta; zapis lokalny pozostaje dostępny.</p>'
+ if(pending.length)body+=panel30('Oczekujące na synchronizację',list(pending,r=>row(skirmishText31(r))))
+ if(localUnassigned31.length)body+=panel30('Wyniki lokalne bez przypisania','<p>Przypisz tylko własne rozgrywki z tego komputera. Każdy wynik można przypisać do jednego konta.</p>'+list(localUnassigned31,(r,i)=>row(skirmishText31(r),btn('claimSkirmish31:'+i,'Przypisz do mojego konta'))))
+ if(data?.Notice)body+='<p>'+esc(data.Notice)+'</p>'
+ return panel30('Potyczki jednoosobowe',body)
+}
 async function profile30(){
  let top=tabs('profile',['Mój profil','Znajomi','Historia','Oceny','Sprawy'],profile)
  data=await rpc(['stats','contacts','history','recent','cases'][profile])
  if(!profile){
   const u=data[0],p=(await rpc('profile'))[0]
-  show(top+panel30(session.Nick+' • '+p.Title,'<div class="grid">'+panel30('Bitwy',row('Wygrane',u.Wins+' / '+u.Games)+row('Skuteczność',u.Rate+'%')+row('Seria zwycięstw',u.Streak)+row('Ulubiona nacja',civs[u.Favorite])+row(avatar(session.Nick,true)+esc(u.Medal),session.Avatars?btn('portrait','Użyj kolejnego herbu')+btn('avatarPick','Wgraj własny awatar')+btn('avatarClear','Usuń własny awatar'):btn('portrait','Portret '+(1+u.Avatar))))+panel30('Pochwały',awards.map((a,i)=>row(a,p.Counts[i])).join(''))+'</div>'));return
+  let skirmish=''
+  if(session.Skirmish31){try{skirmish=skirmishPanel31(await rpc('skirmish_profile31'))}catch(e){skirmish=skirmishPanel31({Notice:e.message})}}
+  show(top+panel30(session.Nick+' • '+p.Title,'<div class="grid">'+panel30('Bitwy',row('Wygrane',u.Wins+' / '+u.Games)+row('Skuteczność',u.Rate+'%')+row('Seria zwycięstw',u.Streak)+row('Ulubiona nacja',civs[u.Favorite])+row(avatar(session.Nick,true)+esc(u.Medal),session.Avatars?btn('portrait','Użyj kolejnego herbu')+btn('avatarPick','Wgraj własny awatar')+btn('avatarClear','Usuń własny awatar'):btn('portrait','Portret '+(1+u.Avatar))))+panel30('Pochwały',awards.map((a,i)=>row(a,p.Counts[i])).join(''))+'</div>')+skirmish);return
  }
  if(profile===1){
   if(session.Social31){show(top+panel30('Kontakty',btn('go:users','Użytkownicy • znajomi i zaproszenia','primary')+list(data,(p,i)=>row(avatar(p.Nick)+esc(p.Nick),p.Blocked?btn('contact:'+i,'Odblokuj'):btn('userContactProfile31:'+i,'Profil')))));return}
@@ -412,6 +430,7 @@ async function cmd(action){
   state.page=k;editing=false;if(k==='users')userPage31='list';await render();return
  }
  if(!session.Nick){account();note('Zaloguj się, aby przejść dalej.');return}
+ if(a==='claimSkirmish31'&&session.Skirmish31){const local=localUnassigned31[i];if(local){const out=await rpc('skirmish_claim31',{Id:local.Id});await render();note(out.Notice)}return}
  if(session.Social31&&await usersCmd31(a,i))return
  if(a==='userContactProfile31'&&session.Social31&&r?.Nick){selectedUser31=r.Nick;userPage31='profile';state.page='users';await render();return}
  if(a==='postLeave'){await leavePost();state.page='lobby';await render();return}
@@ -552,7 +571,7 @@ setInterval(async()=>{
 async function init30(){
  session=await rpc('init');
  if(!session.Local){
-  try{const caps=await rpc('capabilities');session.Enrollment=caps.Enrollment===true;session.Avatars=caps.Avatars===true;session.Remember=caps.Remember===true;session.Social31=caps.Social31===true}catch(e){session.Enrollment=false;session.Avatars=false;session.Remember=false;session.Social31=false}
+  try{const caps=await rpc('capabilities');session.Enrollment=caps.Enrollment===true;session.Avatars=caps.Avatars===true;session.Remember=caps.Remember===true;session.Social31=caps.Social31===true;session.Skirmish31=caps.Skirmish31===true}catch(e){session.Enrollment=false;session.Avatars=false;session.Remember=false;session.Social31=false;session.Skirmish31=false}
  }
  await render();if(session.LoginNotice)note(session.LoginNotice)
 
