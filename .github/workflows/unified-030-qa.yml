@@ -88,14 +88,34 @@ jobs:
           New-Item -ItemType Directory -Path $scan | Out-Null
           Copy-Item Old.msi $scan
           $start=Get-Date
-          Start-MpScan -ScanType CustomScan -ScanPath $scan
-          $events=@()
-          for($i=0;$i -lt 60;$i++){
-            Start-Sleep -Seconds 2
-            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
-            if(($events | Where-Object Id -eq 1000) -and ($events | Where-Object Id -eq 1001)){break}
+          $log='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $log -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
+          $scanner=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scanner){$scanner=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $complete=$false
+          for($attempt=0;$attempt -lt 2;$attempt++){
+            $beforeId=(Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId
+            if($attempt -eq 0){
+              & $scanner -Scan -ScanType 3 -File $scan | Out-Host
+              if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            }else{
+              Start-MpScan -ScanType CustomScan -ScanPath $scan
+            }
+            $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+            for($i=0;$i -lt 40;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath $xpath -ErrorAction SilentlyContinue)
+              if($ev|Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender cancellation, detection or failure'}
+              foreach($e in ($ev|Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($scan,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data|Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev|Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}
+              Start-Sleep 2
+            }
+            $ev|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+            if($complete){break}
           }
-          if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'Old MSI scan not confirmed'}
+          if(!$complete){throw 'No completed matching Defender scan of approved prior MSI; no execution or publication'}
           if(@(Get-MpThreatDetection|Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start}).Count){throw 'Defender detection'}
           if((Get-FileHash Old.msi).Hash -ne (Get-FileHash (Join-Path $scan 'Old.msi')).Hash){throw 'Scanned old MSI differs'}
           $m=Get-Content base-beta.json -Raw | ConvertFrom-Json
@@ -142,16 +162,34 @@ jobs:
           Copy-Item Candidate.msi $scanRoot
           Copy-Item package (Join-Path $scanRoot 'payload') -Recurse
           $start=Get-Date
-          Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
-          # A zero threat count alone is not proof of a completed scan.
-          $events=@()
-          for($i=0;$i -lt 60;$i++){
-            Start-Sleep -Seconds 2
-            $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002;StartTime=$start} -ErrorAction SilentlyContinue)
-            if(($events | Where-Object Id -eq 1000) -and ($events | Where-Object Id -eq 1001)){break}
+          $log='Microsoft-Windows-Windows Defender/Operational'
+          if(!(Get-WinEvent -ListLog $log -ErrorAction Stop).IsEnabled){throw 'Defender audit log disabled'}
+          $scanner=Get-ChildItem (Join-Path $env:ProgramData 'Microsoft/Windows Defender/Platform') -Directory | Sort-Object Name -Descending | ForEach-Object {Join-Path $_.FullName 'MpCmdRun.exe'} | Where-Object {Test-Path $_} | Select-Object -First 1
+          if(!$scanner){$scanner=Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'}
+          $complete=$false
+          for($attempt=0;$attempt -lt 2;$attempt++){
+            $beforeId=(Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop).RecordId
+            if($attempt -eq 0){
+              & $scanner -Scan -ScanType 3 -File $scanRoot | Out-Host
+              if($LASTEXITCODE){throw 'Defender scan failed or detected a threat'}
+            }else{
+              Start-MpScan -ScanType CustomScan -ScanPath $scanRoot
+            }
+            $xpath="*[System[(EventRecordID > $beforeId) and (EventID=1000 or EventID=1001 or EventID=1002 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=5008)]]"
+            for($i=0;$i -lt 40;$i++){
+              $ev=@(Get-WinEvent -LogName $log -FilterXPath $xpath -ErrorAction SilentlyContinue)
+              if($ev|Where-Object {$_.Id -notin @(1000,1001)}){throw 'Defender cancellation, detection or failure'}
+              foreach($e in ($ev|Where-Object {$_.Id -eq 1000 -and $_.ToXml().IndexOf($scanRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0})){
+                $scanId=([xml]$e.ToXml()).Event.EventData.Data|Where-Object {$_.Name -eq 'Scan ID'}
+                if($scanId -and @($ev|Where-Object {$_.Id -eq 1001 -and $_.ToXml().Contains($scanId.'#text')}).Count){$complete=$true}
+              }
+              if($complete){break}
+              Start-Sleep 2
+            }
+            $ev|Select-Object Id,TimeCreated,Message|Format-List|Out-Host
+            if($complete){break}
           }
-          $events | Select-Object Id,TimeCreated,Message | Format-List | Out-Host
-          if(!($events | Where-Object Id -eq 1000) -or !($events | Where-Object Id -eq 1001) -or ($events | Where-Object Id -eq 1002)){throw 'No confirmed completed Defender scan; stop distribution'}
+          if(!$complete){throw 'No completed matching Defender scan of actual candidate; no execution or publication'}
           $detections=@(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $start -or $_.LastThreatStatusChangeTime -ge $start})
           if($detections.Count){throw 'Defender detection during candidate scan; stop distribution'}
           if((Get-FileHash Candidate.msi).Hash -ne (Get-FileHash (Join-Path $scanRoot 'Candidate.msi')).Hash){throw 'Scanned MSI differs'}
