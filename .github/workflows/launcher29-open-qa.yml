@@ -1,7 +1,7 @@
 name: QA launcher 0.29 for reviewed open beta (no publish)
 on:
   push:
-    branches: [review/launcher29-rc21-qa]
+    branches: [review/launcher29-rc22-qa]
     paths: ['.github/workflows/launcher29-open-qa.yml']
 permissions:
   contents: read
@@ -73,10 +73,10 @@ jobs:
           gh release download launcher-self-channel -p launcher.json -O previous-launcher.json
           if($LASTEXITCODE){throw 'Current channel missing'}
           if((Get-Content previous-launcher.json -Raw | ConvertFrom-Json).version -ne '0.28'){throw 'Unexpected launcher channel; stop'}
-          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/18470898218/zip > reviewed.zip"
+          cmd /c "gh api repos/sokkipl/OpenTzar-Slowianie/actions/artifacts/18477530373/zip > reviewed.zip"
           if($LASTEXITCODE){throw 'QA artifact unavailable'}
-          if((Get-FileHash reviewed.zip).Hash.ToLowerInvariant() -ne 'a28d40a0c6927f0c13a8c20c48ff66d051d1b1a9612cb3f09dbb7e0fd3096926'){throw 'QA artifact mismatch'}
-          python -c "import zipfile,json,pathlib,hashlib,re;z=zipfile.ZipFile('reviewed.zip');assert set(z.namelist())=={'Candidate.msi','Candidate.payload.json','client-review-files.json','build-editor/src/rc2-engine-tests.log'} and z.testzip() is None;a=json.loads(z.read('Candidate.payload.json'));b=json.loads(z.read('client-review-files.json'));assert a['files']==b['files'] and 'OpenTzar-FINAL-RC2.exe' in a['files'] and 'opentzar_direct_transport.dll' in a['files'] and 'Game/OpenTzar.exe' in a['files'];assert a['files'].get('ui/portal.js')=='85f3384c0b5cd08de898d4e63d9a406c2eed1bc69c5302539f42e07475a3703e';assert all(pathlib.PurePosixPath(n).name.lower() not in ('server.exe','verify13.exe') for n in a['files']);assert re.fullmatch('[0-9a-f]{64}',a['payloadId']) and all(re.fullmatch('[0-9a-f]{64}',h) for h in a['files'].values());assert b'479 passed; 0 failed' in z.read('build-editor/src/rc2-engine-tests.log');m=z.read('Candidate.msi');pathlib.Path('Candidate.msi').write_bytes(m);pathlib.Path('beta.json').write_bytes(z.read('Candidate.payload.json'));print('MSI sha256',hashlib.sha256(m).hexdigest(),'payloadId',a['payloadId'],'files',len(a['files']))"
+          if((Get-FileHash reviewed.zip).Hash.ToLowerInvariant() -ne '5ab6be7f2e9dbc973bd66ab498782f4faedd5187eac4c88a2361a00bb1858645'){throw 'QA artifact mismatch'}
+          python -c "import zipfile,json,pathlib,hashlib,re;z=zipfile.ZipFile('reviewed.zip');assert set(z.namelist())=={'Candidate.msi','Candidate.payload.json','client-review-files.json','build-editor/src/rc2-engine-tests.log'} | {'portal-screens/'+x+'.png' for x in ('home','lobby','rooms','rank','tv','profile')} and z.testzip() is None;a=json.loads(z.read('Candidate.payload.json'));b=json.loads(z.read('client-review-files.json'));assert a['files']==b['files'] and 'OpenTzar-FINAL-RC2.exe' in a['files'] and 'opentzar_direct_transport.dll' in a['files'] and 'Game/OpenTzar.exe' in a['files'];assert a['files'].get('ui/portal.js')=='607770858a775eec24da4ebb21a698ac903b83e863ceb65ae8dbdddba88f220d';assert a['files'].get('ui/index.html')=='f79b2c47d7f5bf077cb8c9ebd489eb440f332c8a62ddb16913d865801efe5571';assert all(pathlib.PurePosixPath(n).name.lower() not in ('server.exe','verify13.exe') for n in a['files']);assert re.fullmatch('[0-9a-f]{64}',a['payloadId']) and all(re.fullmatch('[0-9a-f]{64}',h) for h in a['files'].values());assert b'480 passed; 0 failed' in z.read('build-editor/src/rc2-engine-tests.log');m=z.read('Candidate.msi');pathlib.Path('Candidate.msi').write_bytes(m);pathlib.Path('beta.json').write_bytes(z.read('Candidate.payload.json'));print('MSI sha256',hashlib.sha256(m).hexdigest(),'payloadId',a['payloadId'],'files',len(a['files']))"
           if($LASTEXITCODE){throw 'Reviewed MSI identity failed'}
           python -c "import subprocess,pathlib;pathlib.Path('base-launcher26.cs').write_bytes(subprocess.check_output(['git','-C','launcher26-ref','show','HEAD:launcher26/Launcher.cs']))"
           if($LASTEXITCODE){throw 'Launcher source export failed'}
