@@ -1,0 +1,327 @@
+--- a/src/simulation.rs
++++ b/src/simulation.rs
+@@ -461,8 +461,13 @@
+         (lo as i64 + (self.next() % span) as i64) as i32
+     }
+ }
++pub mod skirmish31;
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+ pub struct Simulation {
++    /// Local-only offline skirmish ID, persisted in JSON saves to prevent
++    /// duplicate results on restore. Absent for every online simulation.
++    #[serde(default,skip_serializing_if="Option::is_none")]
++    pub local_skirmish31: Option<skirmish31::Identity>,
+     pub elapsed: Duration,
+     pub ticks: u64,
+     pub objects: Vec<ObjectState>,
+@@ -567,6 +572,7 @@
+ impl Simulation {
+     pub fn new(m: &MissionWorld, lib: &ObjectLibrary, side: usize, biome: &str) -> Self {
+         let mut out = Self {
++            local_skirmish31: None,
+             elapsed: Duration::ZERO,
+             ticks: 0,
+             objects: m
+@@ -1212,6 +1218,7 @@
+     #[test]
+     fn multi_fog_presentation_hides_hidden_units_and_unseen_construction() {
+         let mut sim = Simulation {
++            local_skirmish31: None,
+             elapsed: Duration::ZERO, ticks: 0, objects: vec![], fog: Fog::new(32),
+             weather: Weather::Clear, precipitation: 0., clouds: false,
+             rain_allowed: true, snow_allowed: false, seed: 1,
+@@ -1309,6 +1316,7 @@
+     #[test]
+     fn clock_and_night_match_original_boundaries() {
+         let mut sim = Simulation {
++            local_skirmish31: None,
+             elapsed: Duration::ZERO,
+             ticks: 0,
+             objects: vec![],
+--- a/src/frontend/scene.rs
++++ b/src/frontend/scene.rs
+@@ -75,6 +75,17 @@
+     let library = ObjectLibrary::load(assets, &terrain.biome)?;
+     let mut mission = s.mission;
+     mission.simulation = Some(s.simulation);
++    // A pre-patch, unfinished offline random snapshot obtains a stable
++    // identity based on the saved bytes. Never backfill already-ended old
++    // games. New snapshots already contain their original match identity.
++    if retzar::online::slot()!=0 || std::env::var_os("OT_LAUNCH30").is_some() {
++        if let Some(sim)=mission.simulation.as_mut(){sim.local_skirmish31=None;}
++    } else if matches!(&metadata.selection,Selection::Random{..}) && !s.grid.name.starts_with("OT01 ")
++        && let Some(sim)=mission.simulation.as_mut()
++        && sim.local_skirmish31.is_none() && sim.gameplay.script.over.is_none() {
++        let source=if recovered{retzar::save::backup(path)}else{path.to_path_buf()};
++        sim.local_skirmish31=retzar::simulation::skirmish31::Identity::legacy(&source).ok();
++    }
+     mission.starting_positions = s.starting_positions;
+     let mut objects = library.build(assets, &mission, s.grid.side)?;
+     add_cliffs(assets, &s.grid, &terrain.biome, &mut objects)?;
+@@ -190,6 +201,14 @@
+             retzar::online::first_view(&mut sim,&mut mission,grid.side,slot);
+             mission.simulation=Some(sim);
+         }
++    }
++    // A fresh offline normal skirmish gets its own identity, even with a
++    // reused map seed. No local metadata is injected into ranked/online
++    // simulation or into the separately verified scenario replay path.
++    if slot==0 && std::env::var_os("OT_LAUNCH30").is_none()
++        && matches!(&selection,Selection::Random{..}) && !grid.name.starts_with("OT01 ")
++        && let Some(s)=mission.simulation.as_mut(){
++        s.local_skirmish31=Some(retzar::simulation::skirmish31::Identity::fresh());
+     }
+     // The mission panel shows the scenario description, as the original.
+     if scenario_id.is_some() && let Some(s)=mission.simulation.as_mut(){
+--- a/src/frontend/gameplay.rs
++++ b/src/frontend/gameplay.rs
+@@ -1557,6 +1557,18 @@
+     }
+     end_trace(world,format!("otwieranie statystyk wynik={won} tick={}",sim.ticks));
+     let next=sim.gameplay.script.next_map.is_some();
++    // Record actual offline random skirmish outcomes, independently from
++    // the existing scenario proof flow. Never count online/spectator games,
++    // interrupted matches or a duplicate end screen/load.
++    if retzar::online::slot()==0 && std::env::var_os("OT_LAUNCH30").is_none()
++        && matches!(&scene.selection,retzar::menu::Selection::Random{..}) && !scene.grid.name.starts_with("OT01 ") {
++        let root=&world.resource::<MenuState>().root;
++        match retzar::simulation::skirmish31::record_completed(root,sim,&scene.mission,&scene.title,scene.side){
++            Ok(true)=>end_trace(world,"zapisano lokalny wynik potyczki".into()),
++            Ok(false)=>{},
++            Err(e)=>end_trace(world,format!("nie zapisano lokalnego wyniku potyczki: {e}")),
++        }
++    }
+     {
+         let mut menu=world.resource_mut::<MenuState>();
+         menu.collect_report(sim,&scene.mission);
+--- /dev/null
++++ b/src/simulation/skirmish31.rs
+@@ -0,0 +1,228 @@
++//! Personal, unverified offline skirmish history. Never enters ranked
++//! replay/proof, Elo, multiplayer simulation, or server-trusted statistics.
++use super::Simulation;
++use crate::{Result,world::MissionWorld};
++use serde::{Deserialize,Serialize};
++use std::collections::hash_map::RandomState;
++use std::hash::{BuildHasher,Hasher};
++use std::io::Read;
++use std::path::Path;
++use std::sync::atomic::{AtomicU64,Ordering};
++use std::time::{SystemTime,UNIX_EPOCH};
++
++pub const FILE: &str = "solo-skirmish31.json";
++const MAX_ROWS: usize=4096;
++const MAX_FILE: u64=4*1024*1024;
++static NEXT_ID: AtomicU64=AtomicU64::new(0);
++
++/// Serializable only for offline skirmish saves. Old save JSON has no field;
++/// multiplayer and editor states omit the absent field byte-for-byte.
++#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
++pub struct Identity {
++    id:String,
++    #[serde(default,skip_serializing_if="String::is_empty")]
++    nick:String,
++}
++fn id_hex(h:blake3::Hash)->String {h.to_hex().to_string()[..32].to_owned()}
++fn valid_id(id:&str)->bool {
++    id.len()==32 && id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
++}
++fn clean(s:&str,limit:usize,bytes:usize)->String {
++    let mut out=String::new();
++    for c in s.chars().filter(|c|!c.is_control()).take(limit){
++        if out.len()+c.len_utf8()>bytes {break;}
++        out.push(c);
++    }
++    out
++}
++fn account()->String {
++    std::env::var("OT_SOLO_ACCOUNT31").ok().map_or_else(String::new,|s|clean(s.trim(),64,256))
++}
++impl Identity {
++    fn fresh_for(nick:String)->Self {
++        // Locally unique correlation ID, not an authentication token.
++        // Include independent randomized hashes alongside process/time/counter.
++        let mut h=blake3::Hasher::new();
++        h.update(b"OpenTzar local skirmish 31");
++        h.update(&SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_le_bytes());
++        h.update(&std::process::id().to_le_bytes());
++        h.update(&NEXT_ID.fetch_add(1,Ordering::Relaxed).to_le_bytes());
++        for _ in 0..2 {
++            h.update(&RandomState::new().build_hasher().finish().to_le_bytes());
++        }
++        Self{id:id_hex(h.finalize()),nick}
++    }
++    pub fn fresh()->Self {Self::fresh_for(account())}
++    /// Stable identity when a pre-patch, unfinished save is first loaded.
++    /// The same saved bytes (even under another filename) always correlate.
++    /// Already-ended old saves are deliberately not backfilled by the caller.
++    pub fn legacy(path:&Path)->Result<Self> {
++        let mut f=std::fs::File::open(path)?;
++        let mut h=blake3::Hasher::new();
++        h.update(b"OpenTzar legacy skirmish 31");
++        let mut buf=[0u8;32*1024];
++        loop {
++            let n=f.read(&mut buf)?;
++            if n==0{break;}
++            h.update(&buf[..n]);
++        }
++        Ok(Self{id:id_hex(h.finalize()),nick:account()})
++    }
++}
++#[derive(Clone,Debug,Serialize,Deserialize)]
++#[serde(rename_all="PascalCase")]
++struct Row {
++    id:String,
++    at:u64,
++    won:bool,
++    civ:u8,
++    mode:String,
++    ticks:u64,
++    #[serde(default,skip_serializing_if="String::is_empty")]
++    nick:String,
++    title:String,
++    side:usize,
++    difficulty:usize,
++    cheats:bool,
++}
++fn append(root:&Path,row:&Row)->Result<bool> {
++    if !valid_id(&row.id){return Err("Nieprawidłowy identyfikator potyczki".into());}
++    std::fs::create_dir_all(root)?;
++    // One writer at a time, independently of the game process. Keep the
++    // lock file; its OS lock is released on close/crash, unlike a sentinel.
++    let lock=std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
++        .open(root.join("solo-skirmish31.lock"))?;
++    lock.lock()?;
++    let path=root.join(FILE);
++    // Keep unknown extension fields (e.g. local profile assignment) without
++    // mutating older entries, and never overwrite broken history.
++    let mut rows:Vec<serde_json::Value>=match std::fs::File::open(&path){
++        Ok(file)=>{
++            if file.metadata()?.len()>MAX_FILE {return Err("Historia potyczek przekracza limit".into());}
++            let mut raw=Vec::new();
++            file.take(MAX_FILE+1).read_to_end(&mut raw)?;
++            if raw.len() as u64>MAX_FILE{return Err("Historia potyczek przekracza limit".into());}
++            serde_json::from_slice(&raw)?
++        }
++        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>vec![],
++        Err(e)=>return Err(e.into()),
++    };
++    if rows.iter().any(|r|!r.get("Id").and_then(|v|v.as_str()).is_some_and(valid_id)){
++        return Err("Uszkodzona historia potyczek; zachowano poprzedni plik".into());
++    }
++    if rows.iter().any(|r|r.get("Id").and_then(|v|v.as_str())==Some(row.id.as_str())){
++        return Ok(false); // Same match was counted, including after reload.
++    }
++    // Fail closed rather than discard old IDs (which would permit a loaded
++    // old match to count again). The retained history is very large.
++    if rows.len()>=MAX_ROWS{return Err("Limit lokalnej historii potyczek; zachowano poprzednie wyniki".into());}
++    rows.push(serde_json::to_value(row)?);
++    let bytes=serde_json::to_vec(&rows)?;
++    if bytes.len() as u64>MAX_FILE{return Err("Historia potyczek przekracza limit".into());}
++    crate::write_atomic(&path,&bytes)?;
++    Ok(true)
++}
++/// Read the result and ending time from the actual completed simulation.
++/// Missing identity is never treated as proof or as an old result to backfill.
++pub fn record_completed(root:&Path,sim:&Simulation,m:&MissionWorld,title:&str,side:usize)->Result<bool>{
++    let Some(identity)=&sim.local_skirmish31 else{return Ok(false);};
++    let Some((won,at))=sim.gameplay.script.over else{return Ok(false);};
++    let row=Row{
++        id:identity.id.clone(),
++        at:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
++        won,
++        civ:m.player_kingdom().map(|k|k.civilization).filter(|c|(1..=4).contains(c)).unwrap_or(0),
++        mode:(if m.game_rules.game_type==1{"deathmatch"}else{"skirmish"}).into(),
++        ticks:(at/crate::gameplay::TICK_MS).min(sim.ticks).min(20*86400*7),
++        nick:identity.nick.clone(),
++        title:{let v=clean(title,120,512);if v.trim().is_empty(){"Potyczka".into()}else{v}},
++        side:side.min(1024),
++        difficulty:m.game_rules.difficulty.min(10),
++        cheats:m.cheater,
++    };
++    append(root,&row)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{assets::Ini,menu::{SavedSession,Selection,SAVE_VERSION},map::MapGrid,save::Snapshot,world::ObjectLibrary};
++    use std::{collections::BTreeMap,time::Duration};
++    fn fixture()->(MissionWorld,Simulation){
++        let m=MissionWorld::default();
++        let lib=ObjectLibrary {
++            icons:Ini::default(),sounds:Ini::default(),attributes:Default::default(),images:Ini::default(),
++            locale:Ini::default(),objects:BTreeMap::new(),trunks:0,shrubs:0,masks:BTreeMap::new(),
++            frames:BTreeMap::new(),footprints:Default::default(),
++        };
++        let sim=Simulation::new(&m,&lib,32,"grass");
++        (m,sim)
++    }
++    fn temp()->std::path::PathBuf {
++        std::env::temp_dir().join(format!("ot-skirmish31-{}",Identity::fresh_for(String::new()).id))
++    }
++    #[test]
++    fn offline_skirmish_old_and_new_save_codec_roundtrip(){
++        let (m,sim)=fixture();
++        let metadata=SavedSession{
++            snapshot:true,title:"Test".into(),name:"Test".into(),file:String::new(),version:SAVE_VERSION,
++            scenario:None,selection:Selection::Random{side:32,seed:10},camera:[0.,0.,1.],setup:None,missing:false,
++        };
++        let mut snap=Snapshot{
++            schema:1,grid:MapGrid{name:String::new(),side:32,cells:vec![0;1024]},biome:"grass".into(),
++            title:"Test".into(),description:String::new(),starting_positions:m.starting_positions,mission:m,
++            simulation:sim,source_entries:Default::default(),external_entries:Default::default(),
++            portraits:Default::default(),hud:Default::default(),groups:Default::default(),health_kept:false,
++            idle:0,visual_time:Duration::ZERO,flyers:vec![],language:crate::lang::current().index(),
++        };
++        // Absent field is precisely the old JSON representation; actual
++        // sealed/zlib save encoder and decoder must accept it.
++        assert!(serde_json::to_value(&snap.simulation).unwrap().get("local_skirmish31").is_none());
++        let (_,previous)=crate::save::decode(&crate::save::encode(&metadata,&snap).unwrap()).unwrap();
++        assert_eq!(previous.simulation.local_skirmish31,None);
++        let id=Identity::fresh_for("TestPlayer".into());
++        snap.simulation.local_skirmish31=Some(id.clone());
++        let (_,loaded)=crate::save::decode(&crate::save::encode(&metadata,&snap).unwrap()).unwrap();
++        assert_eq!(loaded.simulation.local_skirmish31,Some(id));
++    }
++    #[test]
++    fn offline_skirmish_results_persist_and_deduplicate(){
++        let (mut m,mut sim)=fixture();
++        m.kingdoms.push(crate::world::Kingdom{active:true,civilization:4,..Default::default()});
++        m.game_rules.game_type=1;
++        let root=temp();
++        // An unfinished game is never counted.
++        sim.local_skirmish31=Some(Identity::fresh_for("Tester".into()));
++        assert!(!record_completed(&root,&sim,&m,"Test",32).unwrap());
++        sim.ticks=35;sim.gameplay.script.over=Some((true,1000));
++        assert!(record_completed(&root,&sim,&m,"Test",32).unwrap());
++        let restored:Simulation=serde_json::from_slice(&serde_json::to_vec(&sim).unwrap()).unwrap();
++        assert!(!record_completed(&root,&restored,&m,"Test",32).unwrap());
++        sim.local_skirmish31=Some(Identity::fresh_for(String::new()));
++        sim.gameplay.script.over=Some((false,1000));
++        assert!(record_completed(&root,&sim,&m,"Test",32).unwrap());
++        let path=root.join(FILE);let bytes=std::fs::read(&path).unwrap();
++        let rows:Vec<serde_json::Value>=serde_json::from_slice(&bytes).unwrap();
++        assert_eq!(rows.len(),2);
++        assert_eq!(rows[0]["Won"],true);assert_eq!(rows[1]["Won"],false);
++        assert_eq!(rows[0]["Mode"],"deathmatch");assert_eq!(rows[0]["Civ"],4);
++        assert_eq!(rows[0]["Ticks"],20);assert_eq!(rows[0]["Nick"],"Tester");
++        assert!(rows[1].get("Nick").is_none() && rows.iter().all(|r|r.get("Proof").is_none()&&r.get("Digest").is_none()));
++        std::fs::write(&path,b"broken").unwrap();
++        sim.local_skirmish31=Some(Identity::fresh_for(String::new()));
++        assert!(record_completed(&root,&sim,&m,"Test",32).is_err());
++        assert_eq!(std::fs::read(&path).unwrap(),b"broken");
++        std::fs::remove_dir_all(root).unwrap();
++    }
++    #[test]
++    fn offline_skirmish_legacy_save_identity_stable(){
++        let root=temp();std::fs::create_dir_all(&root).unwrap();
++        let a=root.join("a.rtz");let b=root.join("b.rtz");
++        std::fs::write(&a,b"same saved bytes").unwrap();std::fs::write(&b,b"same saved bytes").unwrap();
++        assert_eq!(Identity::legacy(&a).unwrap().id,Identity::legacy(&b).unwrap().id);
++        std::fs::write(&b,b"other saved bytes").unwrap();
++        assert_ne!(Identity::legacy(&a).unwrap().id,Identity::legacy(&b).unwrap().id);
++        assert_ne!(Identity::fresh_for(String::new()).id,Identity::fresh_for(String::new()).id);
++        std::fs::remove_dir_all(root).unwrap();
++    }
++}
