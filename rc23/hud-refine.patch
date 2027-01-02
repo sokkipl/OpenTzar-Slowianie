@@ -1,0 +1,305 @@
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -868,19 +868,17 @@
+             for x in 0..width {
+                 let (art, sx, sy) = if y < 30 {
+                     if left {
+-                        // Bar and resources, then the vines to the right edge.
+-                        let sx = if x < 1024 {
+-                            x
+-                        } else {
+-                            mirror(x - 1024, 800, 224)
+-                        };
+-                        (tall, sx, y)
+-                    } else if x >= width - 294 {
+-                        (tall, x - (width - 1024), y)
+-                    } else if x < 460 {
+-                        (tall, x, y)
++                        // Preserve controls/connecting ornament. Fill the
++                        // old fixed resource strip with original vines;
++                        // the wider native wells are drawn on top.
++                        let sx=if x<310 {x}else{mirror(x-310,800,224)};
++                        (tall,sx,y)
++                    } else if x >= width - 306 {
++                        let sx=if x>=width-294 {x-(width-1024)}
++                            else {mirror(x,460,270)};
++                        (tall,sx,y)
+                     } else {
+-                        (tall, mirror(x - 460, 460, 270), y)
++                        (tall,mirror(x,460,270),y)
+                     }
+                 } else {
+                     let in_panel = if left { x < 218 } else { x >= width - 218 };
+@@ -1013,24 +1011,24 @@
+     // left, current activity on the right. Preserve the original portrait,
+     // minimap, arrows and eight 48px command buttons at every scale.
+     fn activity_is_overlay(self) -> bool {
+-        self.height < 738
++        self.height < 712
+     }
+     fn activity_grid(self) -> Rect {
+         let map = self.play();
+-        // Five 34px rows cannot fit in the original 600px stone panel below
+-        // the commands (ends at y554). At short logical heights, attach an
+-        // auxiliary pane next to the panel, away from chat and bottom status.
+-        // At taller heights the grid fits entirely on the original stone.
++        // The entire summary matches the original 116px command plate
++        // with clear stone margins. Only short logical heights need the
++        // auxiliary pane, kept equally narrow.
++        let plate=self.dialog();
+         let (x,y) = if self.activity_is_overlay() {
+-            (if self.left { map.x } else { map.x + map.w - 144 }, 168)
++            (if self.left { map.x } else { map.x + map.w - plate.w }, 168)
+         } else {
+-            (if self.left { 3 } else { self.width - 147 }, 558)
++            (plate.x,plate.y+plate.h+1)
+         };
+-        Rect{x,y,w:144,h:178}
++        Rect{x,y,w:plate.w,h:152}
+     }
+     fn activity_cell(self, row: usize, col: i32) -> Rect {
+         let r = self.activity_grid();
+-        Rect{x:r.x+3+col*70,y:r.y+2+row as i32*35,w:68,h:34}
++        Rect{x:r.x+2+col*56,y:r.y+2+row as i32*30,w:55,h:28}
+     }
+     fn economy_slot(self, i: usize, _iron: bool) -> Rect {
+         self.activity_cell(i,0)
+@@ -1039,8 +1037,8 @@
+         self.activity_cell(i,1)
+     }
+     fn activity_contents(self, r: Rect) -> (Rect, Rect) {
+-        (Rect{x:r.x+2,y:r.y+2,w:30,h:30},
+-         Rect{x:r.x+34,y:r.y+2,w:r.w-36,h:r.h-4})
++        (Rect{x:r.x+1,y:r.y+2,w:24,h:24},
++         Rect{x:r.x+27,y:r.y+2,w:r.w-28,h:r.h-4})
+     }
+     fn menu_button(self) -> Rect {
+         if self.left {
+@@ -1082,6 +1080,50 @@
+                 self.rect(408, 0, 46, 18),
+             ]
+         }
++    }
++    /// The resized controls use matching visual/hit rectangles.
++    fn top_menu_button(self) -> Rect {
++        let r=self.menu_button();
++        Rect{x:if self.left{r.x-1}else{r.x-15},y:r.y,w:144,h:27}
++    }
++    fn top_diplomacy_button(self) -> Rect {
++        let r=self.diplomacy_button();
++        Rect{x:r.x-1,y:r.y,w:64,h:27}
++    }
++    fn top_chat_button(self) -> Rect {
++        let r=self.chat_button();
++        Rect{x:r.x-1,y:r.y,w:64,h:27}
++    }
++    /// Widen numeric wells in available space, keeping the controls clear.
++    fn top_resource_cell(self, i: usize, iron: bool) -> Rect {
++        let n=if iron{6}else{5};
++        let available=self.width-318;
++        let w=((available-3*(n-1))/n).clamp(1,126);
++        let x=if self.left{312}else{4};
++        Rect{x:x+i as i32*(w+3),y:0,w,h:29}
++    }
++    /// Split original artwork into icon/left bevel, blank number well and
++    /// right bevel. Use the extra width for the middle, not stretched text.
++    fn top_resource_art(self, i: usize, iron: bool) -> ([Rect;3],[Rect;3]) {
++        let is_iron=iron && i==4;
++        let j=if is_iron{3}else if iron && i==5{4}else{i};
++        let native=self.resources()[j];
++        let edges=if self.left{[333,429,520,615,708,800]}else{[3,96,189,283,377,460]};
++        let src=[Rect{x:edges[j],y:0,w:native.x-edges[j],h:29},
++                 Rect{x:native.x,y:0,w:native.w,h:29},
++                 Rect{x:native.x+native.w,y:0,w:edges[j+1]-native.x-native.w,h:29}];
++        let r=self.top_resource_cell(i,iron);
++        let icon=30.min((r.w-2).max(1));
++        let end=7.min((r.w-icon-1).max(1));
++        let dst=[Rect{x:r.x,y:r.y,w:icon,h:r.h},
++                 Rect{x:r.x+icon,y:r.y,w:r.w-icon-end,h:r.h},
++                 Rect{x:r.x+r.w-end,y:r.y,w:end,h:r.h}];
++        (src,dst)
++    }
++    fn top_resource_number(self, i: usize, iron: bool) -> Rect {
++        let (_,parts)=self.top_resource_art(i,iron);
++        let r=parts[1];
++        Rect{x:r.x+2,y:0,w:(r.w-4).max(1),h:23}
+     }
+     fn clock(self) -> Rect {
+         if self.left {
+@@ -2955,23 +2997,33 @@
+         })
+     };
+     add(
+-        layout.menu_button(),
++        layout.top_menu_button(),
+         locale.label("game_scr", "menu"),
+         HudAction::Pause,
+         false,
+     );
+     add(
+-        layout.diplomacy_button(),
++        layout.top_diplomacy_button(),
+         locale.label("game_scr", "diplomacy"),
+         HudAction::Panel(Panel::Diplomacy),
+         state.panel == Some(Panel::Diplomacy),
+     );
+     add(
+-        layout.chat_button(),
++        layout.top_chat_button(),
+         locale.label("game_scr", "chat"),
+         HudAction::Chat,
+         matches!(state.panel, Some(Panel::Chat(_))),
+     );
++    // Tooltip regions remain tied to the exact rendered resource cells.
++    let iron=mission.iron.is_some();
++    let polish=crate::lang::current()==crate::lang::Language::Polish;
++    let labels=if polish {ECONOMY_LABELS_PL}else{ECONOMY_LABELS_EN};
++    for i in 0..if iron{6}else{5} {
++        let label=if i==(if iron{5}else{4}) {
++            if polish{"Populacja / limit"}else{"Population / limit"}
++        }else{labels[i]};
++        add(layout.top_resource_cell(i,iron),label.into(),HudAction::Inert,false);
++    }
+     if let Some(sim) = &mission.simulation {
+         let min = sim.clock_minutes();
+         add(
+@@ -4383,7 +4435,7 @@
+     }
+     let mut b = base;
+     let locale = &skin.locale;
+-    let counter_font = &classic.font12b;
++    let counter_font = &classic.font14b;
+     // The minimap sits beneath the HUD; modal artwork covers its intersection.
+     fill(&mut b, layout.minimap(), [0; 4]);
+ 
+@@ -4398,32 +4450,32 @@
+     // «population/limit» (0x480e31: "%d/%d", the limit being the smaller of
+     // the housing and the game's maximum).
+     let unlimited = crate::gameplay::unlimited(v.mission);
+-    let mut counters=layout.resources();
+-    if let Some(stock)=&v.mission.iron {
+-        let start=if layout.left{333}else{3};
+-        let cut=if layout.left{708}else{377};
+-        let end=if layout.left{800}else{460};
+-        let extra=if layout.left{94}else{95};
+-        let width=(if layout.left{layout.width}else{layout.width-294}).min(end+extra)-start;
+-        let scale=|x:i32|start+(x-start)*width/(end+extra-start);
+-        if width>0 && let Ok(strip)=b.crop(0,0,end as u32,29){
+-            for (x,w,to) in [(start,cut-start,start),(cut-extra,extra,cut),(cut,end-cut,cut+extra)]{
+-                blit(&mut b,&strip,Rect{x,y:0,w,h:29},Rect{x:scale(to),y:0,w:scale(to+w)-scale(to),h:29});
+-            }
+-            let iron_x=counters[3].x+extra;
+-            let icon=Rect{x:scale(iron_x-23),y:0,w:scale(iron_x)-scale(iron_x-23),h:22};
+-            blit(&mut b,&strip,Rect{x:counters[3].x-41,y:0,w:15,h:22},icon);
+-            if let Some((img,src))=classic.icon("iron"){blit(&mut b,img,src,icon);}
+-            let n=stock.balance.get(player.wrapping_sub(1) as usize).copied().unwrap_or(0);
+-            text(counter_font,&mut b,&n.to_string(),Rect{x:scale(iron_x),y:0,w:scale(iron_x+46)-scale(iron_x),h:18},TEXT,true);
+-            counters[4].x+=extra;
+-            for r in &mut counters{r.w=scale(r.x+r.w)-scale(r.x);r.x=scale(r.x);}
+-        }
+-    }
+-    for (r,index) in counters.into_iter().zip([0usize,3,2,1,4]){
+-        if index==4{text(counter_font,&mut b,&format!("{population}/{housing}"),r,TEXT,true);}
+-        else if unlimited{stock_dots(&mut b,r);}
+-        else{text(counter_font,&mut b,&resources[index].to_string(),r,TEXT,true);}
++    let iron=v.mission.iron.is_some();
++    let resource_art=if layout.left{&classic.left_tall}else{&classic.right_tall};
++    for i in 0..if iron{6}else{5} {
++        let (source,dest)=layout.top_resource_art(i,iron);
++        for (src,dst) in source.into_iter().zip(dest){
++            blit(&mut b,resource_art,src,dst);
++        }
++        let number=layout.top_resource_number(i,iron);
++        if iron && i==4 {
++            // Iron uses the original stone well, but replace its stone
++            // symbol using the neighboring blank art and actual ore sprite.
++            let r=layout.top_resource_cell(i,iron);
++            let blank=Rect{x:layout.resources()[3].x-41,y:0,w:15,h:22};
++            blit(&mut b,resource_art,blank,Rect{x:r.x+1,y:0,w:28,h:23});
++            if let Some((img,src))=classic.icon("iron"){
++                blit(&mut b,img,src,Rect{x:r.x+3,y:1,w:24,h:22});
++            }
++            let n=v.mission.iron.as_ref().and_then(|stock|stock.balance.get(player.wrapping_sub(1) as usize)).copied().unwrap_or(0);
++            text(counter_font,&mut b,&n.to_string(),number,TEXT,true);
++        }else if i==(if iron{5}else{4}) {
++            text(counter_font,&mut b,&format!("{population}/{housing}"),number,TEXT,true);
++        }else if unlimited {
++            stock_dots(&mut b,number);
++        }else{
++            text(counter_font,&mut b,&resources[[0usize,3,2,1][i]].to_string(),number,TEXT,true);
++        }
+     }
+     // The clock shows the hour the mission starts at (10:00, as the original).
+     blit(
+@@ -4450,7 +4502,7 @@
+         blit(&mut b, image, strip(image, 2, down as i32), button.rect);
+         if i == 0 {
+             text(
+-                &skin.small,
++                &classic.font14b,
+                 &mut b,
+                 &button.label,
+                 Rect {
+@@ -6453,7 +6505,7 @@
+ 
+ #[test]
+ fn multiplayer_worker_icons_are_larger_without_hud_overlap(){
+-    for (width,height) in [(800,600),(1067,600),(1280,720),(1366,737),(1366,738),(1024,768),(1920,1080)] {
++    for (width,height) in [(800,600),(1067,600),(1280,711),(1280,712),(1366,737),(1024,768),(1920,1080)] {
+         for left in [false,true] {
+             let layout=Layout{width,height,left};
+             let map=layout.play();
+@@ -6461,6 +6513,31 @@
+             let screen=Rect{x:0,y:0,w:width,h:height};
+             assert!(inside(grid,screen));
+             let overlap=|a:Rect,b:Rect|a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
++            let top=[layout.top_menu_button(),layout.top_diplomacy_button(),layout.top_chat_button()];
++            assert_eq!(top[0].w,144);
++            for (i,&button) in top.iter().enumerate(){
++                assert!(inside(button,Rect{x:0,y:0,w:width,h:30}));
++                assert!(!top[i+1..].iter().any(|&other|overlap(button,other)));
++            }
++            for iron in [false,true]{
++                let mut previous=None;
++                for i in 0..if iron{6}else{5}{
++                    let cell=layout.top_resource_cell(i,iron);
++                    assert!(inside(cell,Rect{x:0,y:0,w:width,h:30}));
++                    assert!(!top.iter().any(|&button|overlap(button,cell)));
++                    if let Some(last)=previous {assert!(!overlap(last,cell));}
++                    previous=Some(cell);
++                    let (src,dst)=layout.top_resource_art(i,iron);
++                    assert!(src.iter().all(|&part|part.w>0 && inside(part,Rect{x:0,y:0,w:1024,h:30})));
++                    assert!(dst.iter().all(|&part|part.w>0 && inside(part,cell)));
++                    assert_eq!(dst[0].x+dst[0].w,dst[1].x);
++                    assert_eq!(dst[1].x+dst[1].w,dst[2].x);
++                    assert_eq!(dst[2].x+dst[2].w,cell.x+cell.w);
++                    let number=layout.top_resource_number(i,iron);
++                    assert!(inside(number,dst[1]) && number.w>=36 && number.h>=23);
++                    if width>=1024{assert!(number.w>=70);}
++                }
++            }
+             for control in [layout.minimap(),layout.corner(),layout.selection(),layout.dialog()]
+                 .into_iter().chain(layout.arrows()).chain((0..COMMANDS_PER_PAGE).map(|i|layout.command(i))) {
+                 assert!(!overlap(grid,control),"{grid:?} vs {control:?}");
+@@ -6470,7 +6547,9 @@
+                 assert!(grid.y>=168 && grid.y+grid.h<=height-200);
+             }else{
+                 assert!(!overlap(grid,map));
+-                assert!(grid.y>=layout.command(7).y+layout.command(7).h);
++                let plate=layout.dialog();
++                assert_eq!((grid.x,grid.w),(plate.x,plate.w));
++                assert!(grid.y>=plate.y+plate.h && grid.y>=layout.command(7).y+layout.command(7).h);
+             }
+             for iron in [false,true] {
+                 let mut slots=Vec::new();
+@@ -6491,8 +6570,8 @@
+                 }
+                 for (i,&slot) in slots.iter().enumerate(){
+                     let (icon,number)=layout.activity_contents(slot);
+-                    assert_eq!((icon.w,icon.h),(30,30));
+-                    assert!(number.w>=32 && number.h>=30);
++                    assert_eq!((icon.w,icon.h),(24,24));
++                    assert!(number.w>=27 && number.h>=24);
+                     assert!(!overlap(icon,number));
+                     assert!(inside(icon,slot) && inside(number,slot) && inside(slot,grid));
+                     assert!(slots[i+1..].iter().all(|&other| !overlap(slot,other)));
