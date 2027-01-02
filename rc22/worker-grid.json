@@ -1,0 +1,12 @@
+[
+  {
+    "path": "src/hud.rs",
+    "before": "839881773291f456e7ac7a7b63f5dabb29ef7110184228c77dff45e38a4411d1",
+    "after": "9b34a1eecd78d8b92de7b621c7a7fbc9453b5c1375adafc6cf61e04db9de8c6e"
+  },
+  {
+    "path": "src/frontend/mission.rs",
+    "before": "34df6aded228da99fd2ab144c311511e83525f7560649a4d998bae4eff9abdb2",
+    "after": "a0e12b4b5ea98fd3bd9f402c35dc8a3d2ff1b7760fec356a218e60ef6771c85c"
+  }
+]

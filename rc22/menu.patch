@@ -1,0 +1,120 @@
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -2889,18 +2889,18 @@
+                 }
+             }
+             Screen::Single => {
+-                c.add(r(299,473,235,25),"Single Player - wyniki".into(),Action::RandomSize(90),Style::Button("S_SINGLEPLAYER/BTN"));
+-                for (key, y, to) in [
+-                    ("campaign", 141, Screen::Campaign),
+-                    ("custom", 233, Screen::Missions),
+-                    ("random", 329, Screen::Random),
+-                    ("load", 425, Screen::Load),
+-                    ("back", 521, Screen::Main),
+-                ] {
++                for (i, (key, action)) in [
++                    ("campaign", Action::Open(Screen::Campaign)),
++                    ("custom", Action::Open(Screen::Missions)),
++                    ("random", Action::Open(Screen::Random)),
++                    ("load", Action::Open(Screen::Load)),
++                    ("", Action::RandomSize(90)),
++                    ("back", Action::Open(Screen::Main)),
++                ].into_iter().enumerate() {
+                     c.add(
+-                        r(299, y, 235, 25),
+-                        locale.label("singlescr", key),
+-                        Action::Open(to),
++                        r(299, SINGLE_MENU_ROWS[i] as i32, 235, 25),
++                        if key.is_empty() { "Wyniki".into() } else { locale.label("singlescr", key) },
++                        action,
+                         Style::Button("S_SINGLEPLAYER/BTN"),
+                     );
+                 }
+@@ -4008,6 +4008,38 @@
+     .enabled = enabled;
+ }
+ 
++// Preserve the original decorative frames, including a sixth identical frame
++// for results. Only the original menu column is rearranged, not the artwork.
++const SINGLE_MENU_ROWS: [usize; 6] = [141, 217, 293, 369, 445, 521];
++fn single_menu_background(original: &Bitmap) -> Bitmap {
++    let mut result = original.clone();
++    let old_rows = [141usize,233,329,425,425,521];
++    let top = 14usize;
++    let bottom = 35usize;
++    for y in SINGLE_MENU_ROWS[0]-top..SINGLE_MENU_ROWS[5]+bottom {
++        let row = SINGLE_MENU_ROWS.iter().rposition(|&v| y>=v-top).unwrap_or(0);
++        let rel = y + top - SINGLE_MENU_ROWS[row];
++        let sy = if rel < top+bottom {
++            old_rows[row]-top+rel
++        } else {
++            // Compress only the clean stone between frames; never scale a frame.
++            let start=old_rows[row]+bottom;
++            let end=if old_rows[row+1]==old_rows[row] { 521-top } else { old_rows[row+1]-top };
++            let gap=SINGLE_MENU_ROWS[row+1]-SINGLE_MENU_ROWS[row]-top-bottom;
++            start+(rel-top-bottom)*(end-start)/gap
++        };
++        for x in 275usize..559 {
++            let a = ((x-275).min(558-x).min(9)) as u16;
++            let from=(sy*800+x)*4;
++            let to=(y*800+x)*4;
++            for k in 0..3 {
++                result.rgba[to+k]=((original.rgba[from+k] as u16*a + original.rgba[to+k] as u16*(9-a)+4)/9) as u8;
++            }
++        }
++    }
++    result
++}
++
+ pub struct MenuSkin {
+     pub locale: Ini,
+     pub title_font: BitmapFont,
+@@ -4109,6 +4141,7 @@
+         }
+         // Marble without painted controls, for the settings.
+         let single = &art["S_SINGLEPLAYER"];
++        let single_six = single_menu_background(single);
+         let mut clean = single.clone();
+         for y in 120..600usize {
+             clean.rgba[y * 800 * 4..(y + 1) * 800 * 4]
+@@ -4119,6 +4152,7 @@
+         let groove = settings::groove_art(&art["D_OPTIONS"])?;
+         art.insert("SETTINGS/GROOVE".into(), groove);
+         art.insert("CLEAN".into(), clean);
++        art.insert("S_SINGLEPLAYER_SIX".into(), single_six);
+         let faces=Bitmap::decode_png(include_bytes!("portraits174.png"))?;
+         for (i,row) in [16u32,12,18,11].into_iter().enumerate(){
+             art.insert(format!("PROFILE{i}"),faces.crop(0,48*row,48,48)?);
+@@ -4185,7 +4219,7 @@
+         }
+         Some(match menu.screen {
+             Screen::Main | Screen::Quit | Screen::Multiplayer => "S_MAIN",
+-            Screen::Single | Screen::Load => "S_SINGLEPLAYER",
++            Screen::Single | Screen::Load => "S_SINGLEPLAYER_SIX",
+             Screen::Campaign => "S_CAMPAIGN",
+             Screen::Missions => "S_SINGLECHOOSEMAP",
+             Screen::Setup => "S_SINGLESETUP",
+@@ -5173,6 +5207,23 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn single_results_has_six_equal_original_frames() {
++        use super::*;
++        let mut source=Bitmap{width:800,height:600,rgba:vec![0;800*600*4]};
++        for (i,p) in source.rgba.chunks_exact_mut(4).enumerate() {
++            let y=i/800; let x=i%800;
++            p.copy_from_slice(&[(y%251) as u8,(x%251) as u8,17,255]);
++        }
++        let out=single_menu_background(&source);
++        assert_eq!(SINGLE_MENU_ROWS.windows(2).map(|p|p[1]-p[0]).collect::<Vec<_>>(),vec![76;5]);
++        for (new,old) in SINGLE_MENU_ROWS.into_iter().zip([141,233,329,425,425,521]) {
++            for dy in 0..49 { let n=(new-14+dy)*800*4+289*4; let o=(old-14+dy)*800*4+289*4;
++                assert_eq!(&out.rgba[n..n+255*4],&source.rgba[o..o+255*4]); }
++        }
++        for y in 0..600 {for x in [0,274,559,799] {let p=(y*800+x)*4;assert_eq!(&out.rgba[p..p+4],&source.rgba[p..p+4]);}}
++    }
++
+     #[test]
+     fn the_missions_reached_are_kept_sealed_and_read_from_the_plain_file_of_before() {
+         let reached: std::collections::BTreeSet<String> = [

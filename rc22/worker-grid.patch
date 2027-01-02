@@ -1,0 +1,255 @@
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -1009,22 +1009,38 @@
+             48,
+         )
+     }
+-    // Two compact summary rows below the command grid, clear of the last
+-    // 48-pixel command icon (ends at y554), on either panel side.
+-    fn economy_slot(self, i: usize, iron: bool) -> Rect {
+-        // Resource icons are 16×16, rather than the tiny 12×12 in RC2.
+-        // Use the available side-panel width without shrinking the number
+-        // area or touching the command grid and second summary row.
+-        let w = if iron {29} else {36};
+-        self.rect((if self.left {2} else {653}) + i as i32*w, 555, w, 19)
+-    }
+-    fn economy_contents(self, i: usize, iron: bool) -> (Rect, Rect) {
+-        let r = self.economy_slot(i, iron);
+-        (Rect{x:r.x+1,y:r.y+1,w:16,h:16},
+-         Rect{x:r.x+17,y:r.y+1,w:r.w-17,h:r.h-2})
++    // Two vertical columns, not two horizontal rows: resources on the
++    // left, current activity on the right. Preserve the original portrait,
++    // minimap, arrows and eight 48px command buttons at every scale.
++    fn activity_is_overlay(self) -> bool {
++        self.height < 738
++    }
++    fn activity_grid(self) -> Rect {
++        let map = self.play();
++        // Five 34px rows cannot fit in the original 600px stone panel below
++        // the commands (ends at y554). At short logical heights, attach an
++        // auxiliary pane next to the panel, away from chat and bottom status.
++        // At taller heights the grid fits entirely on the original stone.
++        let (x,y) = if self.activity_is_overlay() {
++            (if self.left { map.x } else { map.x + map.w - 144 }, 168)
++        } else {
++            (if self.left { 3 } else { self.width - 147 }, 558)
++        };
++        Rect{x,y,w:144,h:178}
++    }
++    fn activity_cell(self, row: usize, col: i32) -> Rect {
++        let r = self.activity_grid();
++        Rect{x:r.x+3+col*70,y:r.y+2+row as i32*35,w:68,h:34}
++    }
++    fn economy_slot(self, i: usize, _iron: bool) -> Rect {
++        self.activity_cell(i,0)
+     }
+     fn activity_slot(self, i: usize) -> Rect {
+-        self.rect((if self.left {9} else {671}) + i as i32*32, 575, 31, 21)
++        self.activity_cell(i,1)
++    }
++    fn activity_contents(self, r: Rect) -> (Rect, Rect) {
++        (Rect{x:r.x+2,y:r.y+2,w:30,h:30},
++         Rect{x:r.x+34,y:r.y+2,w:r.w-36,h:r.h-4})
+     }
+     fn menu_button(self) -> Rect {
+         if self.left {
+@@ -3196,7 +3212,7 @@
+             false,
+         );
+     }
+-    if mission.simulation.is_some() && state.frame()==MapFrame::Panels && !crate::online::watching21() {
++    if activity_visible(state, layout, mission) {
+         let summary=activity_summary(mission,library,locale);
+         let polish=crate::lang::current()==crate::lang::Language::Polish;
+         let iron=mission.iron.is_some();
+@@ -3560,6 +3576,18 @@
+         })
+ }
+ 
++/// The short-height auxiliary grid must not consume map clicks when absent.
++fn activity_visible(state: &HudState, layout: Layout, mission: &MissionWorld) -> bool {
++    mission.simulation.is_some() && state.frame()==MapFrame::Panels && !crate::online::watching21()
++        && (!layout.activity_is_overlay() || state.panel.is_none())
++}
++/// Block both left and right map input over the visible auxiliary pane,
++/// including its frame, inter-cell gaps and the unoccupied last activity cell.
++pub fn blocks_map_with_activity(state: &HudState, p: [f32; 2], layout: Layout, mission: &MissionWorld) -> bool {
++    blocks_map(state,p,layout) || activity_visible(state,layout,mission)
++        && layout.activity_grid().has(p[0],p[1])
++}
++
+ /// Black of `alpha` laid over what `r` holds: pictures under it darken,
+ /// transparent pixels take the black, so the map below shows through.
+ fn shade(out: &mut Bitmap, r: Rect, alpha: u8) {
+@@ -4302,18 +4330,27 @@
+ /// Compact summary, made out of original resource/command art and a
+ /// gold-brown bevel. No effect on camera or synchronized game state.
+ fn draw_activity(classic:&HudSkin,b:&mut Bitmap,v:&HudView,layout:Layout,locale:&Ini){
+-    if v.mission.simulation.is_none() || crate::online::watching21(){return;}
++    if !activity_visible(v.state,layout,v.mission){return;}
++    let grid=layout.activity_grid();
++    // Use the same dark stone/gold-brown framing; an attached pane needs a
++    // solid backing so terrain does not compete with the larger glyphs.
++    if layout.activity_is_overlay(){
++        fill(b,grid,[35,29,23,245]);
++    }else{
++        shade(b,grid,72);
++    }
++    frame(b,grid,[103,88,61,255]);
+     let summary=activity_summary(v.mission,v.library,locale);
+     let iron=v.mission.iron.is_some();
+     for i in 0..if iron{5}else{4} {
+         let r=layout.economy_slot(i,iron);
+         shade(b,r,80);
+         frame(b,r,[103,88,61,255]);
+-        let (icon, number)=layout.economy_contents(i,iron);
++        let (icon, number)=layout.activity_contents(r);
+         if let Some((image,src))=classic.icon(ECONOMY_KEYS[i]){
+             blit(b,image,src,icon);
+         }
+-        text(&classic.font,b,&summary.workers[ECONOMY_ORDER[i]].to_string(),number,WHITE,true);
++        text(&classic.font12b,b,&summary.workers[ECONOMY_ORDER[i]].to_string(),number,WHITE,true);
+     }
+     for (i,(order,fallback,count)) in [
+         ("nextidle","I",summary.idle),
+@@ -4324,7 +4361,7 @@
+         let r=layout.activity_slot(i);
+         shade(b,r,80);
+         frame(b,r,if i==0 && count>0{[218,173,96,255]}else{[103,88,61,255]});
+-        let art=Rect{x:r.x+1,y:r.y+2,w:16,h:16};
++        let (art,number)=layout.activity_contents(r);
+         let icons=classic.commands.height as i32/48;
+         let index=classic.orders.get(order,"img").and_then(|v|v.trim().parse::<i32>().ok())
+             .filter(|&n|(0..icons).contains(&n));
+@@ -4333,7 +4370,7 @@
+         }else{
+             text(&classic.font12b,b,fallback,art,TEXT,true);
+         }
+-        text(&classic.font,b,&count.to_string(),Rect{x:r.x+17,y:r.y+1,w:r.w-17,h:r.h-2},WHITE,true);
++        text(&classic.font12b,b,&count.to_string(),number,WHITE,true);
+     }
+ }
+ /// Draws the dynamic interface over `base`, a cached [`HudSkin::background`]
+@@ -6392,11 +6429,23 @@
+     assert_eq!(summary.active,[1,1,1]);
+     assert_eq!(summary.idle,1);
+     assert_eq!(idle_workers(&m),vec![3]);
+-    for left in [false,true]{
+-        let layout=Layout{width:800,height:600,left};
+-        for r in (0..5).map(|i|layout.economy_slot(i,true)).chain((0..4).map(|i|layout.activity_slot(i))){
+-            assert!(r.x>=0&&r.x+r.w<=800&&r.y>=554&&r.y+r.h<=600);
+-            assert!(!layout.play().has((r.x+r.w/2)as f32,(r.y+r.h/2)as f32));
++    for (width,height) in [(800,600),(1024,768),(1920,1080)] {
++        for left in [false,true]{
++            let layout=Layout{width,height,left};
++            let state=HudState::default();
++            let grid=layout.activity_grid();
++            let at=[(grid.x+grid.w/2) as f32,(grid.y+grid.h/2) as f32];
++            assert!(blocks_map_with_activity(&state,at,layout,&m));
++            for r in (0..5).map(|i|layout.economy_slot(i,true)).chain((0..4).map(|i|layout.activity_slot(i))){
++                assert!(inside(r,grid));
++                assert!(blocks_map_with_activity(&state,[(r.x+r.w/2)as f32,(r.y+r.h/2)as f32],layout,&m));
++            }
++            if layout.activity_is_overlay(){
++                assert!(layout.play().has(at[0],at[1]));
++                assert!(!blocks_map_with_activity(&state,at,layout,&MissionWorld::default()));
++                let whole=HudState{full_map:true,..Default::default()};
++                assert!(!blocks_map_with_activity(&whole,at,layout,&m));
++            }
+         }
+     }
+ }
+@@ -6404,31 +6453,51 @@
+ 
+ #[test]
+ fn multiplayer_worker_icons_are_larger_without_hud_overlap(){
+-    for (width,height) in [(800,600),(1024,768),(1920,1080)] {
++    for (width,height) in [(800,600),(1067,600),(1280,720),(1366,737),(1366,738),(1024,768),(1920,1080)] {
+         for left in [false,true] {
+             let layout=Layout{width,height,left};
+             let map=layout.play();
+-            let command=layout.command(7);
+-            let activity=layout.activity_slot(0);
++            let grid=layout.activity_grid();
++            let screen=Rect{x:0,y:0,w:width,h:height};
++            assert!(inside(grid,screen));
++            let overlap=|a:Rect,b:Rect|a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
++            for control in [layout.minimap(),layout.corner(),layout.selection(),layout.dialog()]
++                .into_iter().chain(layout.arrows()).chain((0..COMMANDS_PER_PAGE).map(|i|layout.command(i))) {
++                assert!(!overlap(grid,control),"{grid:?} vs {control:?}");
++            }
++            if layout.activity_is_overlay(){
++                assert!(inside(grid,map));
++                assert!(grid.y>=168 && grid.y+grid.h<=height-200);
++            }else{
++                assert!(!overlap(grid,map));
++                assert!(grid.y>=layout.command(7).y+layout.command(7).h);
++            }
+             for iron in [false,true] {
+-                let mut right=0;
++                let mut slots=Vec::new();
+                 for i in 0..if iron{5}else{4} {
+-                    let slot=layout.economy_slot(i,iron);
+-                    let (icon,number)=layout.economy_contents(i,iron);
+-                    assert_eq!((icon.w,icon.h),(16,16)); // RC2 used 12×12.
+-                    assert!(number.w>=if iron{12}else{18}); // no narrower than RC2.
+-                    assert_eq!(icon.x+icon.w,number.x);
+-                    assert!(icon.x>=slot.x && icon.y>=slot.y);
+-                    assert!(number.x+number.w<=slot.x+slot.w);
+-                    assert!(icon.y+icon.h<=slot.y+slot.h && number.y+number.h<=slot.y+slot.h);
+-                    assert!(slot.x>=right && slot.x+slot.w<=width);
+-                    right=slot.x+slot.w;
+-                    assert!(slot.y>=command.y+command.h && slot.y+slot.h<=activity.y);
+-                    assert!(slot.y+slot.h<=height);
+-                    assert!(if left {slot.x+slot.w<=map.x} else {slot.x>=map.x+map.w});
++                    slots.push(layout.economy_slot(i,iron));
+                 }
+-            }
+-            assert_eq!((activity.y,activity.w,activity.h),(575,31,21));
+-        }
+-    }
+-}
++                for i in 0..4{
++                    let activity=layout.activity_slot(i);
++                    let economy=layout.economy_slot(i,iron);
++                    assert_eq!(activity.y,economy.y);
++                    assert!(activity.x>economy.x+economy.w);
++                    if i>0{
++                        assert!(activity.y>layout.activity_slot(i-1).y);
++                        assert_eq!(activity.x,layout.activity_slot(i-1).x);
++                        assert_eq!(economy.x,layout.economy_slot(i-1,iron).x);
++                    }
++                    slots.push(activity);
++                }
++                for (i,&slot) in slots.iter().enumerate(){
++                    let (icon,number)=layout.activity_contents(slot);
++                    assert_eq!((icon.w,icon.h),(30,30));
++                    assert!(number.w>=32 && number.h>=30);
++                    assert!(!overlap(icon,number));
++                    assert!(inside(icon,slot) && inside(number,slot) && inside(slot,grid));
++                    assert!(slots[i+1..].iter().all(|&other| !overlap(slot,other)));
++                }
++            }
++        }
++    }
++}
+--- a/src/frontend/mission.rs
++++ b/src/frontend/mission.rs
+@@ -1450,7 +1450,7 @@
+             menu.dirty = true;
+         }
+     }
+-    let over_map = point.is_some_and(|p| !hud::blocks_map(&ui.hud, [p.x, p.y], layout));
++    let over_map = point.is_some_and(|p| !hud::blocks_map_with_activity(&ui.hud, [p.x, p.y], layout, &scene.mission));
+ 
+     // A conversation bubble follows the right button (0x4c08bc, 0x4c0949,
+     // 0x4c092a); the topmost one under the pointer is taken.
+@@ -2139,7 +2139,7 @@
+             && ui.hud_scroll_grab.is_none()
+             && let Some(p) = press_hud
+             && !minimap.has(p.x, p.y)
+-            && !hud::blocks_map(&ui.hud, [p.x, p.y], layout)
++            && !hud::blocks_map_with_activity(&ui.hud, [p.x, p.y], layout, &scene.mission)
+         {
+             ui.select_start = press.map(|p| view.world(surface, p));
+             ui.click_start = press.map(|p| (p, Instant::now()));
