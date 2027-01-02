@@ -1,0 +1,72 @@
+--- a/src/hud.rs
++++ b/src/hud.rs
+@@ -1012,8 +1012,16 @@
+     // Two compact summary rows below the command grid, clear of the last
+     // 48-pixel command icon (ends at y554), on either panel side.
+     fn economy_slot(self, i: usize, iron: bool) -> Rect {
+-        let w = if iron {26} else {32};
+-        self.rect((if self.left {9} else {671}) + i as i32*w, 558, w-1, 16)
++        // Resource icons are 16×16, rather than the tiny 12×12 in RC2.
++        // Use the available side-panel width without shrinking the number
++        // area or touching the command grid and second summary row.
++        let w = if iron {29} else {36};
++        self.rect((if self.left {2} else {653}) + i as i32*w, 555, w, 19)
++    }
++    fn economy_contents(self, i: usize, iron: bool) -> (Rect, Rect) {
++        let r = self.economy_slot(i, iron);
++        (Rect{x:r.x+1,y:r.y+1,w:16,h:16},
++         Rect{x:r.x+17,y:r.y+1,w:r.w-17,h:r.h-2})
+     }
+     fn activity_slot(self, i: usize) -> Rect {
+         self.rect((if self.left {9} else {671}) + i as i32*32, 575, 31, 21)
+@@ -4301,11 +4309,11 @@
+         let r=layout.economy_slot(i,iron);
+         shade(b,r,80);
+         frame(b,r,[103,88,61,255]);
++        let (icon, number)=layout.economy_contents(i,iron);
+         if let Some((image,src))=classic.icon(ECONOMY_KEYS[i]){
+-            blit(b,image,src,Rect{x:r.x+1,y:r.y+2,w:12,h:12});
++            blit(b,image,src,icon);
+         }
+-        text(&classic.font,b,&summary.workers[ECONOMY_ORDER[i]].to_string(),
+-            Rect{x:r.x+13,y:r.y+1,w:r.w-13,h:r.h-2},WHITE,true);
++        text(&classic.font,b,&summary.workers[ECONOMY_ORDER[i]].to_string(),number,WHITE,true);
+     }
+     for (i,(order,fallback,count)) in [
+         ("nextidle","I",summary.idle),
+@@ -6392,3 +6400,35 @@
+         }
+     }
+ }
++
++
++#[test]
++fn multiplayer_worker_icons_are_larger_without_hud_overlap(){
++    for (width,height) in [(800,600),(1024,768),(1920,1080)] {
++        for left in [false,true] {
++            let layout=Layout{width,height,left};
++            let map=layout.play();
++            let command=layout.command(7);
++            let activity=layout.activity_slot(0);
++            for iron in [false,true] {
++                let mut right=0;
++                for i in 0..if iron{5}else{4} {
++                    let slot=layout.economy_slot(i,iron);
++                    let (icon,number)=layout.economy_contents(i,iron);
++                    assert_eq!((icon.w,icon.h),(16,16)); // RC2 used 12×12.
++                    assert!(number.w>=if iron{12}else{18}); // no narrower than RC2.
++                    assert_eq!(icon.x+icon.w,number.x);
++                    assert!(icon.x>=slot.x && icon.y>=slot.y);
++                    assert!(number.x+number.w<=slot.x+slot.w);
++                    assert!(icon.y+icon.h<=slot.y+slot.h && number.y+number.h<=slot.y+slot.h);
++                    assert!(slot.x>=right && slot.x+slot.w<=width);
++                    right=slot.x+slot.w;
++                    assert!(slot.y>=command.y+command.h && slot.y+slot.h<=activity.y);
++                    assert!(slot.y+slot.h<=height);
++                    assert!(if left {slot.x+slot.w<=map.x} else {slot.x>=map.x+map.w});
++                }
++            }
++            assert_eq!((activity.y,activity.w,activity.h),(575,31,21));
++        }
++    }
++}

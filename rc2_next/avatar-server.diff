@@ -1,0 +1,241 @@
+--- a/Online03/accounts.go
++++ b/Online03/accounts.go
+@@ -17,9 +17,9 @@
+  "unicode/utf8"
+ )
+ 
+-type login struct {Build string; Profile uint16; Config *config30;Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target,Attempt string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
++type login struct {AvatarImage string; AvatarNames []string; Build string; Profile uint16; Config *config30;Side,Ping int;Bytes int; verified bool; fingerprint string; Match,Target,Attempt string; Kind int; Run Run12; Email,Code,Session,Action, Nick, Password, Mode, Room string; Size,Team,Civ int}
+ type score struct {Nick string; Elo,W,L int; Title string; Points int;Counts [4]int}
+-type account struct {Friends,Blocked []string;Avatar int;Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
++type account struct {Friends,Blocked []string;Avatar int; AvatarJPEG string `json:",omitempty"`; Chronicle;  Email string; BanUntil int64; Leaves int; Salt,Key []byte; Score score }
+ type entry struct {color int;p *player; id string; civ,team int; paired chan struct{}; attempt42 string}
+ type hub struct {
+  hall []string
+--- a/Online03/lobby10.go
++++ b/Online03/lobby10.go
+@@ -25,22 +25,25 @@
+  p:=&player{c,bufio.NewReaderSize(c,131072),make(chan []byte,128),make(chan struct{}),make(chan struct{})}
+  c.SetDeadline(time.Now().Add(10*time.Second))
+  b,e:=p.r.ReadSlice('\n')
+- if e!=nil||len(b)>2048{p.close();return}
++ if e!=nil||len(b)>avatarFrameLimit{p.close();return}
+  var v []json.RawMessage
+  var op string
+- if json.Unmarshal(b,&v)==nil&&len(v)>=1&&json.Unmarshal(v[0],&op)==nil&&op=="resume09"{
++ if len(b)<=2048&&json.Unmarshal(b,&v)==nil&&len(v)>=1&&json.Unmarshal(v[0],&op)==nil&&op=="resume09"{
+   if !resumeCompatible42(v){p.send([]int{-42});p.close();return}
+   resume09(p,v[:3]);return
+  }
+  var a login
+  ip,_,_:=net.SplitHostPort(c.RemoteAddr().String())
+  if json.Unmarshal(b,&a)!=nil{reject(p);return}
++ // Only the bounded JPEG upload may exceed the original control-message limit.
++ if len(b)>2048&&a.Action!="avatar_put"{reject(p);return}
++ if (a.Action=="avatar_get"||a.Action=="avatar_put"||a.Action=="avatar_clear")&&a.Session==""{reject(p);return}
+  if !compatible42(a){p.send([]int{-42});p.close();return}
+  a.Email=strings.ToLower(strings.TrimSpace(a.Email))
+  if a.Action=="capabilities"{
+   h.Lock();ok:=h.allow("public:"+ip,180);h.Unlock()
+   if !ok{reject(p);return}
+-  p.send(map[string]bool{"Enrollment":enrollmentReady()});p.close();return
++  p.send(map[string]bool{"Enrollment":enrollmentReady(),"Avatars":true});p.close();return
+  }
+  if (a.Action=="verify"||a.Action=="forgot"||a.Action=="register"||a.Action=="reset")&&!enrollmentReady(){
+   reject(p);return
+@@ -66,6 +69,9 @@
+  case "tv21":p.send(h.list21(id,a));p.close();return
+  case "spectate":h.view21(id,a,p);return
+  case "watch":h.watch16(id,a,p);return
++ case "avatar_get","avatar_put","avatar_clear":
++  c.SetDeadline(time.Now().Add(10*time.Second))
++  p.send(h.avatarRPC(id,a,ip));p.close();return
+  case "stats","history","contacts","friend","ignore","portrait":
+   p.send(h.profile16(id,a));p.close();return
+  case "submit":
+--- a/Online03/enrollment_open_test.go
++++ b/Online03/enrollment_open_test.go
+@@ -38,24 +38,24 @@
+  t.Setenv("OT_SMTP_PASSWORD","fixture-only")
+  t.Setenv("OT_SMTP_CA","")
+  caps:=login{Action:"capabilities"}
+- expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false,"Avatars":true})
+  for _,action:=range []string{"verify","forgot","register","reset"}{
+   expectAccount(t,accountRPC(t,login{Action:action,Nick:"Fixture",Email:"a@example.test",Password:"fixture-only-password"}),[]any{float64(-3)})
+  }
+  t.Setenv("OT_OPEN_ENROLLMENT","1")
+- expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":true})
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":true,"Avatars":true})
+  t.Setenv("OT_SMTP_PASSWORD","")
+- expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false,"Avatars":true})
+  t.Setenv("OT_SMTP_PASSWORD","fixture-only")
+  t.Setenv("OT_SMTP_CA",filepath.Join(t.TempDir(),"missing"))
+- expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false})
++ expectAccount(t,accountRPC(t,caps),map[string]any{"Enrollment":false,"Avatars":true})
+ }
+ func TestOpenEnrollmentSyntheticLifecycle(t *testing.T){
+  dir:=t.TempDir();t.Chdir(dir)
+  if e:=initDB(filepath.Join(dir,"accounts.json"));e!=nil{t.Fatal(e)}
+  old:=localMail;localMail=true;defer func(){localMail=old}()
+  t.Setenv("OT_OPEN_ENROLLMENT","")
+- expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":true})
++ expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":true,"Avatars":true})
+  a:=login{Action:"register",Nick:"Fixture",Email:"fixture@example.test",Password:"fixture-only-password",Code:"00000000"}
+  expectAccount(t,accountRPC(t,a),[]any{float64(-3)})
+  if len(db.users)!=0{t.Fatal("unverified account created")}
+@@ -86,6 +86,6 @@
+  if _,ok:=accountRPC(t,a).(map[string]any)["Session"];!ok{t.Fatal("new password failed")}
+  if _,ok:=db.sessions[token];ok{t.Fatal("old session survived reset")}
+  localMail=false
+- expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":false})
++ expectAccount(t,accountRPC(t,login{Action:"capabilities"}),map[string]any{"Enrollment":false,"Avatars":true})
+  if _,ok:=accountRPC(t,a).(map[string]any)["Session"];!ok{t.Fatal("login stopped when enrollment closed")}
+ }
+--- a/Online03/profile16.go
++++ b/Online03/profile16.go
+@@ -42,7 +42,7 @@
+  case "contacts":
+   for i,list:=range [][]string{u.Friends,u.Blocked}{for _,peer:=range list{out=append(out,map[string]any{"Nick":h.users[peer].Score.Nick,"Blocked":i==1})}}
+   return out
+- case "portrait":u.Avatar=(u.Avatar+1)%4
++ case "portrait":u.Avatar=(u.Avatar+1)%4;u.AvatarJPEG=""
+  default:
+   target:=strings.ToLower(a.Target)
+   if _,ok:=h.users[target];!ok||target==id{return msg("Nie znaleziono gracza")}
+--- /dev/null
++++ b/Online03/avatar43.go
+@@ -0,0 +1,62 @@
++package main
++
++import (
++ "bytes"
++ "encoding/base64"
++ "image/jpeg"
++ "strings"
++)
++
++// Only 96x96 JPEG is accepted from clients; re-encode on the server to
++// discard metadata, trailing payload and any original filename/content.
++const avatarPixels=96
++const avatarInputLimit=16*1024
++const avatarEncodedLimit=((avatarInputLimit+2)/3)*4
++const avatarFrameLimit=avatarEncodedLimit+2048
++const avatarBatchLimit=12
++
++func cleanAvatar(s string)(string,bool){
++ if len(s)==0||len(s)>avatarEncodedLimit{return "",false}
++ b,e:=base64.StdEncoding.Strict().DecodeString(s)
++ if e!=nil||len(b)>avatarInputLimit{return "",false}
++ r:=bytes.NewReader(b)
++ c,e:=jpeg.DecodeConfig(r)
++ if e!=nil||c.Width!=avatarPixels||c.Height!=avatarPixels{return "",false}
++ pic,e:=jpeg.Decode(bytes.NewReader(b))
++ if e!=nil{return "",false}
++ var out bytes.Buffer
++ if jpeg.Encode(&out,pic,&jpeg.Options{Quality:82})!=nil||out.Len()>avatarInputLimit{return "",false}
++ return base64.StdEncoding.EncodeToString(out.Bytes()),true
++}
++type avatarResult struct { OK bool; Message string; Images map[string]string `json:",omitempty"`; Presets map[string]int `json:",omitempty"` }
++func(h *hub)avatarRPC(id string,a login,ip string)avatarResult{
++ // Authenticated and rate-limited independently from other portal traffic.
++ h.Lock()
++ allowed:=false
++ if a.Action=="avatar_get"{allowed=h.allow("avread:"+id,60)&&h.allow("avreadip:"+ip,240)}else{allowed=h.allow("avwrite:"+id,5)&&h.allow("avwriteip:"+ip,20)}
++ h.Unlock()
++ if !allowed{return avatarResult{Message:"Zbyt wiele operacji na awatarach. Spróbuj za minutę."}}
++ if a.Action=="avatar_get"{
++  if len(a.AvatarNames)==0||len(a.AvatarNames)>avatarBatchLimit{return avatarResult{Message:"Nieprawidłowa lista graczy."}}
++  images:=map[string]string{}; presets:=map[string]int{}
++  h.Lock();defer h.Unlock()
++  for _,name:=range a.AvatarNames{
++   if !nickRE.MatchString(name){continue}
++   nick:=strings.ToLower(name)
++   // Return only sanitized thumbnails; never return account structs.
++   if u,ok:=h.users[nick];ok&&len(u.AvatarJPEG)<=avatarEncodedLimit{images[nick]=u.AvatarJPEG;presets[nick]=max(0,min(3,u.Avatar))}
++  }
++  return avatarResult{OK:true,Images:images,Presets:presets}
++ }
++ pic:=""
++ if a.Action=="avatar_put"{
++  var ok bool
++  pic,ok=cleanAvatar(a.AvatarImage)
++  if !ok{return avatarResult{Message:"Nieprawidłowy obraz. Wybierz inny plik JPG lub PNG."}}
++ }
++ h.Lock();defer h.Unlock()
++ old,ok:=h.users[id];if !ok{return avatarResult{Message:"Brak konta."}}
++ u:=old;u.AvatarJPEG=pic;h.users[id]=u
++ if !h.save(){h.users[id]=old;return avatarResult{Message:"Nie udało się zapisać obrazu."}}
++ return avatarResult{OK:true,Message:"Zapisano awatar."}
++}
+--- /dev/null
++++ b/Online03/avatar43_test.go
+@@ -0,0 +1,67 @@
++package main
++
++import(
++ "bytes"
++ "encoding/base64"
++ "encoding/json"
++ "image"
++ "image/color"
++ "image/jpeg"
++ "os"
++ "path/filepath"
++ "strings"
++ "testing"
++ "time"
++)
++func avatarFixture(t *testing.T,w,h int)string{
++ t.Helper()
++ pic:=image.NewRGBA(image.Rect(0,0,w,h))
++ for y:=0;y<h;y++{for x:=0;x<w;x++{pic.Set(x,y,color.RGBA{uint8(x*37+y),uint8(y*51+x),uint8(x*y),255})}}
++ var b bytes.Buffer
++ if e:=jpeg.Encode(&b,pic,&jpeg.Options{Quality:90});e!=nil{t.Fatal(e)}
++ b.WriteString("SENSITIVE-EXIF-TRAILER")
++ return base64.StdEncoding.EncodeToString(b.Bytes())
++}
++func TestAvatar43BoundedSanitize(t *testing.T){
++ for _,bad:=range []string{"https://example.test/evil.svg","<svg onload='alert(1)'/>",strings.Repeat("x",avatarEncodedLimit+1),avatarFixture(t,512,512),avatarFixture(t,96,12)}{
++  if _,ok:=cleanAvatar(bad);ok{t.Fatal("accepted invalid image")}
++ }
++ out,ok:=cleanAvatar(avatarFixture(t,96,96));if !ok{t.Fatal("valid avatar rejected")}
++ b,e:=base64.StdEncoding.DecodeString(out);if e!=nil{t.Fatal(e)}
++ if bytes.Contains(b,[]byte("SENSITIVE")){t.Fatal("metadata/trailing payload survived")}
++ c,e:=jpeg.DecodeConfig(bytes.NewReader(b));if e!=nil||c.Width!=96||c.Height!=96{t.Fatal(c,e)}
++ if len(b)>avatarInputLimit{t.Fatal("oversized sanitized jpeg")}
++}
++func TestAvatar43MigrationRPC(t *testing.T){
++ dbpath:=filepath.Join(t.TempDir(),"accounts.json")
++ oldJSON:=`{"alice":{"Email":"alice@example.test","Salt":"AA==","Key":"AQ==","Score":{"Nick":"Alice","Elo":1000},"Avatar":2},"bob":{"Email":"bob@example.test","Score":{"Nick":"Bob","Elo":1000}}}`
++ if e:=os.WriteFile(dbpath,[]byte(oldJSON),0600);e!=nil{t.Fatal(e)}
++ if e:=initDB(dbpath);e!=nil{t.Fatal(e)}
++ if db.users["alice"].AvatarJPEG!=""||db.users["alice"].Avatar!=2{t.Fatal("old DB failed")}
++ db.sessions["alice-test"]=session11{"alice",time.Now().Add(time.Hour)}
++ db.sessions["bob-test"]=session11{"bob",time.Now().Add(time.Hour)}
++ // Cross-account upload cannot overwrite Bob; target is ignored.
++ upload:=login{Action:"avatar_put",Nick:"Alice",Session:"alice-test",Target:"Bob",AvatarImage:avatarFixture(t,96,96)}
++ b,_:=json.Marshal(upload);if len(b)<=2048{t.Fatal("test should exercise expanded upload limit")}
++ expectAccount(t,accountRPC(t,login{Action:"avatar_put",Nick:"Alice",AvatarImage:upload.AvatarImage}),[]any{float64(-3)})
++ forged:=upload;forged.Nick="Bob"
++ expectAccount(t,accountRPC(t,forged),[]any{float64(-3)})
++ result:=accountRPC(t,upload).(map[string]any)
++ if result["OK"]!=true{t.Fatal(result)}
++ if db.users["bob"].AvatarJPEG!=""{t.Fatal("cross-account overwrite")}
++ get:=login{Action:"avatar_get",Nick:"Bob",Session:"bob-test",AvatarNames:[]string{"Alice","Bob"}}
++ response:=accountRPC(t,get).(map[string]any)
++ images:=response["Images"].(map[string]any);presets:=response["Presets"].(map[string]any)
++ if images["alice"]!=db.users["alice"].AvatarJPEG||images["alice"]==""||images["bob"]!=""||presets["alice"]!=float64(2){t.Fatal("avatar disclosure/preset failure")}
++ body,_:=json.Marshal(response)
++ if bytes.Contains(body,[]byte("@example"))||bytes.Contains(body,[]byte("Salt"))||bytes.Contains(body,[]byte("Key")){t.Fatal("private account field exposed")}
++ oversized:=get;oversized.AvatarNames=make([]string,avatarBatchLimit+1);for i:=range oversized.AvatarNames{oversized.AvatarNames[i]="Alice"}
++ if v:=accountRPC(t,oversized).(map[string]any);v["OK"]!=false{t.Fatal("unbounded batch")}
++ // Reload old and new fields, then clear one's own image.
++ if e:=initDB(dbpath);e!=nil{t.Fatal(e)}
++ if db.users["alice"].AvatarJPEG==""||db.users["alice"].Avatar!=2||db.users["alice"].Email!="alice@example.test"||db.users["alice"].Score.Elo!=1000{t.Fatal("migration lost fields")}
++ db.sessions["alice-test"]=session11{"alice",time.Now().Add(time.Hour)}
++ if result:=accountRPC(t,login{Action:"portrait",Nick:"Alice",Session:"alice-test"}).(map[string]any);result["Message"]!="Zapisano"||db.users["alice"].AvatarJPEG!=""||db.users["alice"].Avatar!=3{t.Fatal("preset change not visible",result)}
++ clear:=login{Action:"avatar_clear",Nick:"Alice",Session:"alice-test"}
++ if v:=accountRPC(t,clear).(map[string]any);v["OK"]!=true||db.users["alice"].AvatarJPEG!=""{t.Fatal(v)}
++}
