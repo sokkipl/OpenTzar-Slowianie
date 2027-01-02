@@ -1,0 +1,104 @@
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -1020,6 +1020,18 @@
+             .round() as usize
+     }
+ }
++/// Only the trusted parent launcher interprets this process exit status.
++/// Never accept an executable path or an arbitrary command from the game.
++pub const PORTAL_HANDOFF_EXIT_CODE: i32 = 42;
++static PORTAL_HANDOFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++fn is_main_menu_portal_action(from: Screen, to: Screen, launcher: bool, match_client: bool) -> bool {
++    launcher && !match_client && from == Screen::Main && to == Screen::Multiplayer
++}
++/// Consume the one-shot handoff only after the normal game event loop and
++/// profile flush have finished. Ordinary quit always keeps the normal code.
++pub fn take_portal_handoff_exit() -> Option<i32> {
++    PORTAL_HANDOFF.swap(false, std::sync::atomic::Ordering::Relaxed).then_some(PORTAL_HANDOFF_EXIT_CODE)
++}
+ #[derive(Debug)]
+ pub enum Effect {
+     None,
+@@ -1879,6 +1891,16 @@
+                 Effect::None
+             }
+             Action::Open(s) => {
++                // In the installed launcher route, the original main-menu
++                // multiplayer control exits cleanly and asks the parent to
++                // open its already-verified lobby. Match clients, WYNIKI,
++                // post-match lobby and standalone starts keep their paths.
++                let launcher=std::env::var("OT_PORTAL_HANDOFF").as_deref()==Ok("1");
++                let match_client=std::env::var_os("OT_LAUNCH30").is_some() || crate::online::slot()!=0;
++                if is_main_menu_portal_action(self.screen,s,launcher,match_client) {
++                    PORTAL_HANDOFF.store(true,std::sync::atomic::Ordering::Relaxed);
++                    return Ok(Effect::Exit);
++                }
+                 if s==Screen::Main {crate::online::cancel();panel11::clear();}
+                 self.open(s);
+                 Effect::None
+@@ -2880,11 +2902,12 @@
+                 {
+                     let w = c.add(
+                         r(270, 277 + 60 * i as i32, 235, 25),
+-                        locale.label("mainscr", key),
++                        if to==Screen::Multiplayer{"MULTIPLAYER".into()}else{locale.label("mainscr", key)},
+                         Action::Open(to),
+                         Style::Button("S_MAIN/BTN"),
+                     );
+-                    // No network game in this version.
++                    // Preserve the five original menu controls, including
++                    // the multiplayer route (enabled even when standalone).
+                     w.enabled = true;
+                 }
+             }
+@@ -5207,6 +5230,23 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn main_menu_multiplayer_handoff_only_for_parent_launcher() {
++        use super::*;
++        for from in Screen::ALL {
++            for to in Screen::ALL {
++                for launcher in [false,true] {
++                    for match_client in [false,true] {
++                        assert_eq!(is_main_menu_portal_action(from,to,launcher,match_client),
++                            launcher&&!match_client&&from==Screen::Main&&to==Screen::Multiplayer);
++                    }
++                }
++            }
++        }
++        assert_eq!(PORTAL_HANDOFF_EXIT_CODE,42);
++        assert_eq!(SINGLE_MENU_ROWS,[141,217,293,369,445,521]);
++    }
++
+     #[test]
+     fn single_results_has_six_equal_original_frames() {
+         use super::*;
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -94,6 +94,12 @@
+         fatal_dialog(&format!("OpenTzar nie może kontynuować:\n\n{error}"));
+         std::process::exit(1);
+     }
++    // Normal Bevy AppExit has returned and pathfinding_profile_flush() above
++    // has completed. Only a deliberate, launcher-owned main-menu request
++    // uses this code; the parent process handles opening the verified portal.
++    if let Some(code)=retzar::menu::take_portal_handoff_exit() {
++        std::process::exit(code);
++    }
+ }
+ 
+ fn value<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
+--- a/src/frontend/menu_ui.rs
++++ b/src/frontend/menu_ui.rs
+@@ -962,6 +962,9 @@
+                 | Action::QuickSave
+                 | Action::QuickLoad
+                 | Action::Exit
++                // The main-menu multiplayer handoff is a normal exit, so
++                // do not bypass the existing asynchronous save-job guard.
++                | Action::Open(retzar::menu::Screen::Multiplayer)
+         )
+     {
+         return Err("Attendi il completamento del salvataggio".into());

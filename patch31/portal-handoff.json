@@ -1,0 +1,17 @@
+[
+  {
+    "path": "src/menu.rs",
+    "before": "e098183ad0c0c98bbd17202a4746950817ddf4811e3dcbe7be265f68468562e5",
+    "after": "56bfefb26680c2eeca7f94ef03d2f79b5fdcbb75fcbd5276095bfa2457b9bd04"
+  },
+  {
+    "path": "src/main.rs",
+    "before": "0dce59bfe453c5ac47a7689f06c48339e854d38e498469a9732b9f7ebcba7d0c",
+    "after": "68e27670045806c6565d644fd44c39854bbf009637d77a44feda1c3cbe1b2de1"
+  },
+  {
+    "path": "src/frontend/menu_ui.rs",
+    "before": "be86101f47483cc47dd312b7b48c04100ac62d906ecb78b3ed1be771d8bc011b",
+    "after": "e36b5b60bac44e72ac7e9d756c998bedeaff0ee3233cf3260c669b3dbc34e259"
+  }
+]
