@@ -1,0 +1,36 @@
+name: Publish reviewed OpenTzar 0.29 public beta
+on:
+  push:
+    branches: [review/publish-multi-029]
+    paths: ['rc23_release/pins.env']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: opentzar-discord-release-notifications
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: rc23_release
+          persist-credentials: false
+      - name: Publish reviewed artifacts and verify public channel
+        run: mkdir approved; cd approved; bash ../rc23_release/publish.sh
+      - name: Announce confirmed public beta once on Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          set -a
+          source rc23_release/pins.env
+          set +a
+          python rc23_release/notify.py

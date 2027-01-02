@@ -1,0 +1,1 @@
+Launcher 0.29 udostępnia otwartą betę multiplayer. Zaktualizuj launcher przez zakładkę Aktualizacje, następnie wybierz Graj → MULTIPLAYER – BETA. Przy pierwszej instalacji potwierdź standardowy instalator MSI Windows. Konta beta pozostają; aktualizacja serwera nie jest wymagana. Oryginalny Tzar jest wymagany. Stabilna wersja gry dla jednego gracza, mody i edytor bez zmiany.
