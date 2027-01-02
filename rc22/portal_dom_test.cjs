@@ -80,7 +80,7 @@ async function main(){
      }
      await page.locator('#page').getByText(heads[entry],{exact:true}).first().waitFor({state:'visible'})
      assert((await page.locator('#session').textContent()).includes('Kamil'))
-     assert(await page.locator('#art svg').isVisible(),'frame missing')
+     assert(await page.locator('#art > svg').isVisible(),'frame missing')
      assert(await page.locator('#page').isVisible(),'page missing')
      if(entry==='lobby')assert(await page.locator('#page').getByText('Brak otwartych pokoi', {exact:false}).isVisible())
      if(entry==='tv')assert(await page.locator('#page').getByText('Brak meczów dla wybranych filtrów.',{exact:true}).isVisible())
